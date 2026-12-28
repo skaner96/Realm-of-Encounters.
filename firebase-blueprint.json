@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-PII player profile document owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Display name from Google account."
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512,
+          "description": "Optional avatar URL from Google account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sign-in."
+        }
+      },
+      "required": ["uid", "displayName", "photoURL", "createdAt", "updatedAt", "lastLoginAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing verified account email for the owner only.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Account email address."
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether the account email is verified."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["uid", "email", "emailVerified", "createdAt", "updatedAt"]
+    },
+    "PlayerSave": {
+      "title": "PlayerSave",
+      "description": "Complete cloud save state for Realm of Encounters (stats, items, skills, materials, forge resources, permanent summons).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching parent path userId."
+        },
+        "schemaVersion": {
+          "type": "number",
+          "enum": [1],
+          "description": "Cloud save schema version."
+        },
+        "character": {
+          "type": "object",
+          "description": "Player level, XP, HP/MP, base stats, unspent stat points, and allocated stats map."
+        },
+        "progress": {
+          "type": "object",
+          "description": "Kills, dropsCollected, current zone ('citadel' or 'graveyard'), and matchElapsed."
+        },
+        "boneMaterials": {
+          "type": "object",
+          "description": "Counts of white, blue, gold, and red bone crafting materials."
+        },
+        "forgeResources": {
+          "type": "object",
+          "description": "Gold, enhanceStones, ironIngots, craftScrolls, and gems map."
+        },
+        "equippedGear": {
+          "type": "object",
+          "description": "Six equipment slots: leftHand, rightHand, armor, helmet, cape, ring."
+        },
+        "equipBag": {
+          "type": "array",
+          "description": "Owned equipment items in backpack (max 20)."
+        },
+        "slots": {
+          "type": "array",
+          "description": "Equipped skill slots (max 5)."
+        },
+        "bag": {
+          "type": "array",
+          "description": "Stored skill runes in bag (max 40)."
+        },
+        "minions": {
+          "type": "array",
+          "description": "Permanent summoned undead minions (max 20, total soul cost <= 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when save was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last save update."
+        }
+      },
+      "required": [
+        "uid",
+        "schemaVersion",
+        "character",
+        "progress",
+        "boneMaterials",
+        "forgeResources",
+        "equippedGear",
+        "equipBag",
+        "slots",
+        "bag",
+        "minions",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII profile for an authenticated player. Owner-only read/create/update."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII document (docId='info') containing account email. Owner-only read/create/update."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/PlayerSave" },
+      "description": "Player cloud save document (saveId='main'). Owner-only get/create/update/delete, gated by parent profile existence."
+    }
+  }
+}

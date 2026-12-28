@@ -1,0 +1,8 @@
+{
+  "name": "Realm of Encounters",
+  "description": "Thế giới sống động và đầy kì ngộ đỉnh cấp miễn phí. Bất kì ai cũng có cơ hội trở thành kẻ mạnh. Đánh nhau và xây dựng thành phố, cuộc sống,giao lưu và xã hội. Một thế giới chỉ có ở đây",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

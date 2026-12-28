@@ -1,0 +1,368 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isNonNegNumber(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isBoundedInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    // --- Entity Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt', 'lastLoginAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt', 'lastLoginAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() <= 80
+        && data.photoURL is string && data.photoURL.size() <= 512
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.lastLoginAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'emailVerified', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'emailVerified', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.email == request.auth.token.email
+        && data.emailVerified is bool
+        && data.emailVerified == request.auth.token.email_verified
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAllocatedStats(stats) {
+      return stats is map
+        && stats.keys().hasAll(['hp', 'mp', 'atk', 'int', 'def', 'spd'])
+        && stats.keys().hasOnly(['hp', 'mp', 'atk', 'int', 'def', 'spd'])
+        && isBoundedInt(stats.hp, 0, 9999)
+        && isBoundedInt(stats.mp, 0, 9999)
+        && isBoundedInt(stats.atk, 0, 9999)
+        && isBoundedInt(stats.int, 0, 9999)
+        && isBoundedInt(stats.def, 0, 9999)
+        && isBoundedInt(stats.spd, 0, 9999);
+    }
+
+    function isValidCharacter(ch) {
+      return ch is map
+        && ch.keys().hasAll([
+          'level', 'xp', 'xpToNext', 'hp', 'maxHp', 'mp', 'maxMp',
+          'baseAtk', 'baseInt', 'baseDef', 'baseSpd', 'statPoints', 'allocatedStats'
+        ])
+        && ch.keys().hasOnly([
+          'level', 'xp', 'xpToNext', 'hp', 'maxHp', 'mp', 'maxMp',
+          'baseAtk', 'baseInt', 'baseDef', 'baseSpd', 'statPoints', 'allocatedStats'
+        ])
+        && isBoundedInt(ch.level, 1, 999)
+        && isNonNegNumber(ch.xp, 100000000)
+        && isNonNegNumber(ch.xpToNext, 100000000)
+        && isNonNegNumber(ch.hp, 1000000)
+        && isNonNegNumber(ch.maxHp, 1000000)
+        && isNonNegNumber(ch.mp, 1000000)
+        && isNonNegNumber(ch.maxMp, 1000000)
+        && isNonNegNumber(ch.baseAtk, 100000)
+        && isNonNegNumber(ch.baseInt, 100000)
+        && isNonNegNumber(ch.baseDef, 100000)
+        && isNonNegNumber(ch.baseSpd, 10000)
+        && isBoundedInt(ch.statPoints, 0, 99999)
+        && isValidAllocatedStats(ch.allocatedStats);
+    }
+
+    function isValidProgress(prog) {
+      return prog is map
+        && prog.keys().hasAll(['kills', 'dropsCollected', 'zone', 'matchElapsed'])
+        && prog.keys().hasOnly(['kills', 'dropsCollected', 'zone', 'matchElapsed'])
+        && isBoundedInt(prog.kills, 0, 10000000)
+        && isBoundedInt(prog.dropsCollected, 0, 10000000)
+        && prog.zone is string && prog.zone.size() <= 20 && (prog.zone == 'citadel' || prog.zone == 'graveyard')
+        && isNonNegNumber(prog.matchElapsed, 100000000);
+    }
+
+    function isValidBoneMaterials(bm) {
+      return bm is map
+        && bm.keys().hasAll(['white', 'blue', 'gold', 'red'])
+        && bm.keys().hasOnly(['white', 'blue', 'gold', 'red'])
+        && isBoundedInt(bm.white, 0, 999999)
+        && isBoundedInt(bm.blue, 0, 999999)
+        && isBoundedInt(bm.gold, 0, 999999)
+        && isBoundedInt(bm.red, 0, 999999);
+    }
+
+    function isValidGems(gems) {
+      return gems is map
+        && gems.keys().hasAll(['ruby', 'sapphire', 'topaz', 'amethyst', 'emerald', 'diamond'])
+        && gems.keys().hasOnly(['ruby', 'sapphire', 'topaz', 'amethyst', 'emerald', 'diamond'])
+        && isBoundedInt(gems.ruby, 0, 99999)
+        && isBoundedInt(gems.sapphire, 0, 99999)
+        && isBoundedInt(gems.topaz, 0, 99999)
+        && isBoundedInt(gems.amethyst, 0, 99999)
+        && isBoundedInt(gems.emerald, 0, 99999)
+        && isBoundedInt(gems.diamond, 0, 99999);
+    }
+
+    function isValidForgeResources(fr) {
+      return fr is map
+        && fr.keys().hasAll(['gold', 'enhanceStones', 'ironIngots', 'craftScrolls', 'gems'])
+        && fr.keys().hasOnly(['gold', 'enhanceStones', 'ironIngots', 'craftScrolls', 'gems'])
+        && isBoundedInt(fr.gold, 0, 999999999)
+        && isBoundedInt(fr.enhanceStones, 0, 999999)
+        && isBoundedInt(fr.ironIngots, 0, 999999)
+        && isBoundedInt(fr.craftScrolls, 0, 999999)
+        && isValidGems(fr.gems);
+    }
+
+    function isValidEquipSlotValue(val) {
+      return val == null || (
+        val is map
+        && val.keys().hasAll(['uid', 'slot', 'name', 'rarity', 'statLabel', 'icon', 'visualId', 'primaryColor', 'accentColor'])
+        && val.keys().hasOnly([
+          'uid', 'slot', 'name', 'rarity', 'statLabel', 'icon', 'visualId', 'primaryColor', 'accentColor',
+          'handedness', 'weaponKind', 'bookTier', 'inscribedSkills', 'boneColors', 'redGlow',
+          'bonusHp', 'bonusMp', 'bonusAtk', 'bonusInt', 'bonusDef', 'bonusSpd',
+          'enhanceLevel', 'socketedGems'
+        ])
+        && val.uid is string && val.uid.size() >= 1 && val.uid.size() <= 80
+        && val.slot is string && val.slot.size() <= 20
+        && val.name is string && val.name.size() <= 80
+        && val.rarity is string && val.rarity.size() <= 20
+        && val.statLabel is string && val.statLabel.size() <= 160
+        && val.icon is string && val.icon.size() <= 24
+        && val.visualId is string && val.visualId.size() <= 64
+        && val.primaryColor is string && val.primaryColor.size() <= 24
+        && val.accentColor is string && val.accentColor.size() <= 24
+        && (!('handedness' in val) || (val.handedness is string && (val.handedness == '1h' || val.handedness == '2h')))
+        && (!('weaponKind' in val) || (val.weaponKind is string && val.weaponKind.size() <= 24))
+        && (!('bookTier' in val) || (val.bookTier is string && val.bookTier.size() <= 12))
+        && (!('inscribedSkills' in val) || (val.inscribedSkills is list && val.inscribedSkills.size() <= 2))
+        && (!('boneColors' in val) || (val.boneColors is list && val.boneColors.size() <= 25))
+        && (!('redGlow' in val) || val.redGlow is bool)
+        && (!('bonusHp' in val) || isNonNegNumber(val.bonusHp, 100000))
+        && (!('bonusMp' in val) || isNonNegNumber(val.bonusMp, 100000))
+        && (!('bonusAtk' in val) || isNonNegNumber(val.bonusAtk, 100000))
+        && (!('bonusInt' in val) || isNonNegNumber(val.bonusInt, 100000))
+        && (!('bonusDef' in val) || isNonNegNumber(val.bonusDef, 100000))
+        && (!('bonusSpd' in val) || (val.bonusSpd is int || val.bonusSpd is float) && val.bonusSpd >= -1000 && val.bonusSpd <= 5000)
+        && (!('enhanceLevel' in val) || isBoundedInt(val.enhanceLevel, 0, 20))
+        && (!('socketedGems' in val) || (val.socketedGems is list && val.socketedGems.size() <= 6))
+      );
+    }
+
+    function isValidOwnedSkill(sk) {
+      return sk is map
+        && sk.keys().hasAll(['uid', 'skillId', 'rarity', 'level', 'bonusDmgPct'])
+        && sk.keys().hasOnly(['uid', 'skillId', 'rarity', 'level', 'bonusDmgPct'])
+        && sk.uid is string && sk.uid.size() >= 1 && sk.uid.size() <= 80
+        && sk.skillId is string && sk.skillId.size() <= 32
+        && (sk.skillId == 'shadow_clone' || sk.skillId == 'necromancy_summon' || sk.skillId == 'condensed_wind')
+        && sk.rarity is string && sk.rarity.size() <= 16
+        && isBoundedInt(sk.level, 1, 99)
+        && isNonNegNumber(sk.bonusDmgPct, 1000);
+    }
+
+    function isValidEquippedGear(eq) {
+      return eq is map
+        && eq.keys().hasAll(['leftHand', 'rightHand', 'armor', 'helmet', 'cape', 'ring'])
+        && eq.keys().hasOnly(['leftHand', 'rightHand', 'armor', 'helmet', 'cape', 'ring'])
+        && isValidEquipSlotValue(eq.leftHand)
+        && isValidEquipSlotValue(eq.rightHand)
+        && isValidEquipSlotValue(eq.armor)
+        && isValidEquipSlotValue(eq.helmet)
+        && isValidEquipSlotValue(eq.cape)
+        && isValidEquipSlotValue(eq.ring);
+    }
+
+    function isValidEquipBag(listVal) {
+      return listVal is list
+        && listVal.size() <= 20
+        && (listVal.size() == 0 || isValidEquipSlotValue(listVal[0]));
+    }
+
+    function isValidSlotList(listVal) {
+      return listVal is list
+        && listVal.size() <= 5
+        && (
+          listVal.size() == 0
+          || listVal[0] == null
+          || (
+            listVal[0] is map
+            && listVal[0].keys().hasAll(['skill', 'cooldownLeft', 'maxCooldown'])
+            && listVal[0].keys().hasOnly(['skill', 'cooldownLeft', 'maxCooldown'])
+            && isValidOwnedSkill(listVal[0].skill)
+            && isNonNegNumber(listVal[0].cooldownLeft, 600)
+            && isNonNegNumber(listVal[0].maxCooldown, 600)
+          )
+        );
+    }
+
+    function isValidSkillBag(listVal) {
+      return listVal is list
+        && listVal.size() <= 40
+        && (listVal.size() == 0 || isValidOwnedSkill(listVal[0]));
+    }
+
+    function isValidMinionList(listVal) {
+      return listVal is list
+        && listVal.size() <= 20
+        && (
+          listVal.size() == 0
+          || (
+            listVal[0] is map
+            && listVal[0].keys().hasAll(['id', 'tier', 'kind', 'name', 'hp', 'maxHp', 'soulCost'])
+            && listVal[0].keys().hasOnly([
+              'id', 'tier', 'kind', 'name', 'hp', 'maxHp', 'radius', 'speed',
+              'damage', 'attackRange', 'scale', 'tint', 'soulCost', 'skills'
+            ])
+            && listVal[0].id is int
+            && listVal[0].tier is string && listVal[0].tier.size() <= 16
+            && listVal[0].kind is string && listVal[0].kind.size() <= 16
+            && listVal[0].name is string && listVal[0].name.size() <= 64
+            && isNonNegNumber(listVal[0].hp, 10000000)
+            && isNonNegNumber(listVal[0].maxHp, 10000000)
+            && isBoundedInt(listVal[0].soulCost, 1, 10)
+            && (!('skills' in listVal[0]) || (listVal[0].skills is list && listVal[0].skills.size() <= 8))
+          )
+        );
+    }
+
+    function isValidPlayerSave(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'schemaVersion', 'character', 'progress', 'boneMaterials',
+          'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'schemaVersion', 'character', 'progress', 'boneMaterials',
+          'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.schemaVersion == 1
+        && isValidCharacter(data.character)
+        && isValidProgress(data.progress)
+        && isValidBoneMaterials(data.boneMaterials)
+        && isValidForgeResources(data.forgeResources)
+        && isValidEquippedGear(data.equippedGear)
+        && isValidEquipBag(data.equipBag)
+        && isValidSlotList(data.slots)
+        && isValidSkillBag(data.bag)
+        && isValidMinionList(data.minions)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. UserProfile (Non-PII)
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastLoginAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt', 'lastLoginAt'])
+            && incoming().lastLoginAt == request.time)
+        );
+      allow delete: if false;
+
+      // 2. UserPrivateInfo (PII isolated to owner only)
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(docId) && docId == 'info' && hasParentUser(userId);
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'emailVerified', 'updatedAt'])
+          && hasParentUser(userId);
+        allow delete: if false;
+      }
+
+      // 3. PlayerSave (Cloud save snapshot gated by parent profile existence)
+      match /saves/{saveId} {
+        allow get: if isOwner(userId) && isValidId(saveId) && saveId == 'main' && hasParentUser(userId);
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && isValidId(saveId)
+          && saveId == 'main'
+          && isValidPlayerSave(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isOwner(userId)
+          && isValidId(saveId)
+          && saveId == 'main'
+          && isValidPlayerSave(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'schemaVersion', 'character', 'progress', 'boneMaterials',
+            'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions', 'updatedAt'
+          ])
+          && hasParentUser(userId);
+        allow delete: if isOwner(userId) && isValidId(saveId) && saveId == 'main' && hasParentUser(userId);
+      }
+    }
+  }
+}

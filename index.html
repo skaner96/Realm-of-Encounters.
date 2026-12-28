@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Realm of Encounters</title>
+    <meta
+      name="description"
+      content="Realm of Encounters — Game hành động nhập vai với hệ thống trang bị 2 tay, chế tạo 5×5 và triệu hồi linh hồn."
+    />
+    <meta property="og:title" content="Realm of Encounters" />
+    <meta
+      property="og:description"
+      content="Realm of Encounters — Game hành động nhập vai với hệ thống trang bị 2 tay, chế tạo 5×5 và triệu hồi linh hồn."
+    />
+    <meta property="og:image" content="/pwa-512x512.png" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Realm of Encounters" />
+    <meta
+      name="twitter:description"
+      content="Realm of Encounters — Game hành động nhập vai với hệ thống trang bị 2 tay, chế tạo 5×5 và triệu hồi linh hồn."
+    />
+    <meta name="twitter:image" content="/pwa-512x512.png" />
+    <meta name="theme-color" content="#1b222a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Encounters" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=JetBrains+Mono:wght@500;600&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=JetBrains+Mono:wght@500;600&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <style>
+      html,
+      body,
+      #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        min-height: 100vh;
+        min-height: 100dvh;
+        background-color: #1b222a;
+        color: #f4f1ea;
+        font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+        overflow: hidden;
+      }
+      .boot-shell {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        min-height: 100vh;
+        min-height: 100dvh;
+        padding: 24px;
+        box-sizing: border-box;
+        background-color: #1b222a;
+        color: #f4f1ea;
+      }
+      .boot-card {
+        width: 100%;
+        max-width: 360px;
+        border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background-color: #141a22;
+        padding: 24px;
+        text-align: center;
+        box-sizing: border-box;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      }
+      .boot-title {
+        margin: 0 0 8px;
+        font-size: 20px;
+        font-weight: 700;
+        color: #f8f5ee;
+      }
+      .boot-msg {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: #cbd5e1;
+        word-break: break-word;
+      }
+      .boot-btn {
+        margin-top: 16px;
+        width: 100%;
+        min-height: 44px;
+        border: none;
+        border-radius: 12px;
+        background-color: #e11d48;
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        font-variant-numeric: tabular-nums;
+      }
+      .boot-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .boot-btn-secondary {
+        margin-top: 8px;
+        width: 100%;
+        min-height: 40px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        background-color: rgba(255, 255, 255, 0.05);
+        color: #cbd5e1;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .boot-btn-secondary:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .boot-status {
+        margin: 10px 0 0;
+        font-size: 12px;
+        line-height: 1.45;
+        color: #fbbf24;
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
+  </head>
+  <body class="bg-[#1b222a] text-[#f4f1ea] antialiased overflow-hidden select-none">
+    <div id="root">
+      <div class="boot-shell">
+        <div class="boot-card">
+          <img
+            src="/pwa-192x192.png"
+            alt="Realm of Encounters"
+            width="84"
+            height="84"
+            style="border-radius:16px;margin:0 auto 12px;display:block;box-shadow:0 10px 26px rgba(0,0,0,0.5);"
+          />
+          <h1 class="boot-title">Realm of Encounters</h1>
+          <p class="boot-msg">Đang tải tài nguyên trò chơi...</p>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        window.__GAME_BOOTED__ = false;
+
+        function isCapacitorNative() {
+          try {
+            return Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function unregisterSwInNativeOnly() {
+          if (!isCapacitorNative()) return;
+          try {
+            if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                if (!regs || regs.length === 0) return;
+                for (var i = 0; i < regs.length; i++) {
+                  regs[i].unregister().catch(function () {});
+                }
+              }).catch(function () {});
+            }
+          } catch (e) {}
+        }
+
+        unregisterSwInNativeOnly();
+
+        var reloadState = {
+          busy: false,
+          timer: null,
+        };
+
+        window.__safeReloadGame = function (opts) {
+          opts = opts || {};
+          if (reloadState.busy) return;
+          reloadState.busy = true;
+
+          var statusEl = opts.statusEl || document.getElementById('boot-recovery-status');
+          var primaryBtn = opts.primaryBtn || document.getElementById('boot-reload-btn');
+          var secondaryBtn = opts.secondaryBtn || document.getElementById('boot-clear-btn');
+
+          if (primaryBtn) primaryBtn.disabled = true;
+          if (secondaryBtn) secondaryBtn.disabled = true;
+          if (statusEl) {
+            statusEl.style.display = 'block';
+            statusEl.textContent = 'Đang kiểm tra kết nối máy chủ...';
+          }
+
+          if (reloadState.timer) {
+            window.clearInterval(reloadState.timer);
+            reloadState.timer = null;
+          }
+
+          var startCooldown = function (seconds, reason) {
+            var left = seconds;
+            if (statusEl) {
+              statusEl.style.display = 'block';
+              statusEl.textContent = reason + ' Tự động thử lại sau ' + left + 's...';
+            }
+            if (primaryBtn) primaryBtn.textContent = 'Đang chờ (' + left + 's)';
+            reloadState.timer = window.setInterval(function () {
+              left -= 1;
+              if (left <= 0) {
+                window.clearInterval(reloadState.timer);
+                reloadState.timer = null;
+                reloadState.busy = false;
+                if (primaryBtn) primaryBtn.textContent = 'Thử tải lại';
+                window.__safeReloadGame(opts);
+                return;
+              }
+              if (statusEl) {
+                statusEl.textContent = reason + ' Tự động thử lại sau ' + left + 's...';
+              }
+              if (primaryBtn) primaryBtn.textContent = 'Đang chờ (' + left + 's)';
+            }, 1000);
+          };
+
+          if (isCapacitorNative() || typeof fetch !== 'function') {
+            reloadState.busy = false;
+            window.location.reload();
+            return;
+          }
+
+          fetch('/api/health', { method: 'GET', cache: 'no-store' })
+            .then(function (res) {
+              if (res.status === 429) {
+                startCooldown(12, 'Máy chủ tạm giới hạn lượt truy cập.');
+                return;
+              }
+              return res.text().then(function (body) {
+                if (!res.ok || (body && body.toLowerCase().indexOf('rate exceeded') !== -1)) {
+                  startCooldown(12, 'Máy chủ tạm giới hạn lượt truy cập.');
+                  return;
+                }
+                if (statusEl) statusEl.textContent = 'Kết nối ổn định, đang mở lại trò chơi...';
+                window.location.replace(window.location.pathname + window.location.search);
+              });
+            })
+            .catch(function () {
+              startCooldown(8, 'Kết nối tạm gián đoạn.');
+            });
+        };
+
+        window.__hardReloadGame = window.__safeReloadGame;
+
+        window.__reportBootError = function (msg) {
+          if (window.__GAME_BOOTED__) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          root.innerHTML = '';
+          var shell = document.createElement('div');
+          shell.className = 'boot-shell';
+          var card = document.createElement('div');
+          card.className = 'boot-card';
+          var h1 = document.createElement('h1');
+          h1.className = 'boot-title';
+          h1.textContent = 'Không thể tải màn chơi';
+          var p = document.createElement('p');
+          p.className = 'boot-msg';
+          p.textContent = msg || 'Kết nối tải tài nguyên bị gián đoạn trên thiết bị.';
+          var status = document.createElement('p');
+          status.id = 'boot-recovery-status';
+          status.className = 'boot-status';
+          status.style.display = 'none';
+          var btn = document.createElement('button');
+          btn.id = 'boot-reload-btn';
+          btn.type = 'button';
+          btn.className = 'boot-btn';
+          btn.textContent = 'Thử tải lại';
+          btn.onclick = function () {
+            window.__safeReloadGame({
+              statusEl: status,
+              primaryBtn: btn,
+              secondaryBtn: clearBtn,
+            });
+          };
+          var clearBtn = document.createElement('button');
+          clearBtn.id = 'boot-clear-btn';
+          clearBtn.type = 'button';
+          clearBtn.className = 'boot-btn-secondary';
+          clearBtn.textContent = 'Đặt lại dữ liệu lưu cục bộ';
+          clearBtn.onclick = function () {
+            try {
+              localStorage.clear();
+              sessionStorage.clear();
+            } catch (e) {}
+            status.style.display = 'block';
+            status.textContent = 'Đã đặt lại dữ liệu lưu cục bộ.';
+            window.__safeReloadGame({
+              statusEl: status,
+              primaryBtn: btn,
+              secondaryBtn: clearBtn,
+            });
+          };
+          card.appendChild(h1);
+          card.appendChild(p);
+          card.appendChild(status);
+          card.appendChild(btn);
+          card.appendChild(clearBtn);
+          shell.appendChild(card);
+          root.appendChild(shell);
+        };
+
+        window.addEventListener('error', function (ev) {
+          if (window.__GAME_BOOTED__) return;
+          var target = ev && ev.target;
+          if (target && target !== window) {
+            var tag = target.tagName ? String(target.tagName).toUpperCase() : '';
+            if (tag !== 'SCRIPT') {
+              return;
+            }
+            var src = target.src || '';
+            window.__reportBootError('Không tải được mã khởi động' + (src ? ': ' + src : '.'));
+            return;
+          }
+          var detail = (ev && ev.error && ev.error.message) || (ev && ev.message) || '';
+          if (detail) {
+            window.__reportBootError(detail);
+          }
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (window.__GAME_BOOTED__) return;
+          var reason = ev && ev.reason;
+          var msg = reason && reason.message ? reason.message : String(reason || '');
+          if (!msg || msg.toLowerCase().indexOf('abort') !== -1) return;
+          window.__reportBootError(msg);
+        });
+
+        window.__bootWatchdogTimer = window.setTimeout(function () {
+          if (window.__GAME_BOOTED__) return;
+          var root = document.getElementById('root');
+          if (root && !root.querySelector('.boot-shell')) return;
+          window.__reportBootError('Tải trò chơi lâu hơn dự kiến. Vui lòng thử tải lại.');
+        }, 25000);
+      })();
+    </script>
+    <script
+      type="module"
+      src="/src/main.tsx"
+      onerror="window.__reportBootError && window.__reportBootError('Không thể nạp script khởi động (/src/main.tsx).')"
+    ></script>
+  </body>
+</html>

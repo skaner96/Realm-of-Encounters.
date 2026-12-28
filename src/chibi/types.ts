@@ -1,0 +1,597 @@
+export type GamePhase = 'title' | 'playing';
+
+export type SkillRarity = 'common' | 'rare' | 'epic' | 'mythic';
+
+export type SkillId =
+  | 'shadow_clone'
+  | 'necromancy_summon'
+  | 'condensed_wind';
+
+export interface SkillTemplate {
+  id: SkillId;
+  name: string;
+  shortDesc: string;
+  color: string;
+  glow: string;
+  cooldown: number; // seconds
+  mpCost: number;
+  baseDamage: number;
+  range: number;
+  icon:
+    | 'wave'
+    | 'burst'
+    | 'bolt'
+    | 'snow'
+    | 'dagger'
+    | 'vortex'
+    | 'blink'
+    | 'meteor'
+    | 'clone'
+    | 'skull'
+    | 'wind';
+}
+
+export interface OwnedSkill {
+  uid: string;
+  skillId: SkillId;
+  rarity: SkillRarity;
+  level: number;
+  bonusDmgPct: number;
+}
+
+export interface EquippedSlot {
+  skill: OwnedSkill;
+  cooldownLeft: number;
+  maxCooldown: number;
+}
+
+export interface PickupNotice {
+  id: number;
+  name: string;
+  rarity: SkillRarity;
+  action: 'equipped' | 'upgraded' | 'stored' | 'equip_item';
+  level: number;
+  color: string;
+}
+
+export interface PillarObstacle {
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export type GravePropKind = 'tombstone' | 'dead_tree' | 'crypt' | 'fence' | 'boulder';
+
+export interface GraveProp {
+  id: number;
+  kind: GravePropKind;
+  x: number;
+  y: number;
+  radius: number;
+  scale: number;
+  variant: number;
+  hasWisp?: boolean;
+  wispColor?: string;
+}
+
+export type HeroPose = 'idle' | 'run' | 'windup' | 'strike' | 'cast';
+
+export type StatKey = 'hp' | 'mp' | 'atk' | 'int' | 'def' | 'spd';
+
+export interface PlayerStatsBreakdown {
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  atk: number;
+  int: number;
+  def: number;
+  spd: number;
+}
+
+export interface PlayerState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  aimAngle: number;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  baseAtk: number;
+  baseInt: number;
+  baseDef: number;
+  baseSpd: number;
+  statPoints: number;
+  allocatedStats: Record<StatKey, number>;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  radius: number;
+  dashTimer: number;
+  dashCooldown: number;
+  dashDirX: number;
+  dashDirY: number;
+  invulnTimer: number;
+  attackTimer: number;
+  attackDuration: number;
+  activeAttackStep: 0 | 1 | 2;
+  attackCooldown: number;
+  comboStep: 0 | 1 | 2;
+  comboResetTimer: number;
+  hitFlash: number;
+  walkPhase: number;
+  squashX: number;
+  squashY: number;
+  tilt: number;
+}
+
+export type MonsterTier = 'normal' | 'elite' | 'sub_boss' | 'boss';
+export type MonsterKind = 'raider' | 'captain';
+
+export type MonsterAIState = 'patrol' | 'chase' | 'windup' | 'recover' | 'channel_heal';
+
+export interface MonsterState {
+  id: number;
+  name: string;
+  tier: MonsterTier;
+  kind: MonsterKind;
+  isBossSummon?: boolean;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  patrolTargetX: number;
+  patrolTargetY: number;
+  patrolWait: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  speed: number;
+  damage: number;
+  aiState: MonsterAIState;
+  stateTimer: number;
+  attackAnimTimer: number;
+  attackAngle: number;
+  attackRange: number;
+  attackCooldown: number;
+  hitFlash: number;
+  slowTimer: number;
+  chilledTimer: number;
+  necroCursedTimer: number;
+  walkPhase: number;
+  alive: boolean;
+  respawnTimer: number;
+  tint: string;
+  scale: number;
+  hitsTakenSinceDrop: number;
+  // Sub-boss & Boss skill timers
+  healCycleTimer: number;
+  spinSwordTimer: number;
+  summonSwarmTimer: number;
+  boneAuraCastTimer: number;
+  boneVolleyTimer: number;
+}
+
+export interface MonsterCorpse {
+  id: number;
+  tier: MonsterTier;
+  kind: MonsterKind;
+  name: string;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  scale: number;
+  tint: string;
+  radius: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  attackRange: number;
+  life: number;
+  maxLife: number;
+  fallProg: number;
+  killedByPlayer: boolean;
+  summonTried: boolean;
+}
+
+export interface PlayerClone {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  walkPhase: number;
+  hitFlash: number;
+  tilt: number;
+  squashX: number;
+  squashY: number;
+}
+
+export interface SummonedMinion {
+  id: number;
+  tier: MonsterTier;
+  kind: MonsterKind;
+  name: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  speed: number;
+  damage: number;
+  attackRange: number;
+  attackCooldown: number;
+  attackAnimTimer: number;
+  attackAngle: number;
+  hitFlash: number;
+  walkPhase: number;
+  life: number;
+  maxLife: number;
+  scale: number;
+  tint: string;
+  soulCost: number;
+  skills: string[];
+  healTimer?: number;
+  specialTimer?: number;
+  auraTimer?: number;
+  auraBuffTimer?: number;
+}
+
+export type BoneMaterialType = 'white' | 'blue' | 'gold' | 'red';
+export type BoneMaterials = Record<BoneMaterialType, number>;
+
+export interface BossTelegraph {
+  id: number;
+  kind: 'line' | 'circle';
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  length: number;
+  width: number;
+  elapsed: number;
+  duration: number;
+  color: string;
+  damage: number;
+  payload: 'spin_sword' | 'blood_bone_drop';
+}
+
+export interface DroppedSkillOrb {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  skill?: OwnedSkill;
+  equip?: EquipmentItem;
+  boneType?: BoneMaterialType;
+  age: number;
+  life: number;
+}
+
+export interface Afterimage {
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  tilt: number;
+  scaleX: number;
+  scaleY: number;
+  alpha: number;
+  tint: string;
+  pose: HeroPose;
+}
+
+export interface SlashArc {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  spread: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  secondary: string;
+  flip: boolean;
+  heavy?: boolean;
+}
+
+export interface Projectile {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  spinAngle?: number;
+  radius: number;
+  damage: number;
+  color: string;
+  glow: string;
+  life: number;
+  maxLife: number;
+  pierce: boolean;
+  homing: boolean;
+  isEnemy?: boolean;
+  isAlly?: boolean;
+  kind:
+    | 'wave'
+    | 'dagger'
+    | 'enemy_spin_sword'
+    | 'enemy_bone_shard'
+    | 'ally_spin_sword'
+    | 'arrow'
+    | 'magic_bolt';
+  hitIds: Set<number>;
+  trail: { x: number; y: number }[];
+}
+
+export interface AreaEffect {
+  id: number;
+  kind:
+    | 'burst'
+    | 'thunder'
+    | 'frost'
+    | 'vortex'
+    | 'meteor'
+    | 'respawn'
+    | 'blink_line'
+    | 'necromancy'
+    | 'cold_wind'
+    | 'bone_aura_pulse'
+    | 'blood_rain_burst'
+    | 'ally_bone_spikes';
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  angle?: number;
+  length?: number;
+  width?: number;
+  radius: number;
+  damage: number;
+  life: number;
+  maxLife: number;
+  delay: number;
+  maxDelay?: number;
+  triggered: boolean;
+  color: string;
+  tickTimer: number;
+  seed?: number;
+}
+
+export type NpcKind = 'gate_guard' | 'resident' | 'patrol_soldier';
+export type NpcArchetype = 'elder' | 'child' | 'man' | 'woman' | 'thin' | 'fat' | 'soldier';
+
+export interface WorldNpc {
+  id: number;
+  kind: NpcKind;
+  archetype?: NpcArchetype;
+  name: string;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  facing: 1 | -1;
+  walkPhase: number;
+  primaryColor: string;
+  accentColor: string;
+  scale?: number;
+  // Gate guard combat fields
+  attackCooldown: number;
+  attackAnimTimer: number;
+  attackAngle: number;
+  // Resident patrol & proximity dialogue fields
+  patrolTargetX: number;
+  patrolTargetY: number;
+  patrolWait: number;
+  patrolRadius: number;
+  speed: number;
+  dialogues: string[];
+  dialogueIndex: number;
+  dialogueShowTimer: number;
+  wasPlayerNear: boolean;
+  // Patrol soldier fixed route
+  patrolPath?: { x: number; y: number }[];
+  patrolPathIndex?: number;
+  // Inter-NPC interaction fields
+  interChatCooldown?: number;
+  interChatPartnerId?: number | null;
+}
+
+export interface GroundDecal {
+  x: number;
+  y: number;
+  radius: number;
+  kind: 'crater' | 'frost_mark' | 'scorch' | 'rune_burst';
+  color: string;
+  life: number;
+  maxLife: number;
+  angle: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  gravity?: number;
+  shape?: 'dot' | 'spark' | 'petal' | 'ring' | 'diamond';
+  rot?: number;
+  vrot?: number;
+  additive?: boolean;
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  size: number;
+  life: number;
+  maxLife: number;
+}
+
+export type EquipSlotKey =
+  | 'leftHand'
+  | 'rightHand'
+  | 'armor'
+  | 'helmet'
+  | 'cape'
+  | 'ring';
+
+export type Handedness = '1h' | '2h';
+
+export type WeaponKind =
+  | 'short_sword'
+  | 'long_sword'
+  | 'great_sword'
+  | 'greataxe'
+  | 'spear'
+  | 'bow'
+  | 'staff'
+  | 'small_shield'
+  | 'heavy_shield'
+  | 'spellbook';
+
+export type EquipmentIcon =
+  | 'sword'
+  | 'long_sword'
+  | 'great_sword'
+  | 'spear'
+  | 'bow'
+  | 'axe'
+  | 'staff'
+  | 'shield'
+  | 'heavy_shield'
+  | 'book'
+  | 'armor'
+  | 'helmet'
+  | 'cape'
+  | 'ring';
+
+export type GemType = 'ruby' | 'sapphire' | 'topaz' | 'amethyst' | 'emerald' | 'diamond';
+
+export interface ForgeResources {
+  gold: number;
+  enhanceStones: number;
+  ironIngots: number;
+  craftScrolls: number;
+  gems: Record<GemType, number>;
+}
+
+export type ForgeTab = 'craft' | 'enhance' | 'socket';
+export type CraftCategory = 'weapon' | 'armor' | 'accessory' | 'other';
+
+export interface ForgeActionResult {
+  ok: boolean;
+  kind: 'craft' | 'enhance' | 'socket' | 'unsocket';
+  success: boolean;
+  message: string;
+  item?: EquipmentItem;
+}
+
+export interface EquipmentItem {
+  uid: string;
+  slot: EquipSlotKey;
+  name: string;
+  rarity: SkillRarity;
+  statLabel: string;
+  icon: EquipmentIcon;
+  visualId: string;
+  primaryColor: string;
+  accentColor: string;
+  handedness?: Handedness;
+  weaponKind?: WeaponKind;
+  bookTier?: BoneMaterialType;
+  inscribedSkills?: (OwnedSkill | null)[];
+  boneColors?: BoneMaterialType[];
+  redGlow?: boolean;
+  bonusHp?: number;
+  bonusMp?: number;
+  bonusAtk?: number;
+  bonusInt?: number;
+  bonusDef?: number;
+  bonusSpd?: number;
+  enhanceLevel?: number;
+  socketedGems?: (GemType | null)[];
+}
+
+export type CameraViewMode = 'topdown' | 'firstperson';
+export type GameZone = 'graveyard' | 'citadel';
+
+export interface HudSnapshot {
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  statPoints: number;
+  effectiveStats: PlayerStatsBreakdown;
+  allocatedStats: Record<StatKey, number>;
+  kills: number;
+  dropsCollected: number;
+  aliveMonsters: number;
+  totalMonsters: number;
+  dashCooldownLeft: number;
+  dashMaxCooldown: number;
+  slots: (EquippedSlot | null)[];
+  bookSlots: (EquippedSlot | null)[];
+  maxSlots: number;
+  bag: OwnedSkill[];
+  equipment: EquipmentItem[];
+  equippedGear: Record<EquipSlotKey, EquipmentItem | null>;
+  equipBag: EquipmentItem[];
+  pendingOffer: OwnedSkill | null;
+  pendingOffers: OwnedSkill[];
+  pendingQueueCount: number;
+  recentNotice: PickupNotice | null;
+  playerDead: boolean;
+  viewMode: CameraViewMode;
+  matchElapsed: number;
+  subBossSpawned: boolean;
+  subBossAlive: boolean;
+  subBossCountdown: number;
+  bossSpawned: boolean;
+  bossAlive: boolean;
+  bossCountdown: number;
+  boneAuraActive: boolean;
+  heavyShieldActive: boolean;
+  soulUsed: number;
+  soulMax: number;
+  minions: SummonedMinion[];
+  zone: GameZone;
+  isSafeZone: boolean;
+  cameraFreePan: boolean;
+  forgeResources: ForgeResources;
+  boneMaterials: BoneMaterials;
+  nearBlacksmith: boolean;
+  forgeOpenSeq: number;
+}

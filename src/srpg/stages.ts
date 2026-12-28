@@ -1,0 +1,323 @@
+import type { HeroSave, StageDefinition, TerrainType } from './types.ts';
+
+export const KNIGHT_PORTRAIT = '/sprites/kiet.png';
+export const LANCER_PORTRAIT = '/sprites/lananh.png';
+export const CAVALRY_PORTRAIT = '/sprites/minhkhai.png';
+export const MAGE_PORTRAIT = '/sprites/vannhi.png';
+export const ENEMY_RAIDER_SPRITE = '/sprites/enemy_raider.png';
+export const BOSS_DRAGON_SPRITE = '/sprites/boss_dragonlord.png';
+
+export const GRID_SIZE = 8;
+
+const G: TerrainType = 'grass';
+const F: TerrainType = 'forest';
+const H: TerrainType = 'hill';
+const C: TerrainType = 'fort';
+const W: TerrainType = 'water';
+const B: TerrainType = 'bridge';
+
+export const INITIAL_HEROES: HeroSave[] = [
+  {
+    id: 'hero_kiet',
+    name: 'Kiệt',
+    title: 'Kiếm Sĩ Hoàng Gia',
+    unitClass: 'infantry',
+    level: 1,
+    xp: 0,
+    portraitUrl: KNIGHT_PORTRAIT,
+    baseHp: 210,
+    baseAtk: 56,
+    baseDef: 30,
+    baseMove: 3,
+    baseRange: 1,
+    equippedSkillUids: [null, null, null, null],
+  },
+  {
+    id: 'hero_lananh',
+    name: 'Lan Anh',
+    title: 'Thương Thủ Bạc',
+    unitClass: 'lancer',
+    level: 1,
+    xp: 0,
+    portraitUrl: LANCER_PORTRAIT,
+    baseHp: 245,
+    baseAtk: 49,
+    baseDef: 36,
+    baseMove: 3,
+    baseRange: 1,
+    equippedSkillUids: [null, null, null, null],
+  },
+  {
+    id: 'hero_minhkhai',
+    name: 'Minh Khải',
+    title: 'Kỵ Binh Xung Kích',
+    unitClass: 'cavalry',
+    level: 1,
+    xp: 0,
+    portraitUrl: CAVALRY_PORTRAIT,
+    baseHp: 195,
+    baseAtk: 60,
+    baseDef: 26,
+    baseMove: 4,
+    baseRange: 1,
+    equippedSkillUids: [null, null, null, null],
+  },
+  {
+    id: 'hero_vannhi',
+    name: 'Vân Nhi',
+    title: 'Pháp Sư Tinh Tú',
+    unitClass: 'mage',
+    level: 1,
+    xp: 0,
+    portraitUrl: MAGE_PORTRAIT,
+    baseHp: 158,
+    baseAtk: 64,
+    baseDef: 20,
+    baseMove: 3,
+    baseRange: 2,
+    equippedSkillUids: [null, null, null, null],
+  },
+];
+
+export const CAMPAIGN_STAGES: StageDefinition[] = [
+  {
+    id: 1,
+    name: 'Bìa Rừng Bình Minh',
+    subtitle: 'Trận mở màn — Đánh bại toán cướp rừng thu thập Sách Kỹ Năng đầu tiên.',
+    recommendedPower: 380,
+    grid: [
+      [H, F, G, G, C, G, F, H],
+      [G, G, F, G, G, G, G, G],
+      [G, G, G, G, F, G, G, F],
+      [F, G, G, H, G, G, G, G],
+      [G, G, F, G, G, F, G, G],
+      [G, G, G, G, G, G, G, G],
+      [G, F, G, G, G, G, F, G],
+      [G, G, G, C, C, G, G, G],
+    ],
+    playerSpawns: [
+      [6, 2],
+      [6, 3],
+      [6, 4],
+      [6, 5],
+    ],
+    enemies: [
+      { id: 'e1_1', name: 'Lính Cướp Giáo', unitClass: 'lancer', level: 1, hp: 145, atk: 34, def: 18, move: 2, range: 1, row: 2, col: 2, skillTemplateIds: ['pierce_thrust'] },
+      { id: 'e1_2', name: 'Đao Phủ Rừng', unitClass: 'infantry', level: 1, hp: 140, atk: 38, def: 16, move: 3, range: 1, row: 2, col: 5, skillTemplateIds: ['heavy_slash'] },
+      { id: 'e1_3', name: 'Kỵ Sĩ Hoang', unitClass: 'cavalry', level: 1, hp: 130, atk: 40, def: 15, move: 3, range: 1, row: 1, col: 3, skillTemplateIds: [] },
+      { id: 'e1_4', name: 'Thủ Lĩnh Sói Đen', unitClass: 'infantry', level: 2, hp: 205, atk: 46, def: 22, move: 3, range: 1, row: 0, col: 4, isBoss: true, skillTemplateIds: ['war_cry', 'heavy_slash'] },
+    ],
+    rewards: { gold: 240, gems: 120, tickets: 2, guaranteedDropRarity: 'rare' },
+  },
+  {
+    id: 2,
+    name: 'Cầu Đá Ngầm',
+    subtitle: 'Trấn giữ cây cầu đá bắc qua sông bạc, tận dụng Thương thủ khắc Kỵ binh.',
+    recommendedPower: 520,
+    grid: [
+      [H, G, G, C, G, G, H, G],
+      [G, G, F, G, F, G, G, G],
+      [G, G, G, G, G, G, G, G],
+      [W, W, B, W, W, B, W, W],
+      [W, W, B, W, W, B, W, W],
+      [G, F, G, G, G, G, F, G],
+      [G, G, G, C, G, G, G, G],
+      [G, G, G, G, G, G, G, G],
+    ],
+    playerSpawns: [
+      [6, 1],
+      [6, 2],
+      [6, 5],
+      [6, 6],
+    ],
+    enemies: [
+      { id: 'e2_1', name: 'Kỵ Binh Tiên Phong', unitClass: 'cavalry', level: 2, hp: 175, atk: 46, def: 20, move: 4, range: 1, row: 2, col: 2, skillTemplateIds: ['wind_stride'] },
+      { id: 'e2_2', name: 'Thiết Thương Thủ', unitClass: 'lancer', level: 2, hp: 200, atk: 42, def: 26, move: 2, range: 1, row: 2, col: 5, skillTemplateIds: ['shield_wall'] },
+      { id: 'e2_3', name: 'Pháp Sư Sương', unitClass: 'mage', level: 2, hp: 135, atk: 50, def: 14, move: 2, range: 2, row: 1, col: 4, skillTemplateIds: ['frost_arrow'] },
+      { id: 'e2_4', name: 'Kỵ Tướng Thiết Kỷ', unitClass: 'cavalry', level: 3, hp: 260, atk: 56, def: 24, move: 4, range: 1, row: 0, col: 3, isBoss: true, skillTemplateIds: ['blood_lance'] },
+    ],
+    rewards: { gold: 340, gems: 150, tickets: 2, guaranteedDropRarity: 'rare' },
+  },
+  {
+    id: 3,
+    name: 'Thành Cổ Hỏa Diệm',
+    subtitle: 'Đột phá pháo đài đá cổ, cẩn thận phép nổ chữ thập từ Hỏa Pháp Sư.',
+    recommendedPower: 680,
+    grid: [
+      [C, H, G, C, C, G, H, C],
+      [G, G, F, G, G, F, G, G],
+      [G, C, G, G, G, G, C, G],
+      [G, G, G, W, W, G, G, G],
+      [F, G, G, G, G, G, G, F],
+      [G, G, H, G, G, H, G, G],
+      [G, G, G, G, G, G, G, G],
+      [G, G, C, G, G, C, G, G],
+    ],
+    playerSpawns: [
+      [6, 1],
+      [6, 3],
+      [6, 4],
+      [6, 6],
+    ],
+    enemies: [
+      { id: 'e3_1', name: 'Vệ Binh Thành Cổ', unitClass: 'lancer', level: 3, hp: 240, atk: 48, def: 32, move: 2, range: 1, row: 2, col: 1, skillTemplateIds: ['shield_wall'] },
+      { id: 'e3_2', name: 'Vệ Binh Thành Cổ', unitClass: 'infantry', level: 3, hp: 230, atk: 54, def: 28, move: 3, range: 1, row: 2, col: 6, skillTemplateIds: ['twin_blade'] },
+      { id: 'e3_3', name: 'Hỏa Pháp Sư', unitClass: 'mage', level: 3, hp: 170, atk: 60, def: 18, move: 2, range: 2, row: 1, col: 2, skillTemplateIds: ['cross_fire'] },
+      { id: 'e3_4', name: 'Mục Sư Tro Tàn', unitClass: 'cleric', level: 3, hp: 180, atk: 42, def: 20, move: 2, range: 2, row: 1, col: 5, skillTemplateIds: ['holy_nova'] },
+      { id: 'e3_5', name: 'Đô Đốc Hỏa Thành', unitClass: 'infantry', level: 4, hp: 330, atk: 66, def: 34, move: 3, range: 1, row: 0, col: 4, isBoss: true, skillTemplateIds: ['twin_blade', 'war_cry'] },
+    ],
+    rewards: { gold: 460, gems: 200, tickets: 3, guaranteedDropRarity: 'epic' },
+  },
+  {
+    id: 4,
+    name: 'Đèo Gió Sấm',
+    subtitle: 'Địa hình đồi núi hiểm trở, quái tinh anh sở hữu kỹ năng Sử Thi liên hoàn.',
+    recommendedPower: 860,
+    grid: [
+      [H, H, C, G, G, C, H, H],
+      [H, F, G, H, H, G, F, H],
+      [G, G, G, G, G, G, G, G],
+      [G, F, H, W, W, H, F, G],
+      [G, G, G, G, G, G, G, G],
+      [F, H, G, C, G, G, H, F],
+      [G, G, G, G, G, G, G, G],
+      [G, G, G, G, G, G, G, G],
+    ],
+    playerSpawns: [
+      [6, 2],
+      [6, 3],
+      [6, 4],
+      [6, 5],
+    ],
+    enemies: [
+      { id: 'e4_1', name: 'Phong Kỵ Tinh Anh', unitClass: 'cavalry', level: 4, hp: 255, atk: 68, def: 26, move: 4, range: 1, row: 2, col: 0, skillTemplateIds: ['blood_lance'] },
+      { id: 'e4_2', name: 'Phong Kỵ Tinh Anh', unitClass: 'cavalry', level: 4, hp: 255, atk: 68, def: 26, move: 4, range: 1, row: 2, col: 7, skillTemplateIds: ['wind_stride'] },
+      { id: 'e4_3', name: 'Lôi Sư Cổ Đại', unitClass: 'mage', level: 4, hp: 215, atk: 74, def: 22, move: 3, range: 2, row: 1, col: 3, skillTemplateIds: ['thunder_arc'] },
+      { id: 'e4_4', name: 'Thánh Hộ Thương', unitClass: 'lancer', level: 4, hp: 310, atk: 58, def: 38, move: 3, range: 1, row: 1, col: 4, skillTemplateIds: ['thorns_counter', 'shield_wall'] },
+      { id: 'e4_5', name: 'Sấm Tướng Lục Lâm', unitClass: 'boss', level: 5, hp: 430, atk: 78, def: 36, move: 3, range: 2, row: 0, col: 2, isBoss: true, skillTemplateIds: ['sky_judgment', 'soul_siphon'] },
+    ],
+    rewards: { gold: 600, gems: 260, tickets: 4, guaranteedDropRarity: 'epic' },
+  },
+  {
+    id: 5,
+    name: 'Ngai Vàng Cổ Long',
+    subtitle: 'Trận chiến cuối cùng chống Hắc Long Đế — tỉ lệ rớt Sách Thần Thoại cực cao!',
+    recommendedPower: 1120,
+    grid: [
+      [C, H, G, C, C, G, H, C],
+      [G, G, H, G, G, H, G, G],
+      [W, G, G, G, G, G, G, W],
+      [W, F, G, C, C, G, F, W],
+      [G, G, G, G, G, G, G, G],
+      [F, G, H, G, G, H, G, F],
+      [G, G, G, G, G, G, G, G],
+      [G, G, C, G, G, C, G, G],
+    ],
+    playerSpawns: [
+      [6, 1],
+      [6, 2],
+      [6, 5],
+      [6, 6],
+    ],
+    enemies: [
+      { id: 'e5_1', name: 'Long Vệ Thương', unitClass: 'lancer', level: 5, hp: 350, atk: 68, def: 42, move: 3, range: 1, row: 2, col: 2, skillTemplateIds: ['shield_wall', 'thorns_counter'] },
+      { id: 'e5_2', name: 'Long Vệ Kiếm', unitClass: 'infantry', level: 5, hp: 340, atk: 76, def: 36, move: 3, range: 1, row: 2, col: 5, skillTemplateIds: ['twin_blade'] },
+      { id: 'e5_3', name: 'Huyết Long Pháp Sư', unitClass: 'mage', level: 5, hp: 255, atk: 88, def: 26, move: 3, range: 2, row: 1, col: 6, skillTemplateIds: ['dragon_meteor'] },
+      { id: 'e5_4', name: 'Hắc Long Đế', unitClass: 'boss', level: 6, hp: 620, atk: 92, def: 44, move: 3, range: 2, row: 0, col: 3, isBoss: true, skillTemplateIds: ['dragon_meteor', 'sovereign_cleave', 'soul_siphon'] },
+    ],
+    rewards: { gold: 900, gems: 360, tickets: 5, guaranteedDropRarity: 'ssr' },
+  },
+];
+
+export function generateEndlessStage(floor: number): StageDefinition {
+  const scale = 1 + (floor - 1) * 0.24;
+  const templates: StageDefinition['enemies'] = [
+    {
+      id: `end_${floor}_1`,
+      name: `Chiến Binh Tầng ${floor}`,
+      unitClass: floor % 3 === 0 ? 'cavalry' : 'infantry',
+      level: floor + 2,
+      hp: Math.round(190 * scale),
+      atk: Math.round(48 * scale),
+      def: Math.round(24 * scale),
+      move: 3,
+      range: 1,
+      row: 2,
+      col: 2,
+      skillTemplateIds: floor >= 3 ? ['twin_blade'] : ['heavy_slash'],
+    },
+    {
+      id: `end_${floor}_2`,
+      name: `Hộ Vệ Tháp ${floor}`,
+      unitClass: 'lancer',
+      level: floor + 2,
+      hp: Math.round(210 * scale),
+      atk: Math.round(44 * scale),
+      def: Math.round(29 * scale),
+      move: 3,
+      range: 1,
+      row: 2,
+      col: 5,
+      skillTemplateIds: floor >= 2 ? ['shield_wall', 'thorns_counter'] : ['pierce_thrust'],
+    },
+    {
+      id: `end_${floor}_3`,
+      name: `Học Giả Hắc Ám`,
+      unitClass: 'mage',
+      level: floor + 2,
+      hp: Math.round(150 * scale),
+      atk: Math.round(56 * scale),
+      def: Math.round(16 * scale),
+      move: 2,
+      range: 2,
+      row: 1,
+      col: 6,
+      skillTemplateIds: floor >= 4 ? ['dragon_meteor'] : ['cross_fire'],
+    },
+    {
+      id: `end_${floor}_boss`,
+      name: `Chúa Tể Tầng ${floor}`,
+      unitClass: 'boss',
+      level: floor + 3,
+      hp: Math.round(320 * scale),
+      atk: Math.round(62 * scale),
+      def: Math.round(30 * scale),
+      move: 3,
+      range: 2,
+      row: 0,
+      col: 3,
+      isBoss: true,
+      skillTemplateIds: floor >= 3 ? ['sky_judgment', 'sovereign_cleave'] : ['blood_lance', 'war_cry'],
+    },
+  ];
+
+  return {
+    id: 100 + floor,
+    name: `Tháp Luyện Kỹ — Tầng ${floor}`,
+    subtitle: 'Quái mạnh dần theo từng tầng, tỉ lệ rớt Sách Kỹ Năng Sử Thi & Thần Thoại tăng cao!',
+    recommendedPower: Math.round(500 * scale),
+    grid: [
+      [H, G, C, C, G, G, H, G],
+      [G, F, G, G, F, G, G, G],
+      [G, G, G, W, W, G, G, G],
+      [G, G, G, B, B, G, G, G],
+      [F, G, G, G, G, G, G, F],
+      [G, G, H, G, G, H, G, G],
+      [G, G, G, C, G, G, G, G],
+      [G, G, G, G, G, G, G, G],
+    ],
+    playerSpawns: [
+      [6, 1],
+      [6, 2],
+      [6, 5],
+      [6, 6],
+    ],
+    enemies: templates,
+    rewards: {
+      gold: Math.round(280 + floor * 110),
+      gems: Math.round(130 + floor * 35),
+      tickets: floor % 2 === 0 ? 3 : 2,
+      guaranteedDropRarity: floor >= 5 ? 'ssr' : floor >= 2 ? 'epic' : 'rare',
+    },
+  };
+}
