@@ -23,6 +23,14 @@
       "portalX": 12,
       "portalY": 11,
       "description": "Bản đồ chuẩn Map Maker (10×10, tile 48px) với Boss Đỏ rơi Bí Kíp Giáng Long Thập Bát Chưởng và cổng về Tòa Thành."
+    },
+    {
+      "id": "map_test",
+      "name": "Bản Đồ Thử Nghiệm",
+      "file": "map_test.json",
+      "portalX": 14,
+      "portalY": 11,
+      "description": "Bản đồ dùng để kiểm tra tính năng."
     }
   ]
 }
