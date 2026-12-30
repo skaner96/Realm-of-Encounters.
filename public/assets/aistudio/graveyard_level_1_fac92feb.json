@@ -1,0 +1,33 @@
+{
+  "name": "graveyard_level_1",
+  "cols": 10,
+  "rows": 10,
+  "tileSize": 48,
+  "objects": [
+    {
+      "col": 0,
+      "row": 0,
+      "id": "player_spawn"
+    },
+    {
+      "col": 5,
+      "row": 1,
+      "id": "boss_red",
+      "npcName": "Boss Đỏ",
+      "drops": [
+        {
+          "itemId": "mat_tich_giang_long_thap_bat_chuong",
+          "chance": 1
+        }
+      ]
+    },
+    {
+      "col": 2,
+      "row": 0,
+      "id": "portal",
+      "targetMap": "toa_thanh",
+      "targetX": 0,
+      "targetY": 0
+    }
+  ]
+}

@@ -1,7 +1,10 @@
 import { requestQueuedImage } from './assetLoader.ts';
 import { chibiAudio } from './audio.ts';
 import {
+  ANGEL_SWORD_NAME,
+  ANGEL_SWORD_VISUAL_ID,
   computeEffectiveStats,
+  createAngelSwordItem,
   drawLayeredHero,
   generateRandomEquip,
   STARTER_TEST_BAG,
@@ -14,7 +17,15 @@ import {
   drawGraveProp2D,
   drawGraveyardFloor2D,
   drawSkeleton2D,
+  FOG_CELL_SIZE,
+  FOG_COLS,
+  FOG_ROWS,
+  FOG_VISION_RADIUS,
+  GRAVE_MAZE_PROPS,
   GRAVE_PROPS,
+  GraveyardFogOfWar,
+  SUB_BOSS_MAZE_X,
+  SUB_BOSS_MAZE_Y,
   type TileDeco,
 } from './graveyardRenderer.ts';
 import {
@@ -35,10 +46,44 @@ import {
   drawCitadelProp2D,
   drawWoodenCitadelGate,
   GATE_HALF_H,
+  GODDESS_STATUE_RADIUS,
+  GODDESS_STATUE_X,
+  GODDESS_STATUE_Y,
   GRAVEYARD_GATE_Y,
   GRAVEYARD_H,
   GRAVEYARD_W,
 } from './citadelRenderer.ts';
+import {
+  drawFarmFloor2D,
+  drawRusticFarmGate2D,
+  FARM_EXIT_GATE_X,
+  FARM_EXIT_GATE_Y,
+  FARM_GATE_CITADEL_X,
+  FARM_GATE_CITADEL_Y,
+  FARM_GATE_HALF_W,
+  FARM_H,
+  FARM_PIER_X,
+  FARM_PIER_Y,
+  FARM_PROPS,
+  FARM_W,
+  resolveFarmTerrainCollision,
+} from './farmRenderer.ts';
+import {
+  drawSmithyBats2D,
+  drawSmithyFloor2D,
+  drawSmithyLighting2D,
+  MINE_PORTAL_X,
+  MINE_PORTAL_Y,
+  resolveSmithyTerrainCollision,
+  SMITHY_EXIT_GATE_X,
+  SMITHY_EXIT_GATE_Y,
+  SMITHY_GATE_CITADEL_X,
+  SMITHY_GATE_CITADEL_Y,
+  SMITHY_GATE_HALF_W,
+  SMITHY_H,
+  SMITHY_PROPS,
+  SMITHY_W,
+} from './smithyRenderer.ts';
 import {
   BONE_TIER_ORDER,
   canInscribeSkillInBook,
@@ -60,9 +105,42 @@ import {
   computeSkillCooldown,
   computeSkillDamage,
   generateRandomSkill,
+  getSkillTemplate,
   RARITY_INFO,
-  SKILL_TEMPLATES,
 } from './skills.ts';
+import {
+  createEquipmentFromCatalog,
+  fetchPublicMapJson,
+  getSkillIdForBook,
+  isSkillBookId,
+  loadItemsCatalog,
+  parseDropVfxFromVietnameseText,
+  parseVfxFromVietnameseDesc,
+} from './itemsCatalog.ts';
+import {
+  createDropConvergeEvent,
+  drawDropCinematicVignette,
+  drawDropConvergeDragons,
+  drawGroundFloorAura,
+  drawGroundLootLightPillar,
+  drawGroundWeaponOrGear,
+  getGroundRarityPalette,
+  preloadDragonHeadSprite,
+  type DropConvergeEvent,
+} from './dropVfx.ts';
+import { drawKeywordAreaVfx, drawKeywordProjectileVfx } from './keywordVfxRenderer.ts';
+import {
+  CoopWorldClient,
+  type CoopConnectionStatus,
+  type CoopMonsterDeadEvent,
+  type CoopMonsterHitEvent,
+  type CoopPersonalLootEvent,
+  type CoopTickEvent,
+} from './coopClient.ts';
+import {
+  DEFAULT_APPEARANCE_FEMALE,
+  DEFAULT_APPEARANCE_MALE,
+} from './types.ts';
 import type {
   Afterimage,
   AreaEffect,
@@ -70,7 +148,16 @@ import type {
   BoneMaterialType,
   BossTelegraph,
   CameraViewMode,
+  CharacterAppearance,
+  CharacterGender,
+  CharacterProfession,
+  CompactEquipVisual,
+  CoopWorldSnapshot,
   DroppedSkillOrb,
+  EditorBrush,
+  EditorMapJson,
+  EditorMode,
+  EditorPlacedItem,
   EquipSlotKey,
   EquipmentItem,
   EquippedSlot,
@@ -79,12 +166,14 @@ import type {
   ForgeResources,
   GameZone,
   GemType,
+  GraveProp,
   GroundDecal,
   HeroPose,
   HudSnapshot,
   MonsterCorpse,
   MonsterState,
   MonsterTier,
+  OnlinePlayerSummary,
   OwnedSkill,
   Particle,
   PickupNotice,
@@ -92,24 +181,52 @@ import type {
   PlayerState,
   PlayerStatsBreakdown,
   Projectile,
+  RemoteMinionState,
+  RemotePlayerState,
+  ServerMonsterSnapshot,
   SkillRarity,
   SkillId,
   SlashArc,
   StatKey,
   SummonedMinion,
+  TeleportMapData,
+  WorldChatMessage,
   WorldNpc,
 } from './types.ts';
 import {
+  cellKey,
+  cellToWorldCenter,
+  createCustomEditorNpc,
+  CUSTOM_MAP_H,
+  CUSTOM_MAP_W,
+  drawBlankMapFloor2D,
+  drawCustomPortal2D,
+  drawCustomWallOrTree2D,
+  drawEditorGridOverlay2D,
+  EDITOR_CELL_SIZE,
+  getVariantDef,
+  parseEditorMapJson,
+  resolvePortalTargetZone,
+  serializeEditorMapJson,
+  worldToCell,
+} from './mapEditor.ts';
+import {
   createCitadelResidentNpcs,
+  createFarmGatekeeperNpc,
   createGateGuardNpcs,
+  createSmithyGatekeeperNpc,
+  createSmithyMinerNpcs,
   drawCitadelResidentSprite,
+  drawFarmGatekeeperSprite,
   drawGateGuardSprite,
   drawPatrolSoldierSprite,
+  drawSmithyGatekeeperSprite,
+  drawSmithyMinerSprite,
   drawNpcSpeechBubble,
   getInterNpcDialogue,
 } from './npcs.ts';
 import { renderFirstPersonScene } from './firstPersonRenderer.ts';
-import type { PlayerSaveData, SavedMinion } from '../services/cloudSave.ts';
+import { sanitizePlayerSave, type PlayerSaveData, type SavedMinion } from '../services/cloudSave.ts';
 import {
   getSkillDragRadius,
   getSkillDragRange,
@@ -128,6 +245,11 @@ const WALL_PAD = 58;
 const HIT_DROP_CHANCE = 0.24;
 const HIT_PITY_THRESHOLD = 6;
 const DASH_MAX_COOLDOWN = 0.62;
+const ANGEL_SWORD_GROUND_X = GODDESS_STATUE_X + 108;
+const ANGEL_SWORD_GROUND_Y = GODDESS_STATUE_Y + 34;
+const ANGEL_SWORD_PICKUP_RADIUS = 74;
+const ANGEL_SKY_BEAM_INTERVAL = 10.0;
+const ANGEL_WINGS_MAX_COOLDOWN = 1.0;
 const SUB_BOSS_SPAWN_SEC = 180; // 3 minutes (Boss Vàng)
 const BOSS_SPAWN_SEC = 300; // 5 minutes (Boss Đỏ)
 
@@ -164,6 +286,184 @@ const MONSTER_SPAWNS: MonsterSpawnDef[] = [
   { id: 12, name: 'Ma Xương Kiếm', tier: 'elite', kind: 'raider', x: 1400, y: 1360, maxHp: 300, speed: 118, damage: 30, radius: 20, scale: 1.0, tint: 'rgba(96, 165, 250, 0.65)' },
 ];
 
+function findClearMazePos(x: number, y: number, radius: number): { x: number; y: number } {
+  let px = Math.max(90, Math.min(GRAVEYARD_W - 90, x));
+  let py = Math.max(90, Math.min(GRAVEYARD_H - 90, y));
+  for (let pass = 0; pass < 6; pass++) {
+    let pushed = false;
+    for (const prop of GRAVE_MAZE_PROPS) {
+      const dx = px - prop.x;
+      const dy = py - prop.y;
+      const dist = Math.hypot(dx, dy);
+      const minDist = prop.radius + radius + 12;
+      if (dist < minDist) {
+        const nx = dist > 0.01 ? dx / dist : Math.cos((pass + 1) * 1.1);
+        const ny = dist > 0.01 ? dy / dist : Math.sin((pass + 1) * 1.1);
+        px = prop.x + nx * minDist;
+        py = prop.y + ny * minDist;
+        pushed = true;
+      }
+    }
+    px = Math.max(90, Math.min(GRAVEYARD_W - 90, px));
+    py = Math.max(90, Math.min(GRAVEYARD_H - 90, py));
+    if (!pushed) break;
+  }
+  return { x: Math.round(px), y: Math.round(py) };
+}
+
+function generateGraveyard100Spawns(): MonsterSpawnDef[] {
+  const spawns: MonsterSpawnDef[] = [];
+  const makeWhite = (id: number, x: number, y: number): MonsterSpawnDef => {
+    const pos = findClearMazePos(x, y, 17);
+    return {
+      id,
+      name: 'Bộ Xương Trắng',
+      tier: 'normal',
+      kind: 'raider',
+      x: pos.x,
+      y: pos.y,
+      maxHp: 100,
+      speed: 78,
+      damage: 15,
+      radius: 17,
+      scale: 0.88,
+      tint: 'rgba(226, 232, 240, 0.55)',
+    };
+  };
+  const makeBlue = (id: number, x: number, y: number): MonsterSpawnDef => {
+    const pos = findClearMazePos(x, y, 20);
+    return {
+      id,
+      name: 'Ma Xương Kiếm',
+      tier: 'elite',
+      kind: 'raider',
+      x: pos.x,
+      y: pos.y,
+      maxHp: 300,
+      speed: 118,
+      damage: 30,
+      radius: 20,
+      scale: 1.0,
+      tint: 'rgba(96, 165, 250, 0.65)',
+    };
+  };
+
+  let id = 1;
+  // 1. Early path (West entry & winding approaches): 12 scattered White Skeletons (1–2–3 per spot)
+  const earlyWhite: [number, number][] = [
+    [325, 845],
+    [340, 910],
+    [255, 650],
+    [255, 1080],
+    [215, 360], [285, 395], // west-north dead end pair
+    [225, 1345], [295, 1375], // west-south dead end pair
+    [555, 760], [600, 825], [565, 920], // group of 3 right inside gate
+    [580, 1020],
+  ];
+  for (const [x, y] of earlyWhite) {
+    spawns.push(makeWhite(id++, x, y));
+  }
+
+  // 2. Mid path (Winding central labyrinth & dead ends): 31 White + 30 Blue Skeletons
+  const midWhiteClusters: [number, number, number][] = [
+    [640, 400, 3], // upper-west pocket
+    [790, 380, 2],
+    [640, 1270, 3], // lower-west pocket
+    [820, 1275, 2],
+    [1060, 420, 3], // upper corridor
+    [1060, 860, 4], // central crossing
+    [1090, 1300, 3], // lower corridor
+    [1460, 280, 3], // north dead-end crypt vault
+    [1400, 860, 4], // central S-curve
+    [1380, 1320, 2], // south-center passage
+    [1640, 1180, 2], // east-mid dead-end alcove
+  ];
+  for (const [cx, cy, count] of midWhiteClusters) {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / Math.max(1, count)) * Math.PI * 2;
+      const rad = count > 1 ? 34 : 0;
+      spawns.push(makeWhite(id++, cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad));
+    }
+  }
+
+  // IDs 44..73: 30 Blue Skeletons in mid-labyrinth packs
+  const midBlueClusters: [number, number, number][] = [
+    [660, 500, 2],
+    [720, 1520, 2],
+    [1080, 220, 3],
+    [1080, 930, 3],
+    [1100, 1460, 2],
+    [1460, 360, 3],
+    [1560, 820, 4],
+    [1410, 1080, 3],
+    [1620, 1290, 3],
+    [1810, 740, 2],
+    [1820, 1080, 3],
+  ];
+  for (const [cx, cy, count] of midBlueClusters) {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / Math.max(1, count)) * Math.PI * 2 + 0.35;
+      const rad = count > 1 ? 42 : 0;
+      spawns.push(makeBlue(id++, cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad));
+    }
+  }
+
+  // 3. Boss Vàng arena (SE): 10 White (id 74..83) + 5 Blue (id 84..88) + 1 Boss Vàng (id 99)
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2;
+    const rad = i % 2 === 0 ? 132 : 165;
+    spawns.push(makeWhite(id++, SUB_BOSS_MAZE_X + Math.cos(ang) * rad, SUB_BOSS_MAZE_Y + Math.sin(ang) * rad * 0.72));
+  }
+  for (let i = 0; i < 5; i++) {
+    const ang = (i / 5) * Math.PI * 2 + 0.4;
+    spawns.push(makeBlue(id++, SUB_BOSS_MAZE_X + Math.cos(ang) * 95, SUB_BOSS_MAZE_Y + Math.sin(ang) * 76));
+  }
+
+  // 4. Boss Đỏ arena (NE Grand Tomb, spawns ONLY after Boss Vàng dies): 10 Blue (id 89..98) + 1 Boss Đỏ (id 100)
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2;
+    const rad = i % 2 === 0 ? 150 : 186;
+    spawns.push(makeBlue(id++, BOSS_SPAWN_X + Math.cos(ang) * rad, BOSS_SPAWN_Y + Math.sin(ang) * rad * 0.72));
+  }
+
+  const subPos = findClearMazePos(SUB_BOSS_MAZE_X, SUB_BOSS_MAZE_Y, 46);
+  spawns.push({
+    id: 99,
+    name: 'Boss Vàng',
+    tier: 'sub_boss',
+    kind: 'captain',
+    x: subPos.x,
+    y: subPos.y,
+    maxHp: 1200,
+    speed: 112,
+    damage: 55,
+    radius: 46,
+    scale: 2.64,
+    tint: 'rgba(250, 204, 21, 0.92)',
+  });
+
+  const bossPos = findClearMazePos(BOSS_SPAWN_X, BOSS_SPAWN_Y, 58);
+  spawns.push({
+    id: 100,
+    name: 'Boss Đỏ',
+    tier: 'boss',
+    kind: 'captain',
+    x: bossPos.x,
+    y: bossPos.y,
+    maxHp: 2500,
+    speed: 106,
+    damage: 110,
+    radius: 58,
+    scale: 3.52,
+    tint: 'rgba(239, 68, 68, 0.95)',
+  });
+
+  return spawns;
+}
+
+const GRAVEYARD_BOSS_RED_ESCORT_IDS = [89, 90, 91, 92, 93, 94, 95, 96, 97, 98];
+const GRAVEYARD_100_SPAWNS = generateGraveyard100Spawns();
+
 interface AmbientEmber {
   x: number;
   y: number;
@@ -187,6 +487,17 @@ export class ChibiGameEngine {
   private elapsed = 0;
   private hitstopTimer = 0;
   private shakeMag = 0;
+  private dropShakeTimer = 0;
+  private dropShakeDuration = 0;
+  private dropShakeMag = 0;
+  private dropConvergeEffects: DropConvergeEvent[] = [];
+  private dropZoomFactor = 1;
+  private dropZoomTarget = 1;
+  private dropZoomHoldTimer = 0;
+  private dropCamBlend = 0;
+  private dropCamTargetX = 0;
+  private dropCamTargetY = 0;
+  private dropVignetteIntensity = 0;
   private hudSyncTimer = 0;
 
   // Cinematic polish states
@@ -219,10 +530,51 @@ export class ChibiGameEngine {
   private cameraFreePan = false;
   private zone: GameZone = 'citadel';
   private gateOpen = 0;
+  private farmGateOpen = 0;
+  private smithyGateOpen = 0;
   private transitionPhase: 'none' | 'out' | 'in' = 'none';
   private transitionAlpha = 0;
   private pendingZone: GameZone | null = null;
+  private pendingPortalTarget: { x?: number; y?: number } | null = null;
   private safeWarnTimer = 0;
+  private editorActive = false;
+  private editorMode: EditorMode = 'overlay';
+  private editorReturnZone: GameZone = 'citadel';
+  private editorBrush: EditorBrush = {
+    tool: 'tree',
+    variant: 'green_tree',
+    portalTarget: 'citadel',
+  };
+  private editorHoverCell: { c: number; r: number } | null = null;
+  private customWorldW = CUSTOM_MAP_W;
+  private customWorldH = CUSTOM_MAP_H;
+  private customCellSize = EDITOR_CELL_SIZE;
+  private customSpawnCell: { c: number; r: number } | null = null;
+  private customMapName: string | null = null;
+  private customPortalFetching = false;
+  private customMapsByZone: Partial<Record<GameZone, Map<string, EditorPlacedItem>>> = {};
+  private customPropsByZone: Partial<
+    Record<GameZone, { prop: GraveProp; item: EditorPlacedItem }[]>
+  > = {};
+  private customPortalsByZone: Partial<
+    Record<
+      GameZone,
+      {
+        id: number;
+        c: number;
+        r: number;
+        x: number;
+        y: number;
+        to: GameZone;
+        targetMapRaw?: string;
+        targetX?: number;
+        targetY?: number;
+        label?: string;
+      }[]
+    >
+  > = {};
+  private customNpcsByZone: Partial<Record<GameZone, WorldNpc[]>> = {};
+  private customPortalCooldown = 0;
   private viewMode: CameraViewMode = 'topdown';
   private fpYaw = 0;
   private fpPitchOffset = 0;
@@ -278,7 +630,17 @@ export class ChibiGameEngine {
   private minions: SummonedMinion[] = [];
   private gateGuards: WorldNpc[] = [];
   private citadelResidents: WorldNpc[] = [];
+  private farmGatekeeper: WorldNpc = createFarmGatekeeperNpc();
+  private smithyGatekeeper: WorldNpc = createSmithyGatekeeperNpc();
+  private smithyWorkers: WorldNpc[] = createSmithyMinerNpcs();
+  private farmGateNotice: { id: number; npcName: string; message: string } | null = null;
+  private farmGateDeniedCooldown = false;
+  private smithyGateDeniedCooldown = false;
+  private minePortalCooldown = false;
+  private activeWorkerNoticeId: number | null = null;
   private drops: DroppedSkillOrb[] = [];
+  private itemImageCache = new Map<string, HTMLImageElement>();
+  private itemImageReady = new Map<string, boolean>();
   private afterimages: Afterimage[] = [];
   private slashes: SlashArc[] = [];
   private projectiles: Projectile[] = [];
@@ -317,6 +679,19 @@ export class ChibiGameEngine {
   private goddessHealTickTimer = 0;
   private forgeResources: ForgeResources = createInitialForgeResources();
   private nearBlacksmith = false;
+  private nearGoddessStatue = false;
+  private nearAngelSword = false;
+  private angelSkyBeamTimer = ANGEL_SKY_BEAM_INTERVAL;
+  private angelWingsCooldownLeft = 0;
+  private angelSkyBeams: {
+    x: number;
+    y: number;
+    life: number;
+    maxLife: number;
+    width: number;
+    followPlayer?: boolean;
+    isTeleport?: boolean;
+  }[] = [];
   private blacksmithExitGuard = false;
   private forgeOpenSeq = 0;
 
@@ -325,6 +700,198 @@ export class ChibiGameEngine {
   private dropsCollected = 0;
   private playerDead = false;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
+
+  private conqueredMaps: { graveyard: boolean } = { graveyard: false };
+  private graveyardQuest: {
+    killedIds: number[];
+    subBossDefeated: boolean;
+    bossDefeated: boolean;
+    victoryCutsceneDone?: boolean;
+    constructionCutsceneDone?: boolean;
+    fogBits?: string;
+  } = {
+    killedIds: [],
+    subBossDefeated: false,
+    bossDefeated: false,
+    victoryCutsceneDone: false,
+    constructionCutsceneDone: false,
+    fogBits: '',
+  };
+  private fogOfWar = new GraveyardFogOfWar(GRAVEYARD_W, GRAVEYARD_H);
+  private fogFadeAlpha = 1;
+  private cutscenePhase: 'none' | 'boss_quake' | 'victory_soldiers' | 'victory_villagers' | 'construction' = 'none';
+  private cutsceneTimer = 0;
+  private cutsceneDuration = 0;
+  private cutsceneHoldStarted = false;
+  private cutsceneHoldTimer = 0;
+  private cutsceneBossX = BOSS_SPAWN_X;
+  private cutsceneBossY = BOSS_SPAWN_Y;
+  private cutsceneFocusX = BOSS_SPAWN_X;
+  private cutsceneFocusY = BOSS_SPAWN_Y;
+  private cutsceneNpcs: WorldNpc[] = [];
+  private cutsceneTargets = new Map<number, { x: number; y: number; propId?: number; hopPhase: number }>();
+  private mazeDismantleProgress = new Map<number, number>();
+  private onConquestComplete?: () => void;
+
+  // Performance telemetry (smoothed real FPS) & cached camera culling rect
+  private fpsValue = 60;
+  private fpsFrames = 0;
+  private fpsAccum = 0;
+  private cullLeft = -200;
+  private cullTop = -200;
+  private cullRight = 3000;
+  private cullBottom = 1920;
+
+  public getFps(): number {
+    return this.fpsValue;
+  }
+
+  public getNetworkPingMs(): number | null {
+    return this.coopClient?.getPingMs() ?? null;
+  }
+
+  public isInCullRect(wx: number, wy: number, pad = 120): boolean {
+    return (
+      wx + pad >= this.cullLeft &&
+      wx - pad <= this.cullRight &&
+      wy + pad >= this.cullTop &&
+      wy - pad <= this.cullBottom
+    );
+  }
+
+  public isMonsterCurrentlyVisible(m: MonsterState): boolean {
+    const isUnconqueredGrave = this.zone === 'graveyard' && !this.conqueredMaps.graveyard;
+    if (!isUnconqueredGrave || this.fogFadeAlpha <= 0.25) return true;
+    return this.fogOfWar.isPointVisible(
+      m.x,
+      m.y,
+      this.player.x,
+      this.player.y,
+      FOG_VISION_RADIUS,
+      Math.max(22, m.radius * 0.75)
+    );
+  }
+
+  public renderMinimapToCanvas(canvas: HTMLCanvasElement) {
+    if (this.zone !== 'graveyard' || this.conqueredMaps.graveyard) return;
+    const size = canvas.width;
+    if (size <= 0) return;
+    const mctx = canvas.getContext('2d');
+    if (!mctx) return;
+    const props = this.getCurrentGraveProps();
+    this.fogOfWar.updateVisibility(this.player.x, this.player.y, FOG_VISION_RADIUS, props);
+    const visibleEnemies: { x: number; y: number; tier: MonsterState['tier'] }[] = [];
+    for (let i = 0; i < this.monsters.length; i++) {
+      const m = this.monsters[i];
+      if (!m.alive) continue;
+      if (this.isMonsterCurrentlyVisible(m)) {
+        visibleEnemies.push({ x: m.x, y: m.y, tier: m.tier });
+      }
+    }
+    this.fogOfWar.renderMinimap(
+      mctx,
+      size,
+      this.player.x,
+      this.player.y,
+      FOG_VISION_RADIUS,
+      props,
+      visibleEnemies
+    );
+  }
+
+  public setOnConquestComplete(cb: () => void) {
+    this.onConquestComplete = cb;
+  }
+
+  public isGraveyardConquered(): boolean {
+    return this.conqueredMaps.graveyard;
+  }
+
+  private isCoopActiveInCurrentZone(): boolean {
+    if (!this.coopClient?.isConnected()) return false;
+    // Unconquered Graveyard runs as a solo instance until Boss Đỏ & cutscenes finish
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) return false;
+    return true;
+  }
+
+  private getCurrentGraveProps() {
+    if (!this.conqueredMaps.graveyard || this.cutscenePhase === 'construction') {
+      return GRAVE_MAZE_PROPS;
+    }
+    return GRAVE_PROPS;
+  }
+
+  private initMonstersForZone() {
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) {
+      const killedSet = new Set(this.graveyardQuest.killedIds);
+      const subDead = this.graveyardQuest.subBossDefeated || killedSet.has(99);
+      const bossDead = this.graveyardQuest.bossDefeated || killedSet.has(100);
+      this.graveyardQuest.subBossDefeated = subDead;
+      this.graveyardQuest.bossDefeated = bossDead;
+      this.fogFadeAlpha = this.cutscenePhase === 'none' ? 1 : 0;
+      const list: MonsterState[] = [];
+      for (const def of GRAVEYARD_100_SPAWNS) {
+        const isRedGroup = def.id === 100 || GRAVEYARD_BOSS_RED_ESCORT_IDS.includes(def.id);
+        if (isRedGroup && !subDead) continue;
+        if (killedSet.has(def.id)) continue;
+        const m = this.spawnMonster(def);
+        m.respawnTimer = 999999;
+        list.push(m);
+      }
+      this.monsters = list;
+      this.subBossSpawned = !subDead;
+      this.bossSpawned = subDead && !bossDead;
+      // Resume interrupted cutscene if Boss Đỏ was already defeated on reload
+      if (bossDead && this.cutscenePhase === 'none') {
+        if (!this.graveyardQuest.victoryCutsceneDone) {
+          this.startVictorySoldiersCutscene(BOSS_SPAWN_X, BOSS_SPAWN_Y);
+        } else if (!this.graveyardQuest.constructionCutsceneDone) {
+          this.startConstructionCutscene();
+        } else {
+          this.finishGraveyardConquest();
+        }
+      }
+    } else if (this.zone === 'farm' || this.zone === 'smithy') {
+      this.fogOfWar.revealAll();
+      this.fogFadeAlpha = 0;
+      this.monsters = [];
+    } else if (this.zone === 'custom') {
+      this.fogOfWar.revealAll();
+      this.fogFadeAlpha = 0;
+      this.monsters = [];
+    } else {
+      this.fogOfWar.revealAll();
+      this.fogFadeAlpha = 0;
+      this.monsters = MONSTER_SPAWNS.map((def) => this.spawnMonster(def));
+    }
+    this.rebuildCustomZoneEntities(this.zone);
+    this.syncCustomMonstersInCurrentZone();
+  }
+
+  // Co-op real-time multiplayer state
+  private playerName = 'Hiệp Sĩ';
+  private playerGender: CharacterGender = 'male';
+  private playerAppearance: CharacterAppearance = DEFAULT_APPEARANCE_MALE;
+  private playerProfession: CharacterProfession = 'adventurer';
+  private coopClient: CoopWorldClient | null = null;
+  private coopStatus: CoopConnectionStatus = 'disconnected';
+  private selfCoopUid = '';
+  private remotePlayers = new Map<string, RemotePlayerState & { rx: number; ry: number }>();
+  private monsterNetTargets = new Map<
+    number,
+    { tx: number; ty: number; vx: number; vy: number; facing: 1 | -1; aiState: MonsterState['aiState'] }
+  >();
+  private chatHistory: WorldChatMessage[] = [];
+  private localChatText = '';
+  private localChatTimer = 0;
+  private lastEquipHash = '';
+  private coopSyncAccum = 0;
+  private onOnlineStateChange?: (state: {
+    status: CoopConnectionStatus;
+    players: OnlinePlayerSummary[];
+    chat: WorldChatMessage[];
+  }) => void;
+  private onQuotaExceeded?: () => void;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
     this.canvas = canvas;
@@ -354,6 +921,10 @@ export class ChibiGameEngine {
     this.resetWorld(false);
     this.resize();
     this.emitHud();
+    void preloadDragonHeadSprite();
+    void loadItemsCatalog().then(() => {
+      this.emitHud();
+    });
   }
 
   private initCapeRibbons() {
@@ -441,6 +1012,7 @@ export class ChibiGameEngine {
       squashX: 1,
       squashY: 1,
       tilt: 0,
+      profession: this.playerProfession,
     };
   }
 
@@ -535,12 +1107,20 @@ export class ChibiGameEngine {
   public resetWorld(keepBag = false) {
     this.player = this.createInitialPlayer();
     this.initCapeRibbons();
-    this.monsters = MONSTER_SPAWNS.map((def) => this.spawnMonster(def));
+    this.initMonstersForZone();
     this.corpses = [];
     this.clones = [];
     this.minions = [];
-    this.gateGuards = createGateGuardNpcs();
+    this.gateGuards = this.conqueredMaps.graveyard ? createGateGuardNpcs() : [];
     this.citadelResidents = createCitadelResidentNpcs();
+    this.farmGatekeeper = createFarmGatekeeperNpc();
+    this.smithyGatekeeper = createSmithyGatekeeperNpc();
+    this.smithyWorkers = createSmithyMinerNpcs();
+    this.farmGateNotice = null;
+    this.farmGateDeniedCooldown = false;
+    this.smithyGateDeniedCooldown = false;
+    this.minePortalCooldown = false;
+    this.activeWorkerNoticeId = null;
     this.drops = [];
     this.afterimages = [];
     this.slashes = [];
@@ -553,6 +1133,11 @@ export class ChibiGameEngine {
     this.playerDead = false;
     this.hitstopTimer = 0;
     this.shakeMag = 0;
+    this.dropShakeTimer = 0;
+    this.dropShakeDuration = 0;
+    this.dropShakeMag = 0;
+    this.dropConvergeEffects = [];
+    this.resetDropCameraState();
     this.screenFlash = 0;
     this.zoomPunch = 0;
     this.skyDarken = 0;
@@ -568,7 +1153,29 @@ export class ChibiGameEngine {
     this.bossTelegraphs = [];
     this.boneAuraActiveTimer = 0;
     this.goddessHealTickTimer = 0;
+    this.angelSkyBeamTimer = ANGEL_SKY_BEAM_INTERVAL;
+    this.angelWingsCooldownLeft = 0;
+    this.angelSkyBeams = [];
+    this.nearAngelSword = false;
+    this.cutscenePhase = 'none';
+    this.cutsceneTimer = 0;
+    this.cutsceneHoldStarted = false;
+    this.cutsceneHoldTimer = 0;
+    this.cutsceneNpcs = [];
+    this.cutsceneTargets.clear();
+    this.mazeDismantleProgress.clear();
     if (!keepBag) {
+      this.conqueredMaps = { graveyard: false };
+      this.graveyardQuest = {
+        killedIds: [],
+        subBossDefeated: false,
+        bossDefeated: false,
+        victoryCutsceneDone: false,
+        constructionCutsceneDone: false,
+        fogBits: '',
+      };
+      this.fogOfWar.reset();
+      this.fogFadeAlpha = 1;
       this.initDefaultTestSkills();
       this.bag = [];
       this.offerQueue = [];
@@ -583,15 +1190,15 @@ export class ChibiGameEngine {
       this.bookSlotCooldowns = [0, 0];
       this.bookSlotMaxCooldowns = [1, 1];
       this.npcChatCooldown = 12 + Math.random() * 8;
-      this.equipBag = STARTER_TEST_BAG.map((item) => ({
-        ...item,
-        inscribedSkills: item.inscribedSkills ? [...item.inscribedSkills] : undefined,
-      }));
+      this.equipBag = [];
       this.forgeResources = createInitialForgeResources();
       this.boneMaterials = { white: 10, blue: 10, gold: 10, red: 10 };
       this.dropsCollected = 0;
       this.recentNotice = null;
       this.noticeTimer = 0;
+      const initialStats = this.getEffectiveStats();
+      this.player.hp = initialStats.maxHp;
+      this.player.mp = initialStats.maxMp;
     } else {
       const stats = this.getEffectiveStats();
       this.player.hp = stats.maxHp;
@@ -602,9 +1209,12 @@ export class ChibiGameEngine {
     this.nearBlacksmith = false;
     this.blacksmithExitGuard = false;
     this.gateOpen = 0;
+    this.farmGateOpen = 0;
+    this.smithyGateOpen = 0;
     this.transitionPhase = 'none';
     this.transitionAlpha = 0;
     this.pendingZone = null;
+    this.pendingPortalTarget = null;
     this.cameraFreePan = false;
     this.updateMinZoom();
     this.camX = this.player.x;
@@ -673,6 +1283,7 @@ export class ChibiGameEngine {
         baseSpd: p.baseSpd,
         statPoints: p.statPoints,
         allocatedStats: { ...p.allocatedStats },
+        profession: p.profession,
       },
       progress: {
         kills: this.kills,
@@ -705,10 +1316,54 @@ export class ChibiGameEngine {
       ),
       bag: this.bag.map((s) => ({ ...s })),
       minions,
+      conqueredMaps: { ...this.conqueredMaps },
+      graveyardQuest: {
+        killedIds: [...this.graveyardQuest.killedIds],
+        subBossDefeated: this.graveyardQuest.subBossDefeated,
+        bossDefeated: this.graveyardQuest.bossDefeated,
+        victoryCutsceneDone: Boolean(this.graveyardQuest.victoryCutsceneDone),
+        constructionCutsceneDone: Boolean(this.graveyardQuest.constructionCutsceneDone),
+        fogBits: this.conqueredMaps.graveyard ? '' : this.fogOfWar.serializeHex(),
+      },
     };
   }
 
-  public applyCloudSave(save: PlayerSaveData) {
+  public applyCloudSave(rawSave: PlayerSaveData) {
+    const save = sanitizePlayerSave(rawSave);
+    this.conqueredMaps = save.conqueredMaps
+      ? { graveyard: Boolean(save.conqueredMaps.graveyard) }
+      : { graveyard: false };
+    this.graveyardQuest = save.graveyardQuest
+      ? {
+          killedIds: Array.isArray(save.graveyardQuest.killedIds) ? [...save.graveyardQuest.killedIds] : [],
+          subBossDefeated: Boolean(save.graveyardQuest.subBossDefeated),
+          bossDefeated: Boolean(save.graveyardQuest.bossDefeated),
+          victoryCutsceneDone: Boolean(save.graveyardQuest.victoryCutsceneDone),
+          constructionCutsceneDone: Boolean(save.graveyardQuest.constructionCutsceneDone),
+          fogBits: typeof save.graveyardQuest.fogBits === 'string' ? save.graveyardQuest.fogBits : '',
+        }
+      : {
+          killedIds: [],
+          subBossDefeated: false,
+          bossDefeated: false,
+          victoryCutsceneDone: false,
+          constructionCutsceneDone: false,
+          fogBits: '',
+        };
+    if (this.conqueredMaps.graveyard) {
+      this.fogOfWar.revealAll();
+      this.fogFadeAlpha = 0;
+    } else {
+      this.fogOfWar.loadHex(this.graveyardQuest.fogBits);
+      this.fogFadeAlpha = 1;
+    }
+    this.cutscenePhase = 'none';
+    this.cutsceneTimer = 0;
+    this.cutsceneHoldStarted = false;
+    this.cutsceneHoldTimer = 0;
+    this.cutsceneNpcs = [];
+    this.cutsceneTargets.clear();
+    this.mazeDismantleProgress.clear();
     const ch = save.character;
     this.player.level = ch.level;
     this.player.xp = ch.xp;
@@ -721,6 +1376,13 @@ export class ChibiGameEngine {
     this.player.baseSpd = ch.baseSpd;
     this.player.statPoints = ch.statPoints;
     this.player.allocatedStats = { ...ch.allocatedStats };
+    this.playerProfession =
+      ch.profession === 'farmer'
+        ? 'farmer'
+        : ch.profession === 'blacksmith'
+          ? 'blacksmith'
+          : 'adventurer';
+    this.player.profession = this.playerProfession;
 
     this.equippedGear = {
       leftHand: save.equippedGear.leftHand ? { ...save.equippedGear.leftHand } : null,
@@ -762,12 +1424,25 @@ export class ChibiGameEngine {
     this.kills = save.progress.kills;
     this.dropsCollected = save.progress.dropsCollected;
     this.matchElapsed = save.progress.matchElapsed;
-    this.zone = save.progress.zone === 'graveyard' ? 'graveyard' : 'citadel';
+    this.zone =
+      save.progress.zone === 'graveyard'
+        ? 'graveyard'
+        : save.progress.zone === 'farm'
+          ? 'farm'
+          : save.progress.zone === 'smithy'
+            ? 'smithy'
+            : 'citadel';
     this.playerDead = false;
 
     if (this.zone === 'citadel') {
       this.player.x = CITADEL_W / 2;
       this.player.y = CITADEL_H / 2 + 80;
+    } else if (this.zone === 'farm') {
+      this.player.x = FARM_EXIT_GATE_X;
+      this.player.y = FARM_EXIT_GATE_Y + 95;
+    } else if (this.zone === 'smithy') {
+      this.player.x = SMITHY_EXIT_GATE_X;
+      this.player.y = SMITHY_EXIT_GATE_Y - 76;
     } else {
       this.player.x = WORLD_W / 2;
       this.player.y = WORLD_H - 260;
@@ -829,6 +1504,15 @@ export class ChibiGameEngine {
     const tick = (ts: number) => {
       const rawDt = (ts - this.lastTs) / 1000;
       this.lastTs = ts;
+      if (rawDt > 0 && rawDt < 1) {
+        this.fpsFrames++;
+        this.fpsAccum += rawDt;
+        if (this.fpsAccum >= 0.4) {
+          this.fpsValue = Math.max(1, Math.min(240, Math.round(this.fpsFrames / this.fpsAccum)));
+          this.fpsFrames = 0;
+          this.fpsAccum = 0;
+        }
+      }
       const dt = Math.min(0.05, Math.max(0.001, rawDt));
       this.update(dt);
       this.render();
@@ -866,20 +1550,92 @@ export class ChibiGameEngine {
   }
 
   private getWorldW(): number {
-    return this.zone === 'citadel' ? CITADEL_W : GRAVEYARD_W;
+    return this.zone === 'citadel'
+      ? CITADEL_W
+      : this.zone === 'farm'
+        ? FARM_W
+        : this.zone === 'smithy'
+          ? SMITHY_W
+          : this.zone === 'custom'
+            ? this.customWorldW
+            : GRAVEYARD_W;
   }
 
   private getWorldH(): number {
-    return this.zone === 'citadel' ? CITADEL_H : GRAVEYARD_H;
+    return this.zone === 'citadel'
+      ? CITADEL_H
+      : this.zone === 'farm'
+        ? FARM_H
+        : this.zone === 'smithy'
+          ? SMITHY_H
+          : this.zone === 'custom'
+            ? this.customWorldH
+            : GRAVEYARD_H;
+  }
+
+  private getActiveCellSize(): number {
+    return this.zone === 'custom' ? this.customCellSize : EDITOR_CELL_SIZE;
+  }
+
+  private getWallPad(): number {
+    if (this.zone === 'custom') {
+      return Math.min(WALL_PAD, Math.max(12, Math.floor(this.customCellSize * 0.28)));
+    }
+    return WALL_PAD;
+  }
+
+  private getCustomPropsForZone(zone: GameZone = this.zone): GraveProp[] {
+    const entries = this.customPropsByZone[zone];
+    if (!entries || entries.length === 0) return [];
+    return entries.map((e) => e.prop);
   }
 
   private getCurrentProps() {
-    return this.zone === 'citadel' ? CITADEL_PROPS : GRAVE_PROPS;
+    const base =
+      this.zone === 'citadel'
+        ? CITADEL_PROPS
+        : this.zone === 'farm'
+          ? FARM_PROPS
+          : this.zone === 'smithy'
+            ? SMITHY_PROPS
+            : this.zone === 'custom'
+              ? []
+              : this.getCurrentGraveProps();
+    const custom = this.getCustomPropsForZone(this.zone);
+    return custom.length > 0 ? [...base, ...custom] : base;
+  }
+
+  private hasCustomMonstersInZone(zone: GameZone = this.zone): boolean {
+    if (this.monsters.some((m) => m.alive && m.isCustomPlaced)) return true;
+    const map = this.customMapsByZone[zone];
+    if (!map) return false;
+    for (const item of map.values()) {
+      if (item.t === 'monster') return true;
+    }
+    return false;
+  }
+
+  private isZoneSafeForCombat(): boolean {
+    if (this.zone === 'custom') return false;
+    if (this.zone === 'graveyard') return false;
+    return !this.hasCustomMonstersInZone(this.zone);
+  }
+
+  private isCombatZoneActive(): boolean {
+    return !this.isZoneSafeForCombat();
   }
 
   private updateMinZoom() {
     const w = this.getWorldW();
     const h = this.getWorldH();
+    if (this.editorActive) {
+      const fitAll = Math.min(this.viewW / w, this.viewH / h) * 0.85;
+      this.minZoom = Math.max(0.22, Math.min(0.85, fitAll));
+      const topZoom = Math.max(this.maxZoom, 2.8);
+      if (this.zoom < this.minZoom) this.zoom = this.minZoom;
+      if (this.zoom > topZoom) this.zoom = topZoom;
+      return;
+    }
     // Ensure viewport never reveals black empty space outside map bounds
     this.minZoom = Math.max(this.viewW / w, this.viewH / h);
     if (this.zoom < this.minZoom) this.zoom = this.minZoom;
@@ -904,10 +1660,11 @@ export class ChibiGameEngine {
   }
 
   public zoomBy(factor: number, focusScreenX?: number, focusScreenY?: number) {
-    if (this.paused || this.viewMode === 'firstperson') return;
+    if ((this.paused && !this.editorActive) || this.viewMode === 'firstperson') return;
     this.updateMinZoom();
     const prevZoom = this.zoom;
-    const nextZoom = Math.max(this.minZoom, Math.min(this.maxZoom, prevZoom * factor));
+    const topZoom = this.editorActive ? Math.max(this.maxZoom, 2.8) : this.maxZoom;
+    const nextZoom = Math.max(this.minZoom, Math.min(topZoom, prevZoom * factor));
     if (Math.abs(nextZoom - prevZoom) < 0.0005) return;
 
     if (focusScreenX !== undefined && focusScreenY !== undefined) {
@@ -923,8 +1680,23 @@ export class ChibiGameEngine {
     this.updatePointerWorld();
   }
 
+  public resetEditorView() {
+    if (!this.editorActive || this.viewMode === 'firstperson') return;
+    const w = this.getWorldW();
+    const h = this.getWorldH();
+    this.updateMinZoom();
+    const fitZoom = Math.min(this.viewW / w, this.viewH / h) * 0.9;
+    const defaultZoom = w < 1000 || h < 1000 ? fitZoom : Math.max(fitZoom, 0.88);
+    const topZoom = Math.max(this.maxZoom, 2.8);
+    this.zoom = Math.max(this.minZoom, Math.min(topZoom, defaultZoom));
+    this.camX = w / 2;
+    this.camY = h / 2;
+    this.clampCamera();
+    this.updatePointerWorld();
+  }
+
   public panCameraBy(dxScreen: number, dyScreen: number) {
-    if (this.paused || this.viewMode === 'firstperson') return;
+    if ((this.paused && !this.editorActive) || this.viewMode === 'firstperson') return;
     this.camX -= dxScreen / this.zoom;
     this.camY -= dyScreen / this.zoom;
     this.clampCamera();
@@ -962,8 +1734,692 @@ export class ChibiGameEngine {
     this.paused = paused;
     if (paused) {
       this.clearKeys();
+      this.attackingHold = false;
       this.lastPointerX = null;
     }
+    this.syncCoopState(true);
+  }
+
+  public setOnOnlineStateChange(
+    cb?: (state: {
+      status: CoopConnectionStatus;
+      players: OnlinePlayerSummary[];
+      chat: WorldChatMessage[];
+    }) => void
+  ) {
+    this.onOnlineStateChange = cb;
+    this.emitOnlineState();
+  }
+
+  public setCharacterIdentity(
+    name: string,
+    gender: CharacterGender,
+    appearance?: CharacterAppearance,
+    triggerSync = true,
+    profession?: CharacterProfession
+  ) {
+    const clean = name.trim().slice(0, 20);
+    if (clean.length >= 2) {
+      this.playerName = clean;
+    }
+    this.playerGender = gender === 'female' ? 'female' : 'male';
+    if (appearance) {
+      this.playerAppearance = appearance;
+    } else if (!this.playerAppearance) {
+      this.playerAppearance = this.playerGender === 'female' ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE;
+    }
+    if (profession) {
+      this.playerProfession =
+        profession === 'farmer'
+          ? 'farmer'
+          : profession === 'blacksmith'
+            ? 'blacksmith'
+            : 'adventurer';
+      this.player.profession = this.playerProfession;
+    }
+    if (triggerSync) {
+      this.syncCoopState(true);
+    }
+    this.emitOnlineState();
+  }
+
+  public setProfession(prof: CharacterProfession) {
+    this.playerProfession =
+      prof === 'farmer'
+        ? 'farmer'
+        : prof === 'blacksmith'
+          ? 'blacksmith'
+          : 'adventurer';
+    this.player.profession = this.playerProfession;
+    if (this.playerProfession === 'farmer' && this.farmGateNotice?.npcName === this.farmGatekeeper.name) {
+      this.farmGateNotice = null;
+      this.farmGateDeniedCooldown = false;
+    }
+    if (this.playerProfession === 'blacksmith' && this.farmGateNotice?.npcName === this.smithyGatekeeper.name) {
+      this.farmGateNotice = null;
+      this.smithyGateDeniedCooldown = false;
+    }
+    this.emitHud();
+  }
+
+  public dismissFarmGateNotice() {
+    if (!this.farmGateNotice) return;
+    this.farmGateNotice = null;
+    this.activeWorkerNoticeId = null;
+    this.emitHud();
+  }
+
+  public tryInteractNpcAtScreen(screenX: number, screenY: number): boolean {
+    if (!this.active || this.paused || this.editorActive) return false;
+
+    const customNpcs = this.customNpcsByZone[this.zone] ?? [];
+    const baseCandidates: WorldNpc[] =
+      this.zone === 'citadel'
+        ? [this.farmGatekeeper, this.smithyGatekeeper, ...this.citadelResidents]
+        : this.zone === 'smithy'
+          ? [...this.smithyWorkers]
+          : this.zone === 'graveyard'
+            ? [...this.gateGuards]
+            : [];
+    const candidates = customNpcs.length > 0 ? [...baseCandidates, ...customNpcs] : baseCandidates;
+
+    let hitNpc: WorldNpc | null = null;
+    if (this.viewMode === 'firstperson') {
+      let bestDist = 340;
+      for (const npc of candidates) {
+        const dx = npc.x - this.player.x;
+        const dy = npc.y - this.player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > bestDist) continue;
+        const angDiff = Math.abs(this.normalizeAngle(Math.atan2(dy, dx) - this.fpYaw));
+        if (angDiff < 0.34) {
+          bestDist = dist;
+          hitNpc = npc;
+        }
+      }
+      if (!hitNpc && this.zone === 'smithy') {
+        const dx = MINE_PORTAL_X - this.player.x;
+        const dy = MINE_PORTAL_Y - this.player.y;
+        const dist = Math.hypot(dx, dy);
+        const angDiff = Math.abs(this.normalizeAngle(Math.atan2(dy, dx) - this.fpYaw));
+        if (dist < 260 && angDiff < 0.42) {
+          this.farmGateNotice = {
+            id: this.nextId++,
+            npcName: 'Hang động thợ mỏ',
+            message: 'Khu vực này đang được khai phá, sẽ sớm mở cửa!',
+          };
+          this.activeWorkerNoticeId = null;
+          this.emitHud();
+          return true;
+        }
+      }
+    } else {
+      const wx = this.camX + (screenX - this.viewW / 2) / this.zoom;
+      const wy = this.camY + (screenY - this.viewH / 2) / this.zoom;
+      let bestDist = 56;
+      for (const npc of candidates) {
+        const d = Math.hypot(wx - npc.x, wy - (npc.y - 26));
+        if (d < bestDist) {
+          bestDist = d;
+          hitNpc = npc;
+        }
+      }
+      if (!hitNpc && this.zone === 'smithy') {
+        if (Math.hypot(wx - MINE_PORTAL_X, wy - MINE_PORTAL_Y) < 92) {
+          this.farmGateNotice = {
+            id: this.nextId++,
+            npcName: 'Hang động thợ mỏ',
+            message: 'Khu vực này đang được khai phá, sẽ sớm mở cửa!',
+          };
+          this.activeWorkerNoticeId = null;
+          this.emitHud();
+          return true;
+        }
+      }
+    }
+
+    if (!hitNpc) return false;
+
+    hitNpc.facing = this.player.x >= hitNpc.x ? 1 : -1;
+    let message = hitNpc.dialogues[0] ?? '';
+    if (hitNpc.kind === 'smithy_gatekeeper') {
+      message =
+        this.player.profession === 'blacksmith'
+          ? 'Lối vào Hang Thợ Rèn luôn mở rộng chào đón người cùng nghề!'
+          : 'Khu vực này chỉ dành riêng cho Thợ Rèn, người ngoài không được phép vào!';
+    } else if (hitNpc.kind === 'farm_gatekeeper') {
+      message =
+        this.player.profession === 'farmer'
+          ? 'Cổng Farm luôn rộng mở cho những người Nông dân chăm chỉ!'
+          : 'Khu vực này chỉ dành riêng cho nghề Nông dân, bạn không thể vào trong!';
+    } else if (hitNpc.dialogues.length > 0) {
+      hitNpc.dialogueIndex = (hitNpc.dialogueIndex + 1) % hitNpc.dialogues.length;
+      message = hitNpc.dialogues[hitNpc.dialogueIndex];
+    }
+
+    hitNpc.dialogueShowTimer = 4.6;
+    this.activeWorkerNoticeId = hitNpc.id;
+    this.farmGateNotice = {
+      id: this.nextId++,
+      npcName: hitNpc.name,
+      message,
+    };
+    this.emitHud();
+    return true;
+  }
+
+  public setOnQuotaExceeded(cb?: () => void) {
+    this.onQuotaExceeded = cb;
+  }
+
+  public connectCoop(uid: string, name: string, gender: CharacterGender, appearance?: CharacterAppearance) {
+    this.selfCoopUid = uid;
+    this.setCharacterIdentity(name, gender, appearance, false);
+    if (!this.coopClient) {
+      this.coopClient = new CoopWorldClient({
+        onStatusChange: (status) => {
+          this.coopStatus = status;
+          if (status === 'disconnected') {
+            this.remotePlayers.clear();
+            this.monsterNetTargets.clear();
+          }
+          this.emitOnlineState();
+          this.emitHud();
+        },
+        onInit: (snap) => this.handleCoopInit(snap),
+        onPlayerJoined: (pl) => this.handleCoopPlayerJoined(pl),
+        onPlayerLeft: (leftUid) => {
+          this.remotePlayers.delete(leftUid);
+          this.emitOnlineState();
+        },
+        onPlayersDelta: (players) => this.handleCoopPlayersDelta(players),
+        onTick: (ev) => this.handleCoopTick(ev),
+        onMonsterSpawned: (m) => this.handleCoopMonsterSpawned(m),
+        onMonsterHit: (ev) => this.handleCoopMonsterHit(ev),
+        onMonsterDead: (ev) => this.handleCoopMonsterDead(ev),
+        onPersonalLoot: (ev) => this.handleCoopPersonalLoot(ev),
+        onChat: (msg) => this.handleCoopChat(msg),
+        onQuotaExceeded: () => {
+          this.coopStatus = 'disconnected';
+          this.selfCoopUid = '';
+          this.remotePlayers.clear();
+          this.monsterNetTargets.clear();
+          this.emitOnlineState();
+          this.emitHud();
+          this.onQuotaExceeded?.();
+        },
+      });
+    }
+    this.coopClient.connect(() => {
+      const stats = this.getEffectiveStats();
+      return {
+        uid: this.selfCoopUid,
+        name: this.playerName,
+        gender: this.playerGender,
+        appearance: this.playerAppearance,
+        level: this.player.level,
+        zone: this.zone,
+        x: this.player.x,
+        y: this.player.y,
+        facing: this.player.facing,
+        hp: Math.round(stats.hp),
+        maxHp: Math.round(stats.maxHp),
+        isBusyPanel: this.paused,
+        equipped: this.buildCompactEquipped(),
+        minions: this.buildRemoteMinions(),
+      };
+    });
+  }
+
+  public disconnectCoop() {
+    this.coopClient?.disconnect();
+    this.coopStatus = 'disconnected';
+    this.selfCoopUid = '';
+    this.remotePlayers.clear();
+    this.monsterNetTargets.clear();
+    this.chatHistory = [];
+    this.emitOnlineState();
+    this.emitHud();
+  }
+
+  public sendWorldChat(text: string) {
+    const clean = text.trim().slice(0, 120);
+    if (!clean) return;
+    if (this.coopClient?.isConnected()) {
+      this.coopClient.sendChat(clean);
+    } else {
+      // Local echo fallback when disconnected
+      this.localChatText = clean;
+      this.localChatTimer = 4.5;
+    }
+  }
+
+  private buildCompactEquipped(): Partial<Record<EquipSlotKey, CompactEquipVisual | null>> {
+    const slots: EquipSlotKey[] = ['leftHand', 'rightHand', 'armor', 'helmet', 'cape', 'ring'];
+    const out: Partial<Record<EquipSlotKey, CompactEquipVisual | null>> = {};
+    for (const slot of slots) {
+      const item = this.equippedGear[slot];
+      if (!item) {
+        out[slot] = null;
+        continue;
+      }
+      out[slot] = {
+        slot,
+        visualId: item.visualId,
+        icon: item.icon,
+        primaryColor: item.primaryColor,
+        accentColor: item.accentColor,
+        weaponKind: item.weaponKind,
+        handedness: item.handedness,
+        boneColors: item.boneColors,
+        redGlow: item.redGlow,
+      };
+    }
+    return out;
+  }
+
+  private compactToEquipRecord(
+    compact?: Partial<Record<EquipSlotKey, CompactEquipVisual | null>>
+  ): Record<EquipSlotKey, EquipmentItem | null> {
+    const slots: EquipSlotKey[] = ['leftHand', 'rightHand', 'armor', 'helmet', 'cape', 'ring'];
+    const rec: Record<EquipSlotKey, EquipmentItem | null> = {
+      leftHand: null,
+      rightHand: null,
+      armor: null,
+      helmet: null,
+      cape: null,
+      ring: null,
+    };
+    if (!compact) return rec;
+    for (const slot of slots) {
+      const c = compact[slot];
+      if (!c) continue;
+      rec[slot] = {
+        uid: `remote_${slot}_${c.visualId}`,
+        slot,
+        name: c.visualId,
+        rarity: 'common',
+        statLabel: '',
+        icon: c.icon,
+        visualId: c.visualId,
+        primaryColor: c.primaryColor,
+        accentColor: c.accentColor,
+        weaponKind: c.weaponKind,
+        handedness: c.handedness,
+        boneColors: c.boneColors,
+        redGlow: c.redGlow,
+      };
+    }
+    return rec;
+  }
+
+  private buildRemoteMinions(): RemoteMinionState[] {
+    return this.minions.slice(0, 20).map((mn) => ({
+      id: mn.id,
+      tier: mn.tier,
+      kind: mn.kind,
+      name: mn.name,
+      x: Math.round(mn.x * 10) / 10,
+      y: Math.round(mn.y * 10) / 10,
+      vx: Math.round(mn.vx * 10) / 10,
+      vy: Math.round(mn.vy * 10) / 10,
+      facing: mn.facing,
+      hp: Math.round(mn.hp),
+      maxHp: mn.maxHp,
+      radius: mn.radius,
+      scale: mn.scale,
+      tint: mn.tint,
+    }));
+  }
+
+  private syncCoopState(force = false) {
+    if (!this.coopClient?.isConnected()) return;
+    const stats = this.getEffectiveStats();
+    const compactEquip = this.buildCompactEquipped();
+    const eqHash = JSON.stringify(compactEquip);
+    const includeEquip = force || eqHash !== this.lastEquipHash;
+    if (includeEquip) {
+      this.lastEquipHash = eqHash;
+    }
+    this.coopClient.sendSync(
+      {
+        zone: this.zone,
+        x: Math.round(this.player.x * 10) / 10,
+        y: Math.round(this.player.y * 10) / 10,
+        vx: Math.round(this.player.vx * 10) / 10,
+        vy: Math.round(this.player.vy * 10) / 10,
+        facing: this.player.facing,
+        pose: this.paused ? 'idle' : this.getHeroPose(),
+        walkPhase: this.player.walkPhase,
+        level: this.player.level,
+        hp: Math.round(stats.hp),
+        maxHp: Math.round(stats.maxHp),
+        isBusyPanel: this.paused,
+        castColor: this.heroCastColor,
+        castTimer: this.heroCastTimer > 0 ? this.heroCastTimer : 0,
+        name: this.playerName,
+        gender: this.playerGender,
+        appearance: this.playerAppearance,
+        equipped: includeEquip ? compactEquip : undefined,
+        minions: this.buildRemoteMinions(),
+      },
+      force
+    );
+  }
+
+  private emitOnlineState() {
+    if (!this.onOnlineStateChange) return;
+    const stats = this.getEffectiveStats();
+    const summaries: OnlinePlayerSummary[] = [];
+    if (this.selfCoopUid) {
+      summaries.push({
+        uid: this.selfCoopUid,
+        name: this.playerName,
+        gender: this.playerGender,
+        level: this.player.level,
+        zone: this.zone,
+        hp: Math.round(stats.hp),
+        maxHp: Math.round(stats.maxHp),
+      });
+    }
+    for (const rp of this.remotePlayers.values()) {
+      summaries.push({
+        uid: rp.uid,
+        name: rp.name,
+        gender: rp.gender,
+        level: rp.level,
+        zone: rp.zone,
+        hp: Math.round(rp.hp),
+        maxHp: Math.round(rp.maxHp),
+      });
+    }
+    this.onOnlineStateChange({
+      status: this.coopStatus,
+      players: summaries,
+      chat: [...this.chatHistory],
+    });
+  }
+
+  private upsertServerMonster(snap: ServerMonsterSnapshot, snapImmediately = false) {
+    let existing = this.monsters.find((m) => m.id === snap.id);
+    if (!existing) {
+      existing = this.spawnMonster(
+        {
+          id: snap.id,
+          name: snap.name,
+          tier: snap.tier,
+          kind: snap.kind,
+          x: snap.x,
+          y: snap.y,
+          maxHp: snap.maxHp,
+          speed: snap.speed,
+          damage: snap.damage,
+          radius: snap.radius,
+          scale: snap.scale,
+          tint: snap.tint,
+        },
+        Boolean(snap.isBossSummon)
+      );
+      existing.alive = snap.alive;
+      existing.hp = snap.hp;
+      existing.facing = snap.facing;
+      existing.aiState = snap.aiState;
+      this.monsters.push(existing);
+    } else {
+      existing.alive = snap.alive;
+      existing.maxHp = snap.maxHp;
+      existing.hp = Math.min(snap.maxHp, Math.max(0, snap.hp));
+      if (snapImmediately) {
+        existing.x = snap.x;
+        existing.y = snap.y;
+        existing.vx = snap.vx;
+        existing.vy = snap.vy;
+        existing.facing = snap.facing;
+        existing.aiState = snap.aiState;
+      } else {
+        this.monsterNetTargets.set(snap.id, {
+          tx: snap.x,
+          ty: snap.y,
+          vx: snap.vx,
+          vy: snap.vy,
+          facing: snap.facing,
+          aiState: snap.aiState,
+        });
+      }
+    }
+  }
+
+  private handleCoopInit(snap: CoopWorldSnapshot) {
+    this.selfCoopUid = snap.selfUid;
+    this.remotePlayers.clear();
+    for (const pl of snap.players) {
+      if (pl.uid === this.selfCoopUid) continue;
+      this.remotePlayers.set(pl.uid, { ...pl, rx: pl.x, ry: pl.y });
+    }
+    this.chatHistory = [...snap.chatHistory];
+    if (!(this.zone === 'graveyard' && !this.conqueredMaps.graveyard)) {
+      this.monsterNetTargets.clear();
+      this.monsters = [];
+      for (const ms of snap.monsters) {
+        this.upsertServerMonster(ms, true);
+      }
+      this.subBossCountdown = snap.subBossCountdown;
+      this.bossCountdown = snap.bossCountdown;
+      this.subBossSpawned = this.monsters.some((m) => m.alive && m.tier === 'sub_boss');
+      this.bossSpawned = this.monsters.some((m) => m.alive && m.tier === 'boss');
+    }
+    this.lastEquipHash = '';
+    this.syncCoopState(true);
+    this.emitOnlineState();
+    this.emitHud();
+  }
+
+  private handleCoopPlayerJoined(pl: RemotePlayerState) {
+    if (pl.uid === this.selfCoopUid) return;
+    this.remotePlayers.set(pl.uid, { ...pl, rx: pl.x, ry: pl.y });
+    this.spawnFloatingText(this.player.x, this.player.y - 106, `${pl.name} vừa vào thế giới`, '#34d399', 14);
+    this.emitOnlineState();
+    this.emitHud();
+  }
+
+  private handleCoopPlayersDelta(players: RemotePlayerState[]) {
+    let summaryChanged = false;
+    for (const pl of players) {
+      if (pl.uid === this.selfCoopUid) continue;
+      const prev = this.remotePlayers.get(pl.uid);
+      if (!prev) {
+        this.remotePlayers.set(pl.uid, { ...pl, rx: pl.x, ry: pl.y });
+        summaryChanged = true;
+      } else {
+        if (prev.zone !== pl.zone) {
+          prev.rx = pl.x;
+          prev.ry = pl.y;
+          summaryChanged = true;
+        }
+        if (prev.name !== pl.name || prev.level !== pl.level || prev.gender !== pl.gender) {
+          summaryChanged = true;
+        }
+        Object.assign(prev, pl);
+        // Ensure cleared chatText from server is not stuck stale
+        prev.chatText = pl.chatText;
+        prev.chatExpiresAt = pl.chatExpiresAt;
+      }
+    }
+    if (summaryChanged) {
+      this.emitOnlineState();
+    }
+  }
+
+  private handleCoopTick(ev: CoopTickEvent) {
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) return;
+    this.subBossCountdown = ev.subBossCountdown;
+    this.bossCountdown = ev.bossCountdown;
+    const seenIds = new Set<number>();
+    for (const ms of ev.monsters) {
+      seenIds.add(ms.id);
+      this.upsertServerMonster(ms, false);
+    }
+    // Sync boss spawn flags cleanly
+    this.subBossSpawned = this.monsters.some((m) => m.alive && m.tier === 'sub_boss');
+    this.bossSpawned = this.monsters.some((m) => m.alive && m.tier === 'boss');
+  }
+
+  private handleCoopMonsterSpawned(ms: ServerMonsterSnapshot) {
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) return;
+    this.upsertServerMonster(ms, true);
+    if (ms.tier === 'sub_boss') {
+      this.subBossSpawned = true;
+      if (this.zone === 'graveyard') {
+        chibiAudio.bossSpawn();
+        this.shakeMag = Math.max(this.shakeMag, 9);
+        this.spawnRingParticle(ms.x, ms.y, '#facc15', 160);
+        this.spawnFloatingText(ms.x, ms.y - 190, 'BOSS VÀNG XUẤT HIỆN!', '#facc15', 22);
+      }
+    } else if (ms.tier === 'boss') {
+      this.bossSpawned = true;
+      if (this.zone === 'graveyard') {
+        chibiAudio.bossSpawn();
+        this.shakeMag = Math.max(this.shakeMag, 14);
+        this.skyDarken = Math.max(this.skyDarken, 0.45);
+        this.spawnRingParticle(ms.x, ms.y, '#ef4444', 210);
+        this.spawnFloatingText(ms.x, ms.y - 240, 'BOSS ĐỎ GIÁNG LÂM!', '#ef4444', 25);
+      }
+    } else if (this.zone === 'graveyard') {
+      this.areas.push({
+        id: this.nextId++,
+        kind: 'respawn',
+        x: ms.x,
+        y: ms.y,
+        radius: 48,
+        damage: 0,
+        life: 0.5,
+        maxLife: 0.5,
+        delay: 0,
+        triggered: true,
+        color: ms.tint,
+        tickTimer: 0,
+      });
+    }
+  }
+
+  private handleCoopMonsterHit(ev: CoopMonsterHitEvent) {
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) return;
+    const m = this.monsters.find((it) => it.id === ev.monsterId);
+    if (!m) return;
+    m.hp = Math.max(0, Math.min(m.maxHp, ev.hp));
+    if (ev.sourceUid === this.selfCoopUid) return; // already showed optimistic VFX locally
+    m.hitFlash = 0.14;
+    m.vx += Math.cos(ev.knockAngle) * ev.knockForce;
+    m.vy += Math.sin(ev.knockAngle) * ev.knockForce;
+    if (this.zone === 'graveyard') {
+      this.spawnFloatingText(
+        m.x + (Math.random() - 0.5) * 20,
+        m.y - 54 * m.scale,
+        ev.crit ? `${ev.dmg}!` : `${ev.dmg}`,
+        ev.crit ? '#fde047' : '#cbd5e1',
+        ev.crit ? 19 : 14
+      );
+      this.spawnSparks(m.x, m.y - 18, ev.crit ? '#fde047' : '#94a3b8', ev.crit ? 9 : 4, 140);
+    }
+  }
+
+  private handleCoopMonsterDead(ev: CoopMonsterDeadEvent) {
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) return;
+    const ms = ev.monster;
+    this.subBossCountdown = ev.subBossCountdown;
+    this.bossCountdown = ev.bossCountdown;
+    const m = this.monsters.find((it) => it.id === ms.id);
+    if (m) {
+      m.alive = false;
+      m.hp = 0;
+      m.x = ms.x;
+      m.y = ms.y;
+    }
+    this.monsterNetTargets.delete(ms.id);
+
+    if (ms.tier === 'boss') this.bossSpawned = false;
+    if (ms.tier === 'sub_boss') this.subBossSpawned = false;
+
+    const killedBySelf = ev.killerUid === this.selfCoopUid;
+    if (killedBySelf) {
+      this.kills += 1;
+    }
+
+    if (this.zone === 'graveyard') {
+      chibiAudio.monsterDie();
+      const dieColor =
+        ms.tier === 'boss' ? '#ef4444' : ms.tier === 'sub_boss' ? '#facc15' : '#fb7185';
+      this.spawnRingParticle(ms.x, ms.y, dieColor, 68 * ms.scale);
+      this.spawnPetals(ms.x, ms.y - 16, dieColor, 14, 200);
+      this.spawnSparks(ms.x, ms.y - 16, '#fde047', 10, 170);
+
+      const corpse: MonsterCorpse = {
+        id: this.nextId++,
+        tier: ms.tier,
+        kind: ms.kind,
+        name: ms.name,
+        x: ms.x,
+        y: ms.y,
+        facing: ms.facing,
+        scale: ms.scale,
+        tint: ms.tint,
+        radius: ms.radius,
+        maxHp: ms.maxHp,
+        speed: ms.speed,
+        damage: ms.damage,
+        attackRange: ms.attackRange,
+        life: 10,
+        maxLife: 10,
+        fallProg: 0,
+        killedByPlayer: true,
+        summonTried: false,
+      };
+      this.corpses.push(corpse);
+
+      if (killedBySelf && (ev.source === 'skill_necro' || (m && m.necroCursedTimer > 0))) {
+        corpse.summonTried = true;
+        this.trySummonFromCorpse(corpse, 1);
+      }
+      if (ms.tier === 'boss') {
+        this.shakeMag = Math.max(this.shakeMag, 14);
+        this.spawnFloatingText(ms.x, ms.y - 180, `${ev.killerName} hạ gục Boss Đỏ!`, '#fde047', 20);
+      } else if (ms.tier === 'sub_boss') {
+        this.shakeMag = Math.max(this.shakeMag, 10);
+        this.spawnFloatingText(ms.x, ms.y - 150, `${ev.killerName} hạ gục Boss Vàng!`, '#facc15', 18);
+      }
+    }
+  }
+
+  private handleCoopPersonalLoot(ev: CoopPersonalLootEvent) {
+    if (ev.xp > 0) {
+      this.gainXp(ev.xp);
+    }
+    if (ev.bones && ev.bones.length > 0 && this.zone === 'graveyard') {
+      const spread = ev.tier === 'boss' ? 92 : ev.tier === 'sub_boss' ? 72 : 24;
+      ev.bones.forEach((bone, idx) => {
+        const ang = idx * 1.45 + Math.random() * 0.6;
+        const dist = idx === 0 && ev.bones.length === 1 ? 0 : 20 + Math.random() * spread;
+        this.spawnBoneDrop(ev.x + Math.cos(ang) * dist, ev.y + Math.sin(ang) * dist * 0.68, bone);
+      });
+    }
+  }
+
+  private handleCoopChat(msg: WorldChatMessage) {
+    this.chatHistory.push(msg);
+    if (this.chatHistory.length > 25) {
+      this.chatHistory.shift();
+    }
+    if (msg.uid === this.selfCoopUid) {
+      this.localChatText = msg.text;
+      this.localChatTimer = 4.5;
+    } else {
+      const rp = this.remotePlayers.get(msg.uid);
+      if (rp) {
+        rp.chatText = msg.text;
+        rp.chatExpiresAt = Date.now() + 4500;
+      }
+    }
+    this.emitOnlineState();
   }
 
   public getViewMode(): CameraViewMode {
@@ -989,6 +2445,10 @@ export class ChibiGameEngine {
     if (mode === 'firstperson') {
       if (this.zone === 'citadel') {
         this.resetFirstPersonCamera(Math.atan2(500 - this.player.y, 760 - this.player.x));
+      } else if (this.zone === 'farm') {
+        this.resetFirstPersonCamera(Math.PI / 2);
+      } else if (this.zone === 'smithy') {
+        this.resetFirstPersonCamera(-Math.PI / 2);
       } else {
         const nearest = this.findNearestMonster(1200);
         if (nearest) {
@@ -1024,7 +2484,7 @@ export class ChibiGameEngine {
     const kind = getSkillKind(skillId);
     const maxRange = getSkillDragRange(skillId);
     const radius = getSkillDragRadius(skillId, slot.skill.level);
-    const tpl = SKILL_TEMPLATES[skillId];
+    const tpl = getSkillTemplate(skillId);
 
     let wx = this.player.x;
     let wy = this.player.y;
@@ -1081,7 +2541,7 @@ export class ChibiGameEngine {
 
   public setKey(code: string, down: boolean) {
     if (down) {
-      if (this.paused) return;
+      if (this.paused || this.editorActive) return;
       this.keys.add(code);
       if (this.active) {
         if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyK') {
@@ -1098,6 +2558,13 @@ export class ChibiGameEngine {
           this.castBookSlot(0);
         } else if (code === 'Digit5') {
           this.castBookSlot(1);
+        } else if (
+          code === 'KeyE' &&
+          this.viewMode === 'topdown' &&
+          this.zone === 'citadel' &&
+          this.nearAngelSword
+        ) {
+          this.pickupAngelSword();
         }
       }
     } else {
@@ -1169,7 +2636,11 @@ export class ChibiGameEngine {
   }
 
   public setAttackHold(holding: boolean) {
-    if (holding && this.zone === 'citadel') {
+    if (this.editorActive) {
+      this.attackingHold = false;
+      return;
+    }
+    if (holding && this.isZoneSafeForCombat()) {
       this.attackingHold = false;
       this.warnSafeZone();
       return;
@@ -1306,10 +2777,135 @@ export class ChibiGameEngine {
     );
   }
 
+  public useInventoryItem(uid: string): { ok: boolean; message: string } {
+    const idx = this.equipBag.findIndex((item) => item.uid === uid);
+    if (idx === -1) return { ok: false, message: 'Không tìm thấy vật phẩm.' };
+    const chosen = this.equipBag[idx];
+
+    if (chosen.isSkillBook || (chosen.catalogItemId && isSkillBookId(chosen.catalogItemId))) {
+      const skillId: SkillId =
+        chosen.teachesSkillId ??
+        getSkillIdForBook(chosen.catalogItemId ?? chosen.visualId.replace(/^catalog_/, ''));
+      const tpl = getSkillTemplate(skillId);
+      const rInfo = RARITY_INFO[chosen.rarity];
+
+      // Check if already owned in active slots or bag
+      const existingSlot = this.slots.find((s) => s && s.skill.skillId === skillId);
+      const existingBag = this.bag.find((b) => b.skillId === skillId);
+
+      let resultSkill: OwnedSkill;
+      let upgraded = false;
+      if (existingSlot) {
+        existingSlot.skill.level += 1;
+        existingSlot.skill.bonusDmgPct = Math.max(existingSlot.skill.bonusDmgPct, 12);
+        const order: SkillRarity[] = ['common', 'rare', 'epic', 'mythic'];
+        if (order.indexOf(chosen.rarity) > order.indexOf(existingSlot.skill.rarity)) {
+          existingSlot.skill.rarity = chosen.rarity;
+        }
+        existingSlot.maxCooldown = Math.max(
+          0.75,
+          Number((computeSkillCooldown(existingSlot.skill) * 0.92).toFixed(2))
+        );
+        existingSlot.cooldownLeft = Math.min(existingSlot.cooldownLeft, existingSlot.maxCooldown);
+        resultSkill = existingSlot.skill;
+        upgraded = true;
+      } else if (existingBag) {
+        existingBag.level += 1;
+        existingBag.bonusDmgPct = Math.max(existingBag.bonusDmgPct, 12);
+        const order: SkillRarity[] = ['common', 'rare', 'epic', 'mythic'];
+        if (order.indexOf(chosen.rarity) > order.indexOf(existingBag.rarity)) {
+          existingBag.rarity = chosen.rarity;
+        }
+        resultSkill = existingBag;
+        upgraded = true;
+      } else {
+        resultSkill = {
+          uid: `sk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+          skillId,
+          rarity: chosen.rarity,
+          level: 1,
+          bonusDmgPct: 12,
+        };
+        // Put into Bảng Kỹ Năng (empty slot if available among 1-3, otherwise bag)
+        const emptySlotIdx = [0, 1, 2].find((i) => this.slots[i] === null);
+        if (emptySlotIdx !== undefined) {
+          const maxCd = Math.max(
+            0.75,
+            Number((computeSkillCooldown(resultSkill) * 0.92).toFixed(2))
+          );
+          this.slots[emptySlotIdx] = {
+            skill: resultSkill,
+            cooldownLeft: 0,
+            maxCooldown: maxCd,
+          };
+        } else {
+          this.bag.push(resultSkill);
+        }
+      }
+
+      // Consume the skill book from backpack
+      this.equipBag.splice(idx, 1);
+      chibiAudio.skillPickup(true);
+      this.spawnRingParticle(this.player.x, this.player.y - 24, tpl.color || rInfo.color, 72);
+      this.spawnDiamonds(this.player.x, this.player.y - 28, '#ffffff', tpl.color || rInfo.color, 12, 150);
+      this.pushNotice(resultSkill, upgraded ? 'upgraded' : 'stored');
+      const msg = upgraded
+        ? `Nâng cấp ${tpl.name} lên Lv.${resultSkill.level}!`
+        : `Đã lĩnh hội kỹ năng ${tpl.name}! (Xem trong Bảng Kỹ Năng)`;
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 84,
+        upgraded ? `${tpl.name} Lv.${resultSkill.level}!` : `+ Học: ${tpl.name}`,
+        tpl.color || rInfo.color,
+        16
+      );
+      this.emitHud();
+      return { ok: true, message: msg };
+    }
+
+    if (chosen.isConsumable) {
+      const stats = this.getEffectiveStats();
+      const healHp = chosen.healHp ?? 0;
+      const healMp = chosen.healMp ?? 0;
+      if (
+        (healHp > 0 && this.player.hp >= stats.maxHp) &&
+        (healMp <= 0 || this.player.mp >= stats.maxMp)
+      ) {
+        this.spawnFloatingText(this.player.x, this.player.y - 78, 'HP & MP đã đầy!', '#94a3b8', 13);
+        return { ok: false, message: 'HP và MP đã đầy!' };
+      }
+      if (healHp > 0) {
+        const gainedHp = Math.min(healHp, stats.maxHp - this.player.hp);
+        this.player.hp = Math.min(stats.maxHp, this.player.hp + healHp);
+        if (gainedHp > 0) {
+          this.spawnFloatingText(this.player.x, this.player.y - 78, `+${Math.round(gainedHp)} HP`, '#34d399', 16);
+        }
+      }
+      if (healMp > 0) {
+        const gainedMp = Math.min(healMp, stats.maxMp - this.player.mp);
+        this.player.mp = Math.min(stats.maxMp, this.player.mp + healMp);
+        if (gainedMp > 0) {
+          this.spawnFloatingText(this.player.x, this.player.y - 98, `+${Math.round(gainedMp)} MP`, '#38bdf8', 15);
+        }
+      }
+      this.equipBag.splice(idx, 1);
+      chibiAudio.equipItem();
+      this.spawnRingParticle(this.player.x, this.player.y - 20, '#34d399', 54);
+      this.emitHud();
+      return { ok: true, message: `Đã sử dụng ${chosen.name}.` };
+    }
+
+    return { ok: false, message: 'Vật phẩm này dùng để trang bị.' };
+  }
+
   public equipGearItem(uid: string, targetSlot?: EquipSlotKey) {
     const idx = this.equipBag.findIndex((item) => item.uid === uid);
     if (idx === -1) return;
     const chosen = this.equipBag[idx];
+    if (chosen.isSkillBook || chosen.isConsumable) {
+      this.useInventoryItem(uid);
+      return;
+    }
     const isHandItem = chosen.slot === 'leftHand' || chosen.slot === 'rightHand';
     const isTwoHand = isTwoHandedItem(chosen);
 
@@ -1441,7 +3037,7 @@ export class ChibiGameEngine {
       ok: true,
       kind: 'socket',
       success: true,
-      message: `Đã ghi "${SKILL_TEMPLATES[skill.skillId].name}" vào Ô ${4 + slotIdx} của Sách phép!`,
+      message: `Đã ghi "${getSkillTemplate(skill.skillId).name}" vào Ô ${4 + slotIdx} của Sách phép!`,
       item: book,
     };
   }
@@ -1476,8 +3072,13 @@ export class ChibiGameEngine {
   }
 
   public summonSubBossNow() {
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) return;
     const alreadyAlive = this.monsters.some((m) => m.alive && m.tier === 'sub_boss');
     if (alreadyAlive) return;
+    if (this.coopClient?.isConnected()) {
+      void this.coopClient.summonSubBossNow();
+      return;
+    }
     this.subBossSpawned = true;
     this.subBossCountdown = 0;
     this.spawnSubBoss();
@@ -1485,8 +3086,13 @@ export class ChibiGameEngine {
   }
 
   public summonBossNow() {
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) return;
     const alreadyAlive = this.monsters.some((m) => m.alive && m.tier === 'boss');
     if (alreadyAlive) return;
+    if (this.coopClient?.isConnected()) {
+      void this.coopClient.summonBossNow();
+      return;
+    }
     this.bossSpawned = true;
     this.bossCountdown = 0;
     this.spawnBoss();
@@ -1543,8 +3149,8 @@ export class ChibiGameEngine {
   }
 
   public triggerDash() {
-    if (!this.active || this.playerDead) return;
-    if (this.zone === 'citadel') {
+    if (!this.active || this.playerDead || this.editorActive) return;
+    if (this.isZoneSafeForCombat()) {
       this.warnSafeZone();
       return;
     }
@@ -1579,8 +3185,8 @@ export class ChibiGameEngine {
   }
 
   public triggerAttack() {
-    if (!this.active || this.playerDead) return;
-    if (this.zone === 'citadel') {
+    if (!this.active || this.playerDead || this.editorActive) return;
+    if (this.isZoneSafeForCombat()) {
       this.warnSafeZone();
       return;
     }
@@ -1601,10 +3207,79 @@ export class ChibiGameEngine {
 
     const stats = this.getEffectiveStats();
     const aimAngle = this.resolveCombatAimAngle(
-      wKind === 'bow' || wKind === 'staff' ? 460 : wKind === 'spear' ? 240 : 190
+      activeWeapon?.visualId === ANGEL_SWORD_VISUAL_ID
+        ? 900
+        : wKind === 'bow' || wKind === 'staff'
+          ? 460
+          : wKind === 'spear'
+            ? 240
+            : 190
     );
     p.aimAngle = aimAngle;
     p.facing = Math.cos(aimAngle) >= 0 ? 1 : -1;
+
+    // 0. THÁNH KIẾM THIÊN THẦN: launch massive piercing sword-energy wave across entire map + clear fog
+    if (activeWeapon?.visualId === ANGEL_SWORD_VISUAL_ID) {
+      p.attackDuration = 0.25;
+      p.attackTimer = p.attackDuration;
+      p.attackCooldown = 0.22 * cdScale;
+      p.squashX = 1.24;
+      p.squashY = 0.84;
+      this.heroShear = Math.cos(aimAngle) * (step === 1 ? -0.2 : 0.22);
+      this.swordSwingTimer = 0.22;
+      this.swordSwingAngle = aimAngle;
+      this.swordSwingDir = step === 1 ? -1 : 1;
+      this.swordSwingColor = '#fef08a';
+      this.heroCastTimer = 0.24;
+      this.heroCastColor = '#38bdf8';
+
+      this.slashes.push({
+        x: p.x + Math.cos(aimAngle) * 28,
+        y: p.y - 16 + Math.sin(aimAngle) * 18,
+        angle: aimAngle,
+        radius: 146,
+        spread: 2.35,
+        life: 0.2,
+        maxLife: 0.2,
+        color: '#fef08a',
+        secondary: '#38bdf8',
+        flip: step === 1,
+        heavy: true,
+      });
+
+      const waveSpeed = 1480;
+      const waveDamage = Math.max(99999, Math.round(stats.atk * 2.5));
+      this.projectiles.push({
+        id: this.nextId++,
+        kind: 'angel_wave',
+        x: p.x + Math.cos(aimAngle) * 42,
+        y: p.y - 16 + Math.sin(aimAngle) * 26,
+        vx: Math.cos(aimAngle) * waveSpeed,
+        vy: Math.sin(aimAngle) * waveSpeed,
+        angle: aimAngle,
+        radius: 135,
+        damage: waveDamage,
+        color: '#fef08a',
+        glow: '#38bdf8',
+        life: 2.6,
+        maxLife: 2.6,
+        pierce: true,
+        homing: false,
+        hitIds: new Set(),
+        trail: [],
+      });
+
+      if (this.zone === 'graveyard') {
+        this.fogOfWar.revealCircle(p.x, p.y, 200);
+      }
+      this.screenFlash = Math.max(this.screenFlash, 0.22);
+      this.screenFlashColor = '#fef9c3';
+      this.shakeMag = Math.max(this.shakeMag, 4.2);
+      this.spawnSparks(p.x + Math.cos(aimAngle) * 36, p.y - 18, '#fef08a', 12, 240);
+      this.spawnSparks(p.x + Math.cos(aimAngle) * 36, p.y - 18, '#38bdf8', 8, 190);
+      chibiAudio.slash(2);
+      return;
+    }
 
     // 1. TRƯỢNG PHÉP: bắn tia/cầu phép thuật tầm xa tính theo INT (KHÔNG bị phạt ATK của khiên to)
     if (wKind === 'staff') {
@@ -1737,37 +3412,6 @@ export class ChibiGameEngine {
     const baseDmg = Math.round(stats.atk * wDmgMul * (step === 2 ? 1.45 : 1.0));
     const crit = step === 2 ? Math.random() < 0.45 : Math.random() < 0.12;
 
-    if (isSpear) {
-      // Long piercing thrust streak
-      this.slashes.push({
-        x: p.x + Math.cos(aimAngle) * (range * 0.52),
-        y: p.y - 16 + Math.sin(aimAngle) * (range * 0.42),
-        angle: aimAngle,
-        radius: range * 0.65,
-        spread: 0.42,
-        life: 0.16,
-        maxLife: 0.16,
-        color: activeWeapon?.accentColor || '#38bdf8',
-        secondary: '#ffffff',
-        flip: false,
-        heavy: step === 2,
-      });
-    } else {
-      this.slashes.push({
-        x: p.x + Math.cos(aimAngle) * 18,
-        y: p.y - 16 + Math.sin(aimAngle) * 12,
-        angle: aimAngle,
-        radius: isGreat ? (step === 2 ? 138 : 114) : isLong ? (step === 2 ? 120 : 100) : step === 2 ? 98 : 78,
-        spread: spread * 0.9,
-        life: step === 2 ? 0.19 : 0.15,
-        maxLife: step === 2 ? 0.19 : 0.15,
-        color: step === 2 ? '#f43f5e' : activeWeapon?.accentColor || '#e11d48',
-        secondary: '#ffffff',
-        flip: step === 1,
-        heavy: step === 2 || isGreat,
-      });
-    }
-
     chibiAudio.slash(step);
 
     let hitAny = false;
@@ -1793,8 +3437,8 @@ export class ChibiGameEngine {
   }
 
   public castSlot(index: number, targetWorld?: { x: number; y: number }) {
-    if (!this.active || this.playerDead) return;
-    if (this.zone === 'citadel') {
+    if (!this.active || this.playerDead || this.editorActive) return;
+    if (this.isZoneSafeForCombat()) {
       this.warnSafeZone();
       return;
     }
@@ -1809,8 +3453,8 @@ export class ChibiGameEngine {
   }
 
   public castBookSlot(slotIndex: 0 | 1, targetWorld?: { x: number; y: number }) {
-    if (!this.active || this.playerDead) return;
-    if (this.zone === 'citadel') {
+    if (!this.active || this.playerDead || this.editorActive) return;
+    if (this.isZoneSafeForCombat()) {
       this.warnSafeZone();
       return;
     }
@@ -1832,7 +3476,7 @@ export class ChibiGameEngine {
     onCooldown: (cd: number) => void
   ): boolean {
     chibiAudio.unlock();
-    const tpl = SKILL_TEMPLATES[skill.skillId];
+    const tpl = getSkillTemplate(skill.skillId);
     const p = this.player;
     if (p.mp < tpl.mpCost) {
       this.spawnFloatingText(p.x, p.y - 76, `Thiếu MP (${tpl.mpCost})`, '#38bdf8', 13);
@@ -2009,6 +3653,167 @@ export class ChibiGameEngine {
         this.shakeMag = Math.max(this.shakeMag, 2.8);
         break;
       }
+
+      default: {
+        const vfx = parseVfxFromVietnameseDesc(tpl.vfxDescription || tpl.shortDesc, tpl.name);
+        const nearTarget = targetWorld ? null : this.findNearestMonster(tpl.range || 320);
+        const cx = targetWorld
+          ? targetWorld.x
+          : nearTarget
+            ? nearTarget.x
+            : this.clampWorldX(p.x + Math.cos(aim) * Math.min(220, (tpl.range || 280) * 0.65));
+        const cy = targetWorld
+          ? targetWorld.y
+          : nearTarget
+            ? nearTarget.y
+            : this.clampWorldY(p.y + Math.sin(aim) * Math.min(220, (tpl.range || 280) * 0.65));
+
+        if (vfx.delivery === 'heal_nova') {
+          const healAmt = Math.round(
+            (tpl.healAmount ?? 95) * (1 + (skill.level - 1) * 0.25) +
+              Math.max(0, stats.int - 30) * 1.4
+          );
+          const beforeHp = p.hp;
+          p.hp = Math.min(stats.maxHp, p.hp + healAmt);
+          const gained = Math.round(p.hp - beforeHp);
+          this.spawnFloatingText(p.x, p.y - 92, `+${gained > 0 ? gained : healAmt} HP`, '#34d399', 17);
+          const healR = 135 + skill.level * 8;
+          for (const mn of this.minions) {
+            if (Math.hypot(mn.x - p.x, mn.y - p.y) <= healR) {
+              mn.hp = Math.min(mn.maxHp, mn.hp + Math.round(healAmt * 0.8));
+            }
+          }
+          for (const cl of this.clones) {
+            if (Math.hypot(cl.x - p.x, cl.y - p.y) <= healR) {
+              cl.hp = Math.min(cl.maxHp, cl.hp + Math.round(healAmt * 0.8));
+            }
+          }
+          this.areas.push({
+            id: this.nextId++,
+            kind: 'keyword_vfx',
+            vfxProfile: vfx,
+            x: p.x,
+            y: p.y,
+            radius: healR,
+            damage: 0,
+            life: 1.15,
+            maxLife: 1.15,
+            delay: 0,
+            triggered: true,
+            color: vfx.primaryColor,
+            tickTimer: 0,
+            seed: Math.random() * 100,
+          });
+          this.spawnRingParticle(p.x, p.y, vfx.primaryColor, healR);
+          this.spawnPetals(p.x, p.y - 24, vfx.glowColor, 14, 150);
+        } else if (vfx.delivery === 'projectile') {
+          const speed = vfx.tags.includes('dragon') ? 470 : 560;
+          const projR = (vfx.tags.includes('dragon') ? 42 : 34) + skill.level * 3;
+          const maxLife = Math.max(0.7, (tpl.range || 340) / speed);
+          this.projectiles.push({
+            id: this.nextId++,
+            x: p.x + Math.cos(aim) * 26,
+            y: p.y + Math.sin(aim) * 26 - 12,
+            vx: Math.cos(aim) * speed,
+            vy: Math.sin(aim) * speed,
+            angle: aim,
+            radius: projR,
+            damage: Math.max(24, dmg),
+            color: vfx.primaryColor,
+            glow: vfx.glowColor,
+            life: maxLife,
+            maxLife,
+            pierce: true,
+            homing: vfx.tags.includes('dragon'),
+            kind: 'keyword_vfx',
+            vfxProfile: vfx,
+            hitIds: new Set<number>(),
+            trail: [],
+          });
+          this.spawnRingParticle(p.x + Math.cos(aim) * 28, p.y + Math.sin(aim) * 28, vfx.primaryColor, 54);
+          this.shakeMag = Math.max(this.shakeMag, 4.2);
+        } else if (vfx.delivery === 'strike') {
+          const strikeRadius = 96 + skill.level * 6;
+          this.areas.push({
+            id: this.nextId++,
+            kind: 'keyword_vfx',
+            vfxProfile: vfx,
+            x: cx,
+            y: cy,
+            radius: strikeRadius,
+            damage: Math.max(28, dmg),
+            life: 0.72,
+            maxLife: 0.72,
+            delay: 0.14,
+            maxDelay: 0.14,
+            triggered: false,
+            color: vfx.primaryColor,
+            tickTimer: 0,
+            seed: Math.random() * 100,
+          });
+          this.spawnRingParticle(cx, cy, vfx.primaryColor, strikeRadius);
+          this.shakeMag = Math.max(this.shakeMag, 4.5);
+        } else if (vfx.delivery === 'area_dot') {
+          const dotRadius = 118 + skill.level * 6;
+          this.areas.push({
+            id: this.nextId++,
+            kind: 'keyword_vfx',
+            vfxProfile: vfx,
+            x: cx,
+            y: cy,
+            radius: dotRadius,
+            damage: Math.max(16, Math.round(dmg * 0.44)),
+            life: 4.0,
+            maxLife: 4.0,
+            delay: 0,
+            triggered: true,
+            color: vfx.primaryColor,
+            tickTimer: 0.08,
+            seed: Math.random() * 100,
+          });
+          this.spawnRingParticle(cx, cy, vfx.primaryColor, dotRadius);
+          this.shakeMag = Math.max(this.shakeMag, 3.0);
+        } else {
+          // area_burst
+          const burstRadius = 126 + skill.level * 6;
+          this.areas.push({
+            id: this.nextId++,
+            kind: 'keyword_vfx',
+            vfxProfile: vfx,
+            x: cx,
+            y: cy,
+            radius: burstRadius,
+            damage: Math.max(26, dmg),
+            life: 0.85,
+            maxLife: 0.85,
+            delay: 0,
+            triggered: true,
+            color: vfx.primaryColor,
+            tickTimer: 0,
+            seed: Math.random() * 100,
+          });
+          this.spawnRingParticle(cx, cy, vfx.primaryColor, burstRadius);
+          this.spawnSparks(cx, cy, vfx.glowColor, 14, 180);
+          for (const m of this.monsters) {
+            if (!m.alive) continue;
+            if (Math.hypot(m.x - cx, m.y - cy) <= burstRadius + m.radius) {
+              const ang = Math.atan2(m.y - cy, m.x - cx);
+              this.damageMonster(
+                m,
+                Math.max(26, dmg),
+                true,
+                ang,
+                vfx.appliesKnockback ? 240 : 120,
+                true,
+                'player'
+              );
+              if (vfx.appliesSlow) m.chilledTimer = Math.max(m.chilledTimer, 2.5);
+            }
+          }
+          this.shakeMag = Math.max(this.shakeMag, 5.2);
+        }
+        break;
+      }
     }
 
     return true;
@@ -2093,28 +3898,70 @@ export class ChibiGameEngine {
   }
 
   private clampWorldX(x: number): number {
-    return Math.max(WALL_PAD, Math.min(this.getWorldW() - WALL_PAD, x));
+    const pad = this.getWallPad();
+    return Math.max(pad, Math.min(this.getWorldW() - pad, x));
   }
 
   private clampWorldY(y: number): number {
-    return Math.max(WALL_PAD, Math.min(this.getWorldH() - WALL_PAD, y));
+    const pad = this.getWallPad();
+    return Math.max(pad, Math.min(this.getWorldH() - pad, y));
   }
 
   private resolveCircleObstacles(ent: { x: number; y: number; radius: number }) {
     const w = this.getWorldW();
     const h = this.getWorldH();
+    const wallPad = this.getWallPad();
     const isPlayer = ent === this.player;
     const gateY = this.zone === 'citadel' ? CITADEL_GATE_Y : GRAVEYARD_GATE_Y;
     const inGateBand = Math.abs(ent.y - gateY) < GATE_HALF_H - 12;
     const gatePassable = isPlayer && this.gateOpen >= 0.72 && inGateBand;
 
+    const inFarmCitadelBand = Math.abs(ent.x - FARM_GATE_CITADEL_X) < FARM_GATE_HALF_W - 12;
+    const farmCitadelPassable =
+      isPlayer &&
+      this.zone === 'citadel' &&
+      this.player.profession === 'farmer' &&
+      this.farmGateOpen >= 0.72 &&
+      inFarmCitadelBand;
+
+    const inFarmExitBand = Math.abs(ent.x - FARM_EXIT_GATE_X) < FARM_GATE_HALF_W - 12;
+    const farmExitPassable =
+      isPlayer &&
+      this.zone === 'farm' &&
+      this.farmGateOpen >= 0.72 &&
+      inFarmExitBand;
+
+    const inSmithyCitadelBand = Math.abs(ent.x - SMITHY_GATE_CITADEL_X) < SMITHY_GATE_HALF_W - 12;
+    const smithyCitadelPassable =
+      isPlayer &&
+      this.zone === 'citadel' &&
+      this.player.profession === 'blacksmith' &&
+      this.smithyGateOpen >= 0.72 &&
+      inSmithyCitadelBand;
+
+    const inSmithyExitBand = Math.abs(ent.x - SMITHY_EXIT_GATE_X) < SMITHY_GATE_HALF_W - 12;
+    const smithyExitPassable =
+      isPlayer &&
+      this.zone === 'smithy' &&
+      this.smithyGateOpen >= 0.72 &&
+      inSmithyExitBand;
+
+    const radInset = this.zone === 'custom' && this.customCellSize <= 56 ? ent.radius * 0.25 : ent.radius * 0.4;
     const minX =
-      this.zone === 'graveyard' && gatePassable ? 12 : WALL_PAD + ent.radius * 0.4;
+      this.zone === 'graveyard' && gatePassable ? 12 : wallPad + radInset;
     const maxX =
-      this.zone === 'citadel' && gatePassable ? w - 12 : w - WALL_PAD - ent.radius * 0.4;
+      this.zone === 'citadel' && gatePassable ? w - 12 : w - wallPad - radInset;
+    const minY = farmExitPassable || smithyCitadelPassable ? 12 : wallPad + radInset;
+    const maxY = farmCitadelPassable || smithyExitPassable ? h - 12 : h - wallPad - radInset;
 
     ent.x = Math.max(minX, Math.min(maxX, ent.x));
-    ent.y = Math.max(WALL_PAD + ent.radius * 0.4, Math.min(h - WALL_PAD - ent.radius * 0.4, ent.y));
+    ent.y = Math.max(minY, Math.min(maxY, ent.y));
+
+    if (this.zone === 'farm') {
+      resolveFarmTerrainCollision(ent);
+    } else if (this.zone === 'smithy') {
+      resolveSmithyTerrainCollision(ent);
+    }
 
     for (const prop of this.getCurrentProps()) {
       const dx = ent.x - prop.x;
@@ -2160,9 +4007,13 @@ export class ChibiGameEngine {
     if (this.transitionPhase === 'out') {
       this.transitionAlpha = Math.min(1, this.transitionAlpha + dt * 3.1);
       if (this.transitionAlpha >= 1 && this.pendingZone) {
+        const prevZone = this.zone;
         const dest = this.pendingZone;
+        const portalCoord = this.pendingPortalTarget;
         this.pendingZone = null;
+        this.pendingPortalTarget = null;
         this.zone = dest;
+        this.initMonstersForZone();
         this.slashes = [];
         this.projectiles = [];
         this.areas = [];
@@ -2171,18 +4022,82 @@ export class ChibiGameEngine {
         this.player.vx = 0;
         this.player.vy = 0;
         this.gateOpen = 0.95;
+        this.farmGateOpen = 0.95;
+        this.smithyGateOpen = 0.95;
+        this.farmGateNotice = null;
+        this.farmGateDeniedCooldown = false;
+        this.smithyGateDeniedCooldown = false;
+        this.minePortalCooldown = false;
+        this.activeWorkerNoticeId = null;
         this.cameraFreePan = false;
         if (dest === 'citadel') {
-          this.player.x = CITADEL_W - 132;
-          this.player.y = CITADEL_GATE_Y;
-          this.player.facing = -1;
-          this.player.aimAngle = Math.PI;
+          if (prevZone === 'farm') {
+            this.player.x = FARM_GATE_CITADEL_X;
+            this.player.y = CITADEL_H - 125;
+            this.player.facing = 1;
+            this.player.aimAngle = -Math.PI / 2;
+          } else if (prevZone === 'smithy') {
+            this.player.x = SMITHY_GATE_CITADEL_X;
+            this.player.y = 104;
+            this.player.facing = 1;
+            this.player.aimAngle = Math.PI / 2;
+          } else {
+            this.player.x = CITADEL_W - 132;
+            this.player.y = CITADEL_GATE_Y;
+            this.player.facing = -1;
+            this.player.aimAngle = Math.PI;
+          }
           this.nearBlacksmith = false;
           this.blacksmithExitGuard = false;
           this.minions.forEach((mn, idx) => {
             const ang = (idx / Math.max(1, this.minions.length)) * Math.PI * 0.9 - Math.PI * 0.45;
-            mn.x = this.player.x + 42 + Math.cos(ang) * 28;
+            mn.x = this.player.x + Math.cos(ang) * 32;
             mn.y = this.player.y + Math.sin(ang) * 34;
+            mn.vx = 0;
+            mn.vy = 0;
+          });
+        } else if (dest === 'farm') {
+          this.player.x = FARM_EXIT_GATE_X;
+          this.player.y = FARM_EXIT_GATE_Y + 95;
+          this.player.facing = 1;
+          this.player.aimAngle = Math.PI / 2;
+          this.minions.forEach((mn, idx) => {
+            const ang = (idx / Math.max(1, this.minions.length)) * Math.PI * 0.9 - Math.PI * 0.45;
+            mn.x = this.player.x + Math.cos(ang) * 42;
+            mn.y = this.player.y + 24 + Math.sin(ang) * 36;
+            resolveFarmTerrainCollision(mn);
+            mn.vx = 0;
+            mn.vy = 0;
+          });
+        } else if (dest === 'smithy') {
+          this.player.x = SMITHY_EXIT_GATE_X;
+          this.player.y = SMITHY_EXIT_GATE_Y - 76;
+          this.player.facing = 1;
+          this.player.aimAngle = -Math.PI / 2;
+          this.minions.forEach((mn, idx) => {
+            const ang = (idx / Math.max(1, this.minions.length)) * Math.PI * 0.9 - Math.PI * 0.45;
+            mn.x = this.player.x + Math.cos(ang) * 38;
+            mn.y = this.player.y - 18 + Math.sin(ang) * 32;
+            resolveSmithyTerrainCollision(mn);
+            mn.vx = 0;
+            mn.vy = 0;
+          });
+        } else if (dest === 'custom') {
+          if (this.customSpawnCell) {
+            const sp = cellToWorldCenter(this.customSpawnCell.c, this.customSpawnCell.r, this.customCellSize);
+            this.player.x = sp.x;
+            this.player.y = sp.y;
+          } else {
+            this.player.x = this.customWorldW / 2;
+            this.player.y = this.customWorldH / 2;
+          }
+          this.player.facing = 1;
+          this.player.aimAngle = -Math.PI / 2;
+          this.resolveCircleObstacles(this.player);
+          this.minions.forEach((mn, idx) => {
+            const ang = (idx / Math.max(1, this.minions.length)) * Math.PI * 0.9 - Math.PI * 0.45;
+            mn.x = this.player.x + Math.cos(ang) * 36;
+            mn.y = this.player.y + Math.sin(ang) * 36;
             mn.vx = 0;
             mn.vy = 0;
           });
@@ -2200,6 +4115,13 @@ export class ChibiGameEngine {
             mn.vy = 0;
           });
         }
+
+        // Apply explicit portal targetX / targetY if provided
+        if (portalCoord && typeof portalCoord.x === 'number' && typeof portalCoord.y === 'number') {
+          this.applyPortalArrivalCoords(portalCoord.x, portalCoord.y, dest);
+        }
+
+        this.customPortalCooldown = 1.6;
         // Always sync both 2D and 1P camera immediately to spawn point & inward direction
         this.updateMinZoom();
         this.camX = this.player.x;
@@ -2221,31 +4143,298 @@ export class ChibiGameEngine {
       }
     }
 
-    // Automatic double wooden door proximity open/close
-    const gateX = this.zone === 'citadel' ? CITADEL_W - 24 : 24;
-    const gateY = this.zone === 'citadel' ? CITADEL_GATE_Y : GRAVEYARD_GATE_Y;
-    const distToGate = Math.hypot(this.player.x - gateX, this.player.y - gateY);
-    const shouldOpen = distToGate < 175;
-    const targetOpen = shouldOpen ? 1 : 0;
-    this.gateOpen += (targetOpen - this.gateOpen) * Math.min(1, 5.5 * dt);
+    if (this.zone === 'citadel' || this.zone === 'graveyard') {
+      const gateX = this.zone === 'citadel' ? CITADEL_W - 24 : 24;
+      const gateY = this.zone === 'citadel' ? CITADEL_GATE_Y : GRAVEYARD_GATE_Y;
+      const distToGate = Math.hypot(this.player.x - gateX, this.player.y - gateY);
+      const targetOpen = distToGate < 175 ? 1 : 0;
+      this.gateOpen += (targetOpen - this.gateOpen) * Math.min(1, 5.5 * dt);
 
-    // Trigger smooth map transition when walking across the open doorway threshold
-    if (this.active && !this.playerDead && this.transitionPhase === 'none' && this.gateOpen >= 0.72) {
+      if (this.active && !this.playerDead && this.transitionPhase === 'none' && this.gateOpen >= 0.72) {
+        if (
+          this.zone === 'graveyard' &&
+          this.player.x <= 48 &&
+          Math.abs(this.player.y - GRAVEYARD_GATE_Y) < GATE_HALF_H - 10
+        ) {
+          this.transitionPhase = 'out';
+          this.pendingZone = 'citadel';
+          return;
+        } else if (
+          this.zone === 'citadel' &&
+          this.player.x >= CITADEL_W - 48 &&
+          Math.abs(this.player.y - CITADEL_GATE_Y) < GATE_HALF_H - 10
+        ) {
+          this.transitionPhase = 'out';
+          this.pendingZone = 'graveyard';
+          return;
+        }
+      }
+    }
+
+    // Bottom-left rustic Farm Gate & Top-left Thợ Rèn portal inside Citadel
+    if (this.zone === 'citadel') {
+      const distToFarmGate = Math.hypot(
+        this.player.x - FARM_GATE_CITADEL_X,
+        this.player.y - (FARM_GATE_CITADEL_Y - 12)
+      );
+      if (this.player.profession === 'farmer') {
+        const targetFarmOpen = distToFarmGate < 175 ? 1 : 0;
+        this.farmGateOpen += (targetFarmOpen - this.farmGateOpen) * Math.min(1, 5.5 * dt);
+        if (this.farmGateNotice?.npcName === this.farmGatekeeper.name) {
+          this.farmGateNotice = null;
+          this.emitHud();
+        }
+        if (
+          this.active &&
+          !this.playerDead &&
+          this.transitionPhase === 'none' &&
+          this.farmGateOpen >= 0.72 &&
+          this.player.y >= CITADEL_H - 52 &&
+          Math.abs(this.player.x - FARM_GATE_CITADEL_X) < FARM_GATE_HALF_W - 10
+        ) {
+          this.transitionPhase = 'out';
+          this.pendingZone = 'farm';
+          return;
+        }
+      } else {
+        this.farmGateOpen += (0 - this.farmGateOpen) * Math.min(1, 6.5 * dt);
+        if (this.active && !this.playerDead && this.transitionPhase === 'none') {
+          if (distToFarmGate < 98) {
+            if (this.player.y > CITADEL_H - 80 && Math.abs(this.player.x - FARM_GATE_CITADEL_X) < FARM_GATE_HALF_W) {
+              this.player.y = CITADEL_H - 80;
+              if (this.player.vy > 0) this.player.vy = 0;
+            }
+            this.farmGatekeeper.facing = this.player.x >= this.farmGatekeeper.x ? 1 : -1;
+            this.farmGatekeeper.dialogueIndex = 0;
+            this.farmGatekeeper.dialogueShowTimer = 4.6;
+            if (!this.farmGateDeniedCooldown) {
+              this.farmGateDeniedCooldown = true;
+              this.activeWorkerNoticeId = this.farmGatekeeper.id;
+              this.farmGateNotice = {
+                id: this.nextId++,
+                npcName: this.farmGatekeeper.name,
+                message: 'Khu vực này chỉ dành riêng cho nghề Nông dân, bạn không thể vào trong!',
+              };
+              this.emitHud();
+            }
+          } else if (distToFarmGate > 142) {
+            this.farmGateDeniedCooldown = false;
+            if (this.farmGateNotice?.npcName === this.farmGatekeeper.name) {
+              this.farmGateNotice = null;
+              this.activeWorkerNoticeId = null;
+              this.emitHud();
+            }
+          }
+        }
+      }
+
+      // Top-left Thợ Rèn portal (requires profession === 'blacksmith')
+      const distToSmithyGate = Math.hypot(
+        this.player.x - SMITHY_GATE_CITADEL_X,
+        this.player.y - (SMITHY_GATE_CITADEL_Y + 14)
+      );
+      if (this.player.profession === 'blacksmith') {
+        const targetSmithyOpen = distToSmithyGate < 175 ? 1 : 0;
+        this.smithyGateOpen += (targetSmithyOpen - this.smithyGateOpen) * Math.min(1, 5.5 * dt);
+        if (this.farmGateNotice?.npcName === this.smithyGatekeeper.name) {
+          this.farmGateNotice = null;
+          this.emitHud();
+        }
+        if (
+          this.active &&
+          !this.playerDead &&
+          this.transitionPhase === 'none' &&
+          this.smithyGateOpen >= 0.72 &&
+          this.player.y <= 52 &&
+          Math.abs(this.player.x - SMITHY_GATE_CITADEL_X) < SMITHY_GATE_HALF_W - 10
+        ) {
+          this.transitionPhase = 'out';
+          this.pendingZone = 'smithy';
+          return;
+        }
+      } else {
+        this.smithyGateOpen += (0 - this.smithyGateOpen) * Math.min(1, 6.5 * dt);
+        if (this.active && !this.playerDead && this.transitionPhase === 'none') {
+          if (distToSmithyGate < 104) {
+            if (this.player.y < 84 && Math.abs(this.player.x - SMITHY_GATE_CITADEL_X) < SMITHY_GATE_HALF_W) {
+              this.player.y = 84;
+              if (this.player.vy < 0) this.player.vy = 0;
+            }
+            this.smithyGatekeeper.facing = this.player.x >= this.smithyGatekeeper.x ? 1 : -1;
+            this.smithyGatekeeper.dialogueIndex = 0;
+            this.smithyGatekeeper.dialogueShowTimer = 4.6;
+            if (!this.smithyGateDeniedCooldown) {
+              this.smithyGateDeniedCooldown = true;
+              this.activeWorkerNoticeId = this.smithyGatekeeper.id;
+              this.farmGateNotice = {
+                id: this.nextId++,
+                npcName: this.smithyGatekeeper.name,
+                message: 'Khu vực này chỉ dành riêng cho Thợ Rèn, người ngoài không được phép vào!',
+              };
+              this.emitHud();
+            }
+          } else if (distToSmithyGate > 148) {
+            this.smithyGateDeniedCooldown = false;
+            if (this.farmGateNotice?.npcName === this.smithyGatekeeper.name) {
+              this.farmGateNotice = null;
+              this.activeWorkerNoticeId = null;
+              this.emitHud();
+            }
+          }
+        }
+      }
+    } else if (this.zone === 'farm') {
+      const distToExit = Math.hypot(
+        this.player.x - FARM_EXIT_GATE_X,
+        this.player.y - FARM_EXIT_GATE_Y
+      );
+      const targetFarmOpen = distToExit < 175 ? 1 : 0;
+      this.farmGateOpen += (targetFarmOpen - this.farmGateOpen) * Math.min(1, 5.5 * dt);
       if (
-        this.zone === 'graveyard' &&
-        this.player.x <= 48 &&
-        Math.abs(this.player.y - GRAVEYARD_GATE_Y) < GATE_HALF_H - 10
+        this.active &&
+        !this.playerDead &&
+        this.transitionPhase === 'none' &&
+        this.farmGateOpen >= 0.72 &&
+        this.player.y <= 58 &&
+        Math.abs(this.player.x - FARM_EXIT_GATE_X) < FARM_GATE_HALF_W - 10
       ) {
         this.transitionPhase = 'out';
         this.pendingZone = 'citadel';
-      } else if (
-        this.zone === 'citadel' &&
-        this.player.x >= CITADEL_W - 48 &&
-        Math.abs(this.player.y - CITADEL_GATE_Y) < GATE_HALF_H - 10
+      }
+    } else if (this.zone === 'smithy') {
+      const distToExit = Math.hypot(
+        this.player.x - SMITHY_EXIT_GATE_X,
+        this.player.y - SMITHY_EXIT_GATE_Y
+      );
+      const targetSmithyOpen = distToExit < 175 ? 1 : 0;
+      this.smithyGateOpen += (targetSmithyOpen - this.smithyGateOpen) * Math.min(1, 5.5 * dt);
+      if (
+        this.active &&
+        !this.playerDead &&
+        this.transitionPhase === 'none' &&
+        this.smithyGateOpen >= 0.72 &&
+        this.player.y >= SMITHY_H - 54 &&
+        Math.abs(this.player.x - SMITHY_EXIT_GATE_X) < SMITHY_GATE_HALF_W - 10
       ) {
         this.transitionPhase = 'out';
-        this.pendingZone = 'graveyard';
+        this.pendingZone = 'citadel';
+        return;
       }
+
+      // North placeholder portal ("Hang động thợ mỏ")
+      const distToMine = Math.hypot(
+        this.player.x - MINE_PORTAL_X,
+        this.player.y - (MINE_PORTAL_Y + 34)
+      );
+      if (this.active && !this.playerDead && this.transitionPhase === 'none') {
+        if (distToMine < 98) {
+          if (this.player.y < 142 && Math.abs(this.player.x - MINE_PORTAL_X) < 88) {
+            this.player.y = 142;
+            if (this.player.vy < 0) this.player.vy = 0;
+          }
+          if (!this.minePortalCooldown) {
+            this.minePortalCooldown = true;
+            this.activeWorkerNoticeId = null;
+            this.farmGateNotice = {
+              id: this.nextId++,
+              npcName: 'Hang động thợ mỏ',
+              message: 'Khu vực này đang được khai phá, sẽ sớm mở cửa!',
+            };
+            this.emitHud();
+          }
+        } else if (distToMine > 148) {
+          this.minePortalCooldown = false;
+          if (this.farmGateNotice?.npcName === 'Hang động thợ mỏ') {
+            this.farmGateNotice = null;
+            this.emitHud();
+          }
+        }
+      }
+    }
+
+    // Custom portals placed via Map Editor or Map Maker
+    if (this.customPortalCooldown > 0) {
+      this.customPortalCooldown = Math.max(0, this.customPortalCooldown - dt);
+    } else if (this.active && !this.playerDead && this.transitionPhase === 'none' && !this.customPortalFetching) {
+      const portals = this.customPortalsByZone[this.zone];
+      if (portals && portals.length > 0) {
+        const triggerDist = Math.max(28, Math.min(42, this.getActiveCellSize() * 0.85));
+        for (const pt of portals) {
+          const d = Math.hypot(this.player.x - pt.x, this.player.y - pt.y);
+          if (d < triggerDist) {
+            const resolved = resolvePortalTargetZone(pt.targetMapRaw ?? pt.to);
+            if (resolved.zone) {
+              if (resolved.zone !== this.zone) {
+                this.customPortalCooldown = 1.6;
+                this.pendingPortalTarget =
+                  typeof pt.targetX === 'number' || typeof pt.targetY === 'number'
+                    ? { x: pt.targetX, y: pt.targetY }
+                    : null;
+                this.transitionPhase = 'out';
+                this.pendingZone = resolved.zone;
+                return;
+              }
+            } else if (resolved.customFile) {
+              this.customPortalCooldown = 2.0;
+              void this.teleportViaPortalToPublicMap(resolved.customFile, pt.targetX, pt.targetY);
+              return;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private applyPortalArrivalCoords(targetX: number, targetY: number, destZone: GameZone) {
+    const cs = destZone === 'custom' ? this.customCellSize : EDITOR_CELL_SIZE;
+    const w = this.getWorldW();
+    const h = this.getWorldH();
+    const looksLikeTile =
+      Math.abs(targetX) <= 60 && Math.abs(targetY) <= 60 && Math.floor(w / cs) > targetX && Math.floor(h / cs) > targetY;
+    const wx = looksLikeTile ? targetX * cs + cs * 0.5 : targetX;
+    const wy = looksLikeTile ? targetY * cs + cs * 0.5 : targetY;
+    this.player.x = wx;
+    this.player.y = wy;
+    this.resolveCircleObstacles(this.player);
+    this.minions.forEach((mn, idx) => {
+      const ang = (idx / Math.max(1, this.minions.length)) * Math.PI * 0.9 - Math.PI * 0.45;
+      mn.x = this.clampWorldX(this.player.x + Math.cos(ang) * 32);
+      mn.y = this.clampWorldY(this.player.y + Math.sin(ang) * 32);
+      mn.vx = 0;
+      mn.vy = 0;
+    });
+  }
+
+  private async teleportViaPortalToPublicMap(file: string, targetX?: number, targetY?: number) {
+    this.customPortalFetching = true;
+    try {
+      const res = await this.loadPublicMapByFile(file);
+      if (res.ok) {
+        if (typeof targetX === 'number' && typeof targetY === 'number') {
+          this.applyPortalArrivalCoords(targetX, targetY, this.zone);
+          this.camX = this.player.x;
+          this.camY = this.player.y;
+          this.clampCamera();
+          this.emitHud();
+        }
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 72,
+          `Đến ${this.customMapName || file.replace(/\.json$/i, '')}`,
+          '#22d3ee',
+          15
+        );
+      } else {
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 72,
+          `Chưa có file /maps/${file}`,
+          '#fbbf24',
+          14
+        );
+      }
+    } finally {
+      this.customPortalFetching = false;
     }
   }
 
@@ -2283,9 +4472,34 @@ export class ChibiGameEngine {
     // Equipment & Skill drops disabled — only bone material drops on death!
     void canDrop;
 
+    const isUnconqueredGrave = this.zone === 'graveyard' && !this.conqueredMaps.graveyard;
+    const isCoopOnline = this.isCoopActiveInCurrentZone();
+    if (isCoopOnline) {
+      this.coopClient!.sendAttackMonster({
+        monsterId: m.id,
+        dmg,
+        crit,
+        knockAngle,
+        knockForce,
+        source,
+        mx: m.x,
+        my: m.y,
+      });
+      // Wait for authoritative server world:monster_dead & world:personal_loot!
+      return;
+    }
+
     if (m.hp <= 0) {
       m.alive = false;
-      m.respawnTimer = m.tier === 'elite' ? 5.2 : 3.6;
+      m.respawnTimer = isUnconqueredGrave
+        ? 999999
+        : m.tier === 'boss'
+          ? 12
+          : m.tier === 'sub_boss'
+            ? 8
+            : m.tier === 'elite'
+              ? 5.2
+              : 3.6;
       this.kills += 1;
       chibiAudio.monsterDie();
       const dieColor =
@@ -2293,6 +4507,10 @@ export class ChibiGameEngine {
       this.spawnRingParticle(m.x, m.y, dieColor, 68 * m.scale);
       this.spawnPetals(m.x, m.y - 16, dieColor, 16, 210);
       this.spawnSparks(m.x, m.y - 16, '#fde047', 12, 180);
+
+      if (isUnconqueredGrave && !m.isCustomPlaced && m.id >= 1 && m.id <= 100 && !this.graveyardQuest.killedIds.includes(m.id)) {
+        this.graveyardQuest.killedIds.push(m.id);
+      }
 
       const killedByPlayer = source === 'player' || source === 'skill_necro';
       const corpse: MonsterCorpse = {
@@ -2323,19 +4541,36 @@ export class ChibiGameEngine {
         this.trySummonFromCorpse(corpse, 1);
       }
 
-      // Exact bone material drop tables (no equipment or skill drops)
+      // Exact bone material drop tables (guaranteed Gold/Red bone on first kill in unconquered Graveyard)
       if (m.tier === 'boss') {
         this.rollAndDropBones(m.x, m.y, 'boss');
-        this.bossSpawned = false;
-        this.bossCountdown = BOSS_SPAWN_SEC;
         this.gainXp(500);
-        this.shakeMag = Math.max(this.shakeMag, 14);
+        if (isUnconqueredGrave && !m.isCustomPlaced && !this.graveyardQuest.bossDefeated) {
+          this.shakeMag = Math.max(this.shakeMag, 2.4);
+          this.graveyardQuest.bossDefeated = true;
+          this.spawnBoneDrop(m.x + 18, m.y + 8, 'red');
+          this.spawnFloatingText(m.x, m.y - 120, 'Chắc chắn rơi +1 Xương Đỏ!', '#f87171', 22);
+          this.bossSpawned = false;
+          this.startBossQuakeCutscene(m.x, m.y);
+        } else {
+          this.shakeMag = Math.max(this.shakeMag, 14);
+          this.bossSpawned = false;
+          this.bossCountdown = BOSS_SPAWN_SEC;
+        }
       } else if (m.tier === 'sub_boss') {
         this.rollAndDropBones(m.x, m.y, 'sub_boss');
-        this.subBossSpawned = false;
-        this.subBossCountdown = SUB_BOSS_SPAWN_SEC;
         this.gainXp(180);
         this.shakeMag = Math.max(this.shakeMag, 10);
+        if (isUnconqueredGrave && !m.isCustomPlaced && !this.graveyardQuest.subBossDefeated) {
+          this.graveyardQuest.subBossDefeated = true;
+          this.spawnBoneDrop(m.x + 18, m.y + 8, 'gold');
+          this.spawnFloatingText(m.x, m.y - 110, 'Chắc chắn rơi +1 Xương Vàng!', '#facc15', 21);
+          this.subBossSpawned = false;
+          this.spawnUnconqueredRedBossGroup();
+        } else {
+          this.subBossSpawned = false;
+          this.subBossCountdown = SUB_BOSS_SPAWN_SEC;
+        }
       } else if (m.tier === 'elite') {
         this.rollAndDropBones(m.x, m.y, 'elite');
         this.gainXp(65);
@@ -2347,7 +4582,116 @@ export class ChibiGameEngine {
         this.gainXp(28);
         this.shakeMag = Math.max(this.shakeMag, 5);
       }
+
+      this.rollCustomMonsterDrops(m);
     }
+  }
+
+  private rollCustomMonsterDrops(m: MonsterState) {
+    if (!m.drops || m.drops.length === 0) return;
+    for (let idx = 0; idx < m.drops.length; idx++) {
+      const entry = m.drops[idx];
+      const rawChance = Number(entry.chance);
+      if (!Number.isFinite(rawChance) || rawChance <= 0) continue;
+      const prob = rawChance > 1 ? Math.min(1, rawChance / 100) : rawChance;
+      if (Math.random() >= prob) continue;
+
+      const eq = createEquipmentFromCatalog(entry.itemId);
+      if (!eq) continue;
+      const ang = (idx / Math.max(1, m.drops.length)) * Math.PI * 2 + Math.random() * 0.6;
+      const dist = 16 + Math.random() * 20;
+      this.spawnCatalogEquipDrop(m.x + Math.cos(ang) * dist, m.y + Math.sin(ang) * dist, eq);
+      const rInfo = RARITY_INFO[eq.rarity];
+      this.spawnFloatingText(
+        m.x,
+        m.y - 88 - idx * 18,
+        `Rơi: ${eq.name}!`,
+        rInfo.color,
+        15
+      );
+    }
+  }
+
+  private spawnCatalogEquipDrop(x: number, y: number, equip: EquipmentItem) {
+    const cx = this.clampWorldX(x);
+    const cy = this.clampWorldY(y);
+    const orbId = this.nextId++;
+    const vfx = parseDropVfxFromVietnameseText(equip.dropVfx, equip.rarity);
+
+    const orb: DroppedSkillOrb = {
+      id: orbId,
+      x: cx,
+      y: cy,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      equip,
+      hasLightPillar: Boolean(vfx?.lightPillar),
+      pillarActive: Boolean(vfx?.lightPillar && !vfx.convergeDragons),
+      pillarColor: vfx?.pillarColor,
+      age: 0,
+      life: 90,
+    };
+    this.drops.push(orb);
+    chibiAudio.skillDrop();
+
+    if (vfx) {
+      if (vfx.shake) {
+        this.dropShakeDuration = Math.max(this.dropShakeDuration, vfx.shakeDuration);
+        this.dropShakeTimer = Math.max(this.dropShakeTimer, vfx.shakeDuration);
+        this.dropShakeMag = Math.max(
+          this.dropShakeMag,
+          vfx.shakeDuration >= 1.9 ? 12 : 8.5
+        );
+      }
+      if (vfx.cameraZoomOut && !this.editorActive && this.viewMode !== 'firstperson') {
+        this.dropZoomTarget = Math.min(this.dropZoomTarget, vfx.targetZoomFactor);
+        this.dropZoomHoldTimer = Math.max(this.dropZoomHoldTimer, vfx.convergeDragons ? 0.35 : 1.05);
+        if (this.dropCamBlend > 0.12) {
+          this.dropCamTargetX = this.dropCamTargetX * 0.45 + cx * 0.55;
+          this.dropCamTargetY = this.dropCamTargetY * 0.45 + cy * 0.55;
+        } else {
+          this.dropCamTargetX = cx;
+          this.dropCamTargetY = cy;
+        }
+      }
+      if (vfx.convergeDragons) {
+        this.dropConvergeEffects.push(
+          createDropConvergeEvent(
+            this.nextId++,
+            orbId,
+            cx,
+            cy,
+            vfx.dragonColors,
+            vfx.flash,
+            vfx.lightPillar,
+            vfx.pillarColor,
+            {
+              dragonCount: vfx.dragonCount,
+              dragonScale: vfx.dragonScale,
+              cameraZoomOut: vfx.cameraZoomOut,
+              targetZoomFactor: vfx.targetZoomFactor,
+            }
+          )
+        );
+      } else if (vfx.flash) {
+        this.screenFlash = Math.max(this.screenFlash, 0.92);
+        this.screenFlashColor = '#fef9c3';
+        this.spawnRingParticle(cx, cy, vfx.pillarColor, 96);
+        this.spawnDiamonds(cx, cy - 12, '#ffffff', vfx.pillarColor, 18, 200);
+      }
+    }
+  }
+
+  private resetDropCameraState() {
+    this.dropZoomFactor = 1;
+    this.dropZoomTarget = 1;
+    this.dropZoomHoldTimer = 0;
+    this.dropCamBlend = 0;
+    this.dropCamTargetX = this.camX;
+    this.dropCamTargetY = this.camY;
+    this.dropVignetteIntensity = 0;
   }
 
   private rollAndDropBones(x: number, y: number, tier: MonsterTier) {
@@ -2642,7 +4986,7 @@ export class ChibiGameEngine {
     }
     const [sk] = this.offerQueue.splice(idx, 1);
     if (!sk) return;
-    const tpl = SKILL_TEMPLATES[sk.skillId];
+    const tpl = getSkillTemplate(sk.skillId);
     const rInfo = RARITY_INFO[sk.rarity];
 
     // If same skill type is already learned, upgrade its level
@@ -2699,7 +5043,7 @@ export class ChibiGameEngine {
     }
     const [sk] = this.offerQueue.splice(idx, 1);
     if (!sk) return;
-    const tpl = SKILL_TEMPLATES[sk.skillId];
+    const tpl = getSkillTemplate(sk.skillId);
     this.spawnFloatingText(this.player.x, this.player.y - 76, `Bỏ qua: ${tpl.name}`, '#94a3b8', 14);
     this.emitHud();
   }
@@ -2712,7 +5056,7 @@ export class ChibiGameEngine {
     this.spawnFloatingText(
       this.player.x,
       this.player.y - 76,
-      `Đã hủy: ${SKILL_TEMPLATES[current.skill.skillId].name}`,
+      `Đã hủy: ${getSkillTemplate(current.skill.skillId).name}`,
       '#94a3b8',
       14
     );
@@ -2737,7 +5081,7 @@ export class ChibiGameEngine {
       this.spawnFloatingText(
         this.player.x,
         this.player.y - 78,
-        `Đã hủy kỹ năng: ${SKILL_TEMPLATES[skillId].name}`,
+        `Đã hủy kỹ năng: ${getSkillTemplate(skillId).name}`,
         '#f87171',
         14
       );
@@ -2746,7 +5090,7 @@ export class ChibiGameEngine {
   }
 
   private pushNotice(skill: OwnedSkill, action: 'equipped' | 'upgraded' | 'stored') {
-    const tpl = SKILL_TEMPLATES[skill.skillId];
+    const tpl = getSkillTemplate(skill.skillId);
     this.recentNotice = {
       id: this.nextId++,
       name: tpl.name,
@@ -2857,13 +5201,585 @@ export class ChibiGameEngine {
     });
   }
 
+  private spawnUnconqueredRedBossGroup() {
+    const killedSet = new Set(this.graveyardQuest.killedIds);
+    for (const def of GRAVEYARD_100_SPAWNS) {
+      const isRedGroup = def.id === 100 || GRAVEYARD_BOSS_RED_ESCORT_IDS.includes(def.id);
+      if (!isRedGroup || killedSet.has(def.id)) continue;
+      if (this.monsters.some((m) => m.id === def.id && m.alive)) continue;
+      const m = this.spawnMonster(def);
+      m.respawnTimer = 999999;
+      this.monsters.push(m);
+    }
+    this.bossSpawned = true;
+    chibiAudio.bossSpawn();
+    this.shakeMag = Math.max(this.shakeMag, 12);
+    this.spawnRingParticle(BOSS_SPAWN_X, BOSS_SPAWN_Y, '#ef4444', 200);
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y - 95,
+      'Boss Đỏ đã xuất hiện ở Đông Bắc!',
+      '#f87171',
+      22
+    );
+  }
+
+  public skipCutscene() {
+    // Cutscenes cannot be skipped per user request
+  }
+
+  private dissolveBossCorpse() {
+    const bossCorpse = this.corpses.find((c) => c.tier === 'boss');
+    const bx = bossCorpse ? bossCorpse.x : this.cutsceneBossX;
+    const by = bossCorpse ? bossCorpse.y : this.cutsceneBossY;
+    this.corpses = this.corpses.filter((c) => c.tier !== 'boss');
+
+    // Soft rising radiant aura beam as Boss Đỏ dissolves peacefully
+    this.angelSkyBeams.push({
+      x: bx,
+      y: by,
+      life: 2.8,
+      maxLife: 2.8,
+      width: 190,
+      isTeleport: true,
+    });
+    this.spawnRingParticle(bx, by, '#fef08a', 140);
+    this.spawnRingParticle(bx, by, '#fca5a5', 95);
+    this.spawnDiamonds(bx, by - 16, '#fef9c3', '#fda4af', 22, 165);
+    for (let i = 0; i < 20; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 8 + Math.random() * 48;
+      this.particles.push({
+        x: bx + Math.cos(ang) * r,
+        y: by + Math.sin(ang) * r * 0.55 - 8,
+        vx: (Math.random() - 0.5) * 32,
+        vy: -36 - Math.random() * 68,
+        size: 3 + Math.random() * 3.5,
+        color: i % 2 === 0 ? '#fef08a' : '#bae6fd',
+        alpha: 0.9,
+        life: 1.5 + Math.random() * 0.9,
+        maxLife: 2.4,
+        shape: 'diamond',
+      });
+    }
+    chibiAudio.goddessBlessing();
+  }
+
+  private startBossQuakeCutscene(bossX: number, bossY: number) {
+    this.cutscenePhase = 'boss_quake';
+    this.cutsceneTimer = 0;
+    this.cutsceneDuration = 5.0;
+    this.cutsceneHoldStarted = false;
+    this.cutsceneHoldTimer = 0;
+    this.cutsceneBossX = bossX;
+    this.cutsceneBossY = bossY;
+    this.cutsceneFocusX = Math.max(320, Math.min(GRAVEYARD_W - 320, bossX));
+    this.cutsceneFocusY = Math.max(240, Math.min(GRAVEYARD_H - 240, bossY));
+    // Teleport player right next to the boss corpse wherever they are on the map
+    this.player.x = bossX + 35;
+    this.player.y = bossY + 15;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.projectiles = [];
+    this.bossTelegraphs = [];
+    this.areas = [];
+    this.attackingHold = false;
+    this.skillDragTarget = null;
+    this.cutsceneNpcs = [];
+    this.cutsceneTargets.clear();
+    this.mazeDismantleProgress.clear();
+    this.shakeMag = 2.0;
+    this.spawnFloatingText(bossX, bossY - 140, 'BOSS ĐỎ ĐÃ GỤC NGÃ!', '#fca5a5', 24);
+    this.emitHud();
+  }
+
+  private startVictorySoldiersCutscene(bossX: number, bossY: number) {
+    this.cutscenePhase = 'victory_soldiers';
+    this.cutsceneTimer = 0;
+    this.cutsceneDuration = 5.0;
+    this.cutsceneHoldStarted = false;
+    this.cutsceneHoldTimer = 0;
+    this.cutsceneBossX = bossX;
+    this.cutsceneBossY = bossY;
+    this.cutsceneFocusX = Math.max(320, Math.min(GRAVEYARD_W - 320, bossX));
+    this.cutsceneFocusY = Math.max(240, Math.min(GRAVEYARD_H - 240, bossY));
+    this.projectiles = [];
+    this.bossTelegraphs = [];
+    this.areas = [];
+    this.attackingHold = false;
+    this.skillDragTarget = null;
+    this.cutsceneNpcs = [];
+    this.cutsceneTargets.clear();
+    this.mazeDismantleProgress.clear();
+
+    // Phase 2: 6 Soldiers rush out FIRST to encircle the fallen Boss spot and stand for 5s
+    const soldierLines = [
+      'Thủ lĩnh đã ngã xuống!',
+      'Giải phóng Nghĩa Trang rồi!',
+      'Ngươi thật dũng cảm!',
+      'Thành lũy được an toàn!',
+      'Chiến thắng vang dội!',
+      'Vinh quang cho anh hùng!',
+    ];
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const tx = bossX + Math.cos(ang) * 118;
+      const ty = bossY + Math.sin(ang) * 84;
+      const startX = Math.max(110, bossX - 660 - (i % 3) * 85);
+      const startY = Math.min(GRAVEYARD_H - 120, Math.max(140, bossY + (i - 2.5) * 85));
+      const npc: WorldNpc = {
+        id: 2100 + i,
+        kind: 'patrol_soldier',
+        archetype: 'soldier',
+        name: 'Vệ Binh Thành',
+        x: startX,
+        y: startY,
+        homeX: tx,
+        homeY: ty,
+        vx: 0,
+        vy: 0,
+        radius: 18,
+        facing: 1,
+        walkPhase: i * 0.9,
+        primaryColor: '#475569',
+        accentColor: '#facc15',
+        scale: 1.04,
+        attackCooldown: 0,
+        attackAnimTimer: 0,
+        attackAngle: 0,
+        patrolTargetX: tx,
+        patrolTargetY: ty,
+        patrolWait: 0,
+        patrolRadius: 0,
+        speed: 255 + (i % 3) * 26,
+        dialogues: [soldierLines[i]],
+        dialogueIndex: 0,
+        dialogueShowTimer: 0,
+        wasPlayerNear: false,
+        interChatCooldown: 0,
+        interChatPartnerId: null,
+      };
+      this.cutsceneNpcs.push(npc);
+      this.cutsceneTargets.set(npc.id, { x: tx, y: ty, hopPhase: i * 0.8 });
+    }
+
+    this.spawnFloatingText(bossX, bossY - 140, 'VỆ BINH ĐANG TIẾN RA!', '#fde047', 22);
+    this.emitHud();
+  }
+
+  private spawnVictoryVillagers() {
+    this.cutscenePhase = 'victory_villagers';
+    this.cutsceneTimer = 0;
+    this.cutsceneDuration = 10.0;
+    this.cutsceneHoldStarted = false;
+    this.cutsceneHoldTimer = 0;
+
+    const bossX = this.cutsceneBossX;
+    const bossY = this.cutsceneBossY;
+
+    // Phase 3: 8 Villagers run out AFTER soldiers have stood for 5s, celebrate for 10s
+    const archetypes: WorldNpc['archetype'][] = [
+      'elder',
+      'child',
+      'man',
+      'woman',
+      'thin',
+      'fat',
+      'woman',
+      'child',
+    ];
+    const villagerLines = [
+      'Cảm ơn hiệp sĩ đã giải phóng!',
+      'Hoan hô! Không còn quái nữa!',
+      'Cả làng mang ơn ngươi lắm!',
+      'Nghĩa trang sắp sáng lại rồi!',
+      'Tuyệt vời quá!',
+      'Từ nay ta hết sợ bóng tối!',
+      'Thật là một anh hùng!',
+      'Mừng chiến thắng!',
+    ];
+    const villagerNames = [
+      'Bà Lão Tâm',
+      'Bé An',
+      'Chú Minh',
+      'Cô Lan',
+      'Anh Tùng',
+      'Bác Béo',
+      'Chị Hoa',
+      'Bé Bo',
+    ];
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + 0.3;
+      const tx = bossX + Math.cos(ang) * 208;
+      const ty = bossY + Math.sin(ang) * 148;
+      const startX = Math.max(90, bossX - 780 - (i % 4) * 75);
+      const startY = Math.min(GRAVEYARD_H - 120, Math.max(150, bossY + (i - 3.5) * 72));
+      const npc: WorldNpc = {
+        id: 2200 + i,
+        kind: 'resident',
+        archetype: archetypes[i],
+        name: villagerNames[i],
+        x: startX,
+        y: startY,
+        homeX: tx,
+        homeY: ty,
+        vx: 0,
+        vy: 0,
+        radius: 16,
+        facing: 1,
+        walkPhase: i * 0.65,
+        primaryColor: i % 2 === 0 ? '#0ea5e9' : '#10b981',
+        accentColor: '#fde047',
+        scale: archetypes[i] === 'child' ? 0.85 : 1.0,
+        attackCooldown: 0,
+        attackAnimTimer: 0,
+        attackAngle: 0,
+        patrolTargetX: tx,
+        patrolTargetY: ty,
+        patrolWait: 0,
+        patrolRadius: 0,
+        speed: 230 + (i % 3) * 22,
+        dialogues: [villagerLines[i]],
+        dialogueIndex: 0,
+        dialogueShowTimer: 0,
+        wasPlayerNear: false,
+        interChatCooldown: 0,
+        interChatPartnerId: null,
+      };
+      this.cutsceneNpcs.push(npc);
+      this.cutsceneTargets.set(npc.id, { x: tx, y: ty, hopPhase: i * 0.9 });
+    }
+
+    this.spawnFloatingText(bossX, bossY - 140, 'NGƯỜI DÂN ĐANG RA ĂN MỪNG!', '#34d399', 23);
+    this.emitHud();
+  }
+
+  private startConstructionCutscene() {
+    this.graveyardQuest.victoryCutsceneDone = true;
+    this.cutscenePhase = 'construction';
+    this.cutsceneTimer = 0;
+    this.cutsceneDuration = 8.0;
+    this.fogFadeAlpha = 0;
+    this.cutsceneFocusX = GRAVEYARD_W * 0.52;
+    this.cutsceneFocusY = GRAVEYARD_H * 0.52;
+    this.cutsceneNpcs = [];
+    this.cutsceneTargets.clear();
+    this.mazeDismantleProgress.clear();
+    for (const p of GRAVE_MAZE_PROPS) {
+      this.mazeDismantleProgress.set(p.id, 0);
+    }
+
+    const workLines = [
+      'Đang tháo dỡ vật cản!',
+      'Cốc! Cốc! Dọn lối đi!',
+      'Phá tường mê cung thôi!',
+      'Sắp thông thoáng rồi!',
+      'Anh em cố lên nào!',
+      'Mở rộng nghĩa trang!',
+    ];
+    const workerCount = 10;
+    for (let i = 0; i < workerCount; i++) {
+      const targetIdx = Math.floor((i / workerCount) * GRAVE_MAZE_PROPS.length);
+      const targetProp = GRAVE_MAZE_PROPS[targetIdx] ?? GRAVE_MAZE_PROPS[0];
+      const startX = targetProp.x + (i % 2 === 0 ? -90 : 90);
+      const startY = targetProp.y + (i % 3 === 0 ? -65 : 65);
+      const isSoldier = i % 2 === 0;
+      const npc: WorldNpc = {
+        id: 2300 + i,
+        kind: isSoldier ? 'patrol_soldier' : 'resident',
+        archetype: isSoldier ? 'soldier' : i % 4 === 1 ? 'man' : 'fat',
+        name: isSoldier ? 'Vệ Binh Thi Công' : 'Dân Làng Thi Công',
+        x: Math.max(80, Math.min(GRAVEYARD_W - 80, startX)),
+        y: Math.max(80, Math.min(GRAVEYARD_H - 80, startY)),
+        homeX: targetProp.x,
+        homeY: targetProp.y,
+        vx: 0,
+        vy: 0,
+        radius: 17,
+        facing: 1,
+        walkPhase: i * 0.7,
+        primaryColor: isSoldier ? '#f59e0b' : '#b45309',
+        accentColor: '#fef08a',
+        scale: 1.0,
+        attackCooldown: 0,
+        attackAnimTimer: 0,
+        attackAngle: 0,
+        patrolTargetX: targetProp.x,
+        patrolTargetY: targetProp.y,
+        patrolWait: 0,
+        patrolRadius: 0,
+        speed: 320,
+        dialogues: [workLines[i % workLines.length]],
+        dialogueIndex: 0,
+        dialogueShowTimer: 6,
+        wasPlayerNear: false,
+        interChatCooldown: 0,
+        interChatPartnerId: null,
+      };
+      this.cutsceneNpcs.push(npc);
+      this.cutsceneTargets.set(npc.id, {
+        x: targetProp.x,
+        y: targetProp.y + 18,
+        propId: targetProp.id,
+        hopPhase: i * 0.9,
+      });
+    }
+    this.emitHud();
+  }
+
+  private finishGraveyardConquest() {
+    this.conqueredMaps.graveyard = true;
+    this.graveyardQuest.victoryCutsceneDone = true;
+    this.graveyardQuest.constructionCutsceneDone = true;
+    this.cutscenePhase = 'none';
+    this.cutsceneTimer = 0;
+    this.cutsceneNpcs = [];
+    this.cutsceneTargets.clear();
+    this.mazeDismantleProgress.clear();
+    this.gateGuards = createGateGuardNpcs();
+    this.fogOfWar.revealAll();
+    this.fogFadeAlpha = 0;
+    this.subBossCountdown = SUB_BOSS_SPAWN_SEC;
+    this.bossCountdown = BOSS_SPAWN_SEC;
+    this.subBossSpawned = false;
+    this.bossSpawned = false;
+    this.initMonstersForZone();
+    this.clampCamera();
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y - 110,
+      'Nghĩa Trang đã được giải phóng!',
+      '#34d399',
+      24
+    );
+    this.recentNotice = {
+      id: this.nextId++,
+      name: 'Nghĩa Trang đã được giải phóng!',
+      rarity: 'mythic',
+      action: 'upgraded',
+      level: this.player.level,
+      color: '#34d399',
+    };
+    this.noticeTimer = 6.5;
+    this.onConquestComplete?.();
+    this.emitHud();
+  }
+
+  private updateCutscene(dt: number) {
+    this.cutsceneTimer += dt;
+    const progress = Math.min(1, this.cutsceneTimer / Math.max(0.1, this.cutsceneDuration));
+
+    // Phase 1: 5s gentle earthquake with fallen Boss Đỏ corpse lying in place
+    if (this.cutscenePhase === 'boss_quake') {
+      this.fogFadeAlpha = Math.max(0, this.fogFadeAlpha - dt * 0.45);
+      const halfW = this.viewW / (2 * this.zoom);
+      const halfH = this.viewH / (2 * this.zoom);
+      const tx = Math.max(halfW, Math.min(GRAVEYARD_W - halfW, this.cutsceneFocusX));
+      const ty = Math.max(halfH, Math.min(GRAVEYARD_H - halfH, this.cutsceneFocusY));
+      this.camX += (tx - this.camX) * Math.min(1, dt * 3.4);
+      this.camY += (ty - this.camY) * Math.min(1, dt * 3.4);
+
+      // Keep Boss corpse visibly collapsing and lying still on the ground
+      for (const c of this.corpses) {
+        if (c.tier === 'boss') {
+          c.fallProg = Math.min(1, c.fallProg + dt * 2.2);
+        }
+      }
+
+      // Very gentle low-amplitude earthquake tremor softening over 5s
+      this.shakeMag = Math.max(0.65, 2.1 * (1 - progress * 0.6));
+
+      // Subtle drifting ember/dust wisps rising from the fallen boss
+      if (Math.random() < dt * 7 && this.particles.length < 220) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 10 + Math.random() * 52;
+        this.particles.push({
+          x: this.cutsceneBossX + Math.cos(ang) * r,
+          y: this.cutsceneBossY + Math.sin(ang) * r * 0.5,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -18 - Math.random() * 26,
+          size: 2 + Math.random() * 2.4,
+          color: Math.random() < 0.55 ? '#fca5a5' : '#fef08a',
+          alpha: 0.65,
+          life: 1.2,
+          maxLife: 1.2,
+          shape: 'spark',
+        });
+      }
+
+      if (this.cutsceneTimer >= this.cutsceneDuration) {
+        this.shakeMag = 0;
+        this.dissolveBossCorpse();
+        this.startVictorySoldiersCutscene(this.cutsceneBossX, this.cutsceneBossY);
+      }
+      return;
+    }
+
+    // Phase 2 & 3: Soldiers arrive first -> stand 5s -> Villagers arrive -> stand 10s
+    if (this.cutscenePhase === 'victory_soldiers' || this.cutscenePhase === 'victory_villagers') {
+      // Fade fog out smoothly so celebration scene is brightly visible
+      this.fogFadeAlpha = Math.max(0, this.fogFadeAlpha - dt * 1.15);
+      const halfW = this.viewW / (2 * this.zoom);
+      const halfH = this.viewH / (2 * this.zoom);
+      const tx = Math.max(halfW, Math.min(GRAVEYARD_W - halfW, this.cutsceneFocusX));
+      const ty = Math.max(halfH, Math.min(GRAVEYARD_H - halfH, this.cutsceneFocusY));
+      this.camX += (tx - this.camX) * Math.min(1, dt * 3.8);
+      this.camY += (ty - this.camY) * Math.min(1, dt * 3.8);
+
+      let allArrived = true;
+      for (const npc of this.cutsceneNpcs) {
+        const tgt = this.cutsceneTargets.get(npc.id);
+        if (!tgt) continue;
+        const dx = tgt.x - npc.x;
+        const dy = tgt.y - npc.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 12) {
+          allArrived = false;
+          const step = Math.min(dist, npc.speed * dt);
+          npc.vx = (dx / dist) * npc.speed;
+          npc.vy = (dy / dist) * npc.speed;
+          npc.x += (dx / dist) * step;
+          npc.y += (dy / dist) * step;
+          npc.facing = dx >= 0 ? 1 : -1;
+          npc.walkPhase += dt * 11;
+        } else {
+          npc.vx = 0;
+          npc.vy = 0;
+          npc.facing = this.cutsceneFocusX >= npc.x ? 1 : -1;
+          npc.walkPhase += dt * (npc.kind === 'resident' ? 5.5 : 2.6);
+          npc.dialogueShowTimer = 6;
+          if (Math.random() < dt * 1.2 && npc.kind === 'resident') {
+            this.spawnPetals(npc.x, npc.y - 42, Math.random() < 0.5 ? '#fde047' : '#34d399', 1, 68);
+          }
+        }
+      }
+
+      // Start the exact standing countdown (5s for soldiers / 10s for villagers) once gathered
+      const maxRunSafety = this.cutscenePhase === 'victory_soldiers' ? 5.5 : 6.5;
+      if (!this.cutsceneHoldStarted && (allArrived || this.cutsceneTimer >= maxRunSafety)) {
+        this.cutsceneHoldStarted = true;
+        this.cutsceneHoldTimer = 0;
+      }
+      if (this.cutsceneHoldStarted) {
+        this.cutsceneHoldTimer += dt;
+        if (this.cutsceneHoldTimer >= this.cutsceneDuration) {
+          if (this.cutscenePhase === 'victory_soldiers') {
+            this.spawnVictoryVillagers();
+          } else {
+            this.startConstructionCutscene();
+          }
+        }
+      }
+      return;
+    }
+
+    if (this.cutscenePhase === 'construction') {
+      this.fogFadeAlpha = 0;
+      // Zoom smoothly out to a scenic wide view while NPCs dismantle the maze
+      const targetZoom = Math.max(this.minZoom, Math.min(0.68, this.minZoom * 1.08));
+      this.zoom += (targetZoom - this.zoom) * Math.min(1, dt * 1.8);
+      const halfW = this.viewW / (2 * this.zoom);
+      const halfH = this.viewH / (2 * this.zoom);
+      const sweepX = GRAVEYARD_W * (0.28 + progress * 0.44);
+      const tx = Math.max(halfW, Math.min(GRAVEYARD_W - halfW, sweepX));
+      const ty = Math.max(halfH, Math.min(GRAVEYARD_H - halfH, GRAVEYARD_H * 0.5));
+      this.camX += (tx - this.camX) * Math.min(1, dt * 2.2);
+      this.camY += (ty - this.camY) * Math.min(1, dt * 2.2);
+
+      // Wave dismantling across all maze props left-to-right over the duration
+      for (const prop of GRAVE_MAZE_PROPS) {
+        const waveStart = ((prop.x / GRAVEYARD_W) * 0.55);
+        const localP = Math.max(0, Math.min(1, (progress - waveStart) / 0.35));
+        const prev = this.mazeDismantleProgress.get(prop.id) ?? 0;
+        this.mazeDismantleProgress.set(prop.id, localP);
+        if (prev < 0.5 && localP >= 0.5 && Math.random() < 0.5) {
+          this.spawnSparks(prop.x, prop.y - 12, '#fde047', 4, 110);
+        }
+      }
+
+      for (const npc of this.cutsceneNpcs) {
+        const tgt = this.cutsceneTargets.get(npc.id);
+        if (!tgt) continue;
+        const dx = tgt.x - npc.x;
+        const dy = tgt.y - npc.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 14) {
+          const step = Math.min(dist, npc.speed * dt);
+          npc.vx = (dx / dist) * npc.speed;
+          npc.vy = (dy / dist) * npc.speed;
+          npc.x += (dx / dist) * step;
+          npc.y += (dy / dist) * step;
+          npc.facing = dx >= 0 ? 1 : -1;
+          npc.walkPhase += dt * 12;
+        } else {
+          npc.walkPhase += dt * 16;
+          npc.attackAnimTimer = 0.25;
+          npc.dialogueShowTimer = 3.5;
+          if (Math.random() < dt * 4.5) {
+            this.spawnSparks(npc.x + npc.facing * 18, npc.y - 18, '#fde68a', 2, 95);
+          }
+          // Hop to another remaining obstacle once this one is cleared
+          const curDismantle = tgt.propId ? this.mazeDismantleProgress.get(tgt.propId) ?? 0 : 1;
+          if (curDismantle >= 0.92) {
+            const nextProp = GRAVE_MAZE_PROPS.find(
+              (p) => (this.mazeDismantleProgress.get(p.id) ?? 0) < 0.75
+            );
+            if (nextProp) {
+              tgt.propId = nextProp.id;
+              tgt.x = nextProp.x;
+              tgt.y = nextProp.y + 18;
+            }
+          }
+        }
+      }
+
+      if (this.cutsceneTimer >= this.cutsceneDuration) {
+        this.finishGraveyardConquest();
+      }
+    }
+  }
+
   // ==================== UPDATE ====================
   private update(dt: number) {
     this.elapsed += dt;
 
-    // Pause combat only while Skills panel is open
-    if (this.paused) {
+    if (this.cutscenePhase !== 'none') {
+      this.updateCutscene(dt);
+      this.updateEffects(dt);
+      this.hudSyncTimer += dt;
+      if (this.hudSyncTimer >= 0.1) {
+        this.hudSyncTimer = 0;
+        this.emitHud();
+      }
       return;
+    }
+
+    const isCoopOnline = this.isCoopActiveInCurrentZone();
+
+    // Pause simulation in Map Editor or when solo/offline modal is open
+    if (this.editorActive) {
+      return;
+    }
+
+    if (this.paused && !isCoopOnline) {
+      return;
+    }
+
+    if (this.localChatTimer > 0) {
+      this.localChatTimer = Math.max(0, this.localChatTimer - dt);
+      if (this.localChatTimer <= 0) this.localChatText = '';
+    }
+
+    // Smoothly interpolate remote players & clear expired remote bubbles
+    const nowMs = Date.now();
+    for (const rp of this.remotePlayers.values()) {
+      const lerpAmt = Math.min(1, dt * 11);
+      rp.rx += (rp.x - rp.rx) * lerpAmt;
+      rp.ry += (rp.y - rp.ry) * lerpAmt;
+      if (rp.chatExpiresAt && nowMs >= rp.chatExpiresAt) {
+        rp.chatText = undefined;
+        rp.chatExpiresAt = undefined;
+      }
     }
 
     if (this.hitstopTimer > 0) {
@@ -2872,9 +5788,81 @@ export class ChibiGameEngine {
     }
 
     this.shakeMag = Math.max(0, this.shakeMag - dt * 30);
+    if (this.dropShakeTimer > 0) {
+      this.dropShakeTimer = Math.max(0, this.dropShakeTimer - dt);
+      if (this.dropShakeTimer <= 0) {
+        this.dropShakeMag = 0;
+        this.dropShakeDuration = 0;
+      }
+    }
     this.screenFlash = Math.max(0, this.screenFlash - dt * 1.15);
     this.zoomPunch = Math.max(0, this.zoomPunch - dt * 0.22);
     this.skyDarken = Math.max(0, this.skyDarken - dt * 0.65);
+
+    if (this.drops.length > 0) {
+      for (const d of this.drops) {
+        if (d.pillarBurstTimer && d.pillarBurstTimer > 0) {
+          d.pillarBurstTimer = Math.max(0, d.pillarBurstTimer - dt);
+        }
+      }
+    }
+
+    if (this.dropConvergeEffects.length > 0) {
+      for (let i = this.dropConvergeEffects.length - 1; i >= 0; i--) {
+        const ev = this.dropConvergeEffects[i];
+        ev.elapsed += dt;
+        if (ev.elapsed >= ev.duration) {
+          if (ev.flash || ev.streams.length >= 7) {
+            this.screenFlash = 1.0;
+            this.screenFlashColor = '#fef3c7';
+            this.shakeMag = Math.max(this.shakeMag, ev.streams.length >= 7 ? 16 : 11);
+          }
+          this.spawnRingParticle(ev.targetX, ev.targetY, ev.pillarColor, ev.streams.length >= 7 ? 195 : 124);
+          this.spawnDiamonds(ev.targetX, ev.targetY - 14, '#ffffff', '#fde047', ev.streams.length >= 7 ? 32 : 22, 290);
+          if (ev.lightPillar || ev.streams.length >= 7) {
+            const targetOrb = this.drops.find((d) => d.id === ev.orbId);
+            if (targetOrb) {
+              targetOrb.pillarActive = true;
+              targetOrb.hasLightPillar = true;
+              targetOrb.pillarColor = ev.pillarColor;
+              targetOrb.pillarBurstTimer = 3.2;
+            }
+          }
+          this.dropConvergeEffects.splice(i, 1);
+        }
+      }
+    }
+
+    // Smooth non-destructive panoramic camera zoom-out around player while dragons roam,
+    // shifting gently toward the dropped item during the final convergence dive.
+    const activeCameraEv =
+      !this.editorActive && this.viewMode !== 'firstperson'
+        ? this.dropConvergeEffects.find((ev) => ev.cameraZoomOut)
+        : undefined;
+
+    if (activeCameraEv) {
+      this.dropZoomHoldTimer = Math.max(this.dropZoomHoldTimer, 1.35);
+      const isDiving = activeCameraEv.elapsed >= activeCameraEv.duration * activeCameraEv.roamFraction;
+      const targetBlend = isDiving ? 0.5 : 0.16;
+      const easeIn = 1 - Math.exp(-dt * 3.8);
+      this.dropZoomFactor += (this.dropZoomTarget - this.dropZoomFactor) * easeIn;
+      this.dropCamBlend += (targetBlend - this.dropCamBlend) * (1 - Math.exp(-dt * 2.8));
+      this.dropVignetteIntensity += ((isDiving ? 0.85 : 0.62) - this.dropVignetteIntensity) * (1 - Math.exp(-dt * 3.5));
+    } else if (this.dropZoomHoldTimer > 0 && !this.editorActive && this.viewMode !== 'firstperson') {
+      this.dropZoomHoldTimer = Math.max(0, this.dropZoomHoldTimer - dt);
+      const easeHold = 1 - Math.exp(-dt * 3.0);
+      this.dropZoomFactor += (this.dropZoomTarget - this.dropZoomFactor) * easeHold;
+      this.dropVignetteIntensity += (0.58 - this.dropVignetteIntensity) * easeHold;
+    } else {
+      const easeOut = 1 - Math.exp(-dt * 2.6);
+      this.dropZoomTarget = 1;
+      this.dropZoomFactor += (1 - this.dropZoomFactor) * easeOut;
+      this.dropCamBlend += (0 - this.dropCamBlend) * easeOut;
+      this.dropVignetteIntensity += (0 - this.dropVignetteIntensity) * easeOut;
+      if (Math.abs(1 - this.dropZoomFactor) < 0.002) this.dropZoomFactor = 1;
+      if (this.dropCamBlend < 0.002) this.dropCamBlend = 0;
+      if (this.dropVignetteIntensity < 0.004) this.dropVignetteIntensity = 0;
+    }
 
     if (this.noticeTimer > 0) {
       this.noticeTimer -= dt;
@@ -2898,38 +5886,47 @@ export class ChibiGameEngine {
 
     this.updateGateAndTransition(dt);
 
-    // Pause boss timers & combat simulation while safely inside the Citadel
+    // Pause local boss timers when inside Citadel or when server is authoritative in Co-op
     if (this.zone === 'graveyard' && this.active && !this.playerDead) {
       this.matchElapsed += dt;
       this.boneAuraActiveTimer = Math.max(0, this.boneAuraActiveTimer - dt);
 
-      const subAlive = this.monsters.some((m) => m.alive && m.tier === 'sub_boss');
-      if (!subAlive) {
-        this.subBossCountdown = Math.max(0, this.subBossCountdown - dt);
-        if (this.subBossCountdown <= 0) {
-          this.subBossSpawned = true;
-          this.spawnSubBoss();
+      if (!isCoopOnline && this.conqueredMaps.graveyard) {
+        const subAlive = this.monsters.some((m) => m.alive && m.tier === 'sub_boss');
+        if (!subAlive) {
+          this.subBossCountdown = Math.max(0, this.subBossCountdown - dt);
+          if (this.subBossCountdown <= 0) {
+            this.subBossSpawned = true;
+            this.spawnSubBoss();
+          }
         }
-      }
-      const bossAliveNow = this.monsters.some((m) => m.alive && m.tier === 'boss');
-      if (!bossAliveNow) {
-        this.bossCountdown = Math.max(0, this.bossCountdown - dt);
-        if (this.bossCountdown <= 0) {
-          this.bossSpawned = true;
-          this.spawnBoss();
+        const bossAliveNow = this.monsters.some((m) => m.alive && m.tier === 'boss');
+        if (!bossAliveNow) {
+          this.bossCountdown = Math.max(0, this.bossCountdown - dt);
+          if (this.bossCountdown <= 0) {
+            this.bossSpawned = true;
+            this.spawnBoss();
+          }
         }
       }
     }
 
-    if (this.transitionPhase !== 'out') {
+    if (this.transitionPhase !== 'out' && !this.paused) {
       this.updatePlayer(dt);
+    } else if (this.paused) {
+      // Gentle settle when panel is open in Co-op
+      this.player.vx *= Math.pow(0.05, dt);
+      this.player.vy *= Math.pow(0.05, dt);
     }
     this.updateCapeRibbons(dt);
-    if (this.zone === 'graveyard') {
+    const combatZone = this.isCombatZoneActive();
+    if (combatZone) {
       this.updateBossTelegraphs(dt);
       this.updateClones(dt);
       this.updateMinions(dt);
-      this.updateGateGuards(dt);
+      if (this.zone === 'graveyard') {
+        this.updateGateGuards(dt);
+      }
       this.updateMonsters(dt);
       this.updateCorpses(dt);
       this.updateDrops(dt);
@@ -2937,10 +5934,23 @@ export class ChibiGameEngine {
       this.updateAreas(dt);
     } else {
       this.updateMinions(dt);
-      this.updateCitadelResidents(dt);
     }
+    if (this.zone === 'citadel') {
+      this.updateCitadelResidents(dt);
+    } else if (this.zone === 'smithy') {
+      this.updateSmithyWorkers(dt);
+    }
+    this.updateCustomNpcs(dt);
     this.updateEffects(dt);
     this.updateCamera(dt);
+
+    if (isCoopOnline) {
+      this.coopSyncAccum += dt;
+      if (this.coopSyncAccum >= 1.0) {
+        this.coopSyncAccum = 0;
+        this.syncCoopState(false);
+      }
+    }
 
     this.hudSyncTimer += dt;
     if (this.hudSyncTimer >= 0.08) {
@@ -3029,7 +6039,7 @@ export class ChibiGameEngine {
 
   private updateMinions(dt: number) {
     const p = this.player;
-    const inCitadel = this.zone === 'citadel';
+    const inCitadel = this.zone === 'citadel' || this.zone === 'farm' || this.zone === 'smithy';
 
     for (let i = this.minions.length - 1; i >= 0; i--) {
       const mn = this.minions[i];
@@ -3397,6 +6407,18 @@ export class ChibiGameEngine {
     const residents = this.citadelResidents;
     let anyTalking = false;
 
+    this.farmGatekeeper.dialogueShowTimer = Math.max(0, this.farmGatekeeper.dialogueShowTimer - dt);
+    this.farmGatekeeper.walkPhase += dt * 2.2;
+    if (Math.hypot(this.player.x - this.farmGatekeeper.x, this.player.y - this.farmGatekeeper.y) < 260) {
+      this.farmGatekeeper.facing = this.player.x >= this.farmGatekeeper.x ? 1 : -1;
+    }
+
+    this.smithyGatekeeper.dialogueShowTimer = Math.max(0, this.smithyGatekeeper.dialogueShowTimer - dt);
+    this.smithyGatekeeper.walkPhase += dt * 2.2;
+    if (Math.hypot(this.player.x - this.smithyGatekeeper.x, this.player.y - this.smithyGatekeeper.y) < 260) {
+      this.smithyGatekeeper.facing = this.player.x >= this.smithyGatekeeper.x ? 1 : -1;
+    }
+
     // Update individual NPC movement & timers (no proximity-triggered player chatter)
     for (const r of residents) {
       r.dialogueShowTimer = Math.max(0, r.dialogueShowTimer - dt);
@@ -3528,6 +6550,76 @@ export class ChibiGameEngine {
     this.npcChatCooldown = 12 + Math.random() * 8;
   }
 
+  private updateSmithyWorkers(dt: number) {
+    const p = this.player;
+    for (const w of this.smithyWorkers) {
+      w.dialogueShowTimer = Math.max(0, w.dialogueShowTimer - dt);
+
+      const distToPlayer = Math.hypot(p.x - w.x, p.y - w.y);
+      if (distToPlayer < 220) {
+        w.facing = p.x >= w.x ? 1 : -1;
+      }
+
+      if (distToPlayer < 92) {
+        w.vx *= Math.pow(0.05, dt);
+        w.vy *= Math.pow(0.05, dt);
+        if (!w.wasPlayerNear) {
+          w.wasPlayerNear = true;
+          if (w.dialogues.length > 0) {
+            w.dialogueIndex = (w.dialogueIndex + 1) % w.dialogues.length;
+            const msg = w.dialogues[w.dialogueIndex];
+            w.dialogueShowTimer = 4.6;
+            this.activeWorkerNoticeId = w.id;
+            this.farmGateNotice = {
+              id: this.nextId++,
+              npcName: w.name,
+              message: msg,
+            };
+            this.emitHud();
+          }
+        }
+      } else {
+        if (w.wasPlayerNear && distToPlayer > 155) {
+          w.wasPlayerNear = false;
+          if (this.activeWorkerNoticeId === w.id) {
+            this.activeWorkerNoticeId = null;
+            this.farmGateNotice = null;
+            this.emitHud();
+          }
+        }
+
+        if (w.patrolWait > 0) {
+          w.patrolWait -= dt;
+          w.vx *= Math.pow(0.06, dt);
+          w.vy *= Math.pow(0.06, dt);
+        } else {
+          const dx = w.patrolTargetX - w.x;
+          const dy = w.patrolTargetY - w.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 14) {
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 16 + Math.random() * Math.max(20, w.patrolRadius);
+            w.patrolTargetX = Math.max(150, Math.min(SMITHY_W - 150, w.homeX + Math.cos(ang) * rad));
+            w.patrolTargetY = Math.max(190, Math.min(SMITHY_H - 150, w.homeY + Math.sin(ang) * rad));
+            w.patrolWait = 2.2 + Math.random() * 2.8;
+          } else {
+            const tvx = (dx / dist) * w.speed;
+            const tvy = (dy / dist) * w.speed;
+            w.vx += (tvx - w.vx) * Math.min(1, 6 * dt);
+            w.vy += (tvy - w.vy) * Math.min(1, 6 * dt);
+            if (Math.abs(w.vx) > 4) w.facing = w.vx >= 0 ? 1 : -1;
+          }
+        }
+      }
+
+      w.x += w.vx * dt;
+      w.y += w.vy * dt;
+      const spd = Math.hypot(w.vx, w.vy);
+      w.walkPhase += dt * (spd > 8 ? 7.8 : 2.6);
+      this.resolveCircleObstacles(w);
+    }
+  }
+
   private updatePlayer(dt: number) {
     const p = this.player;
     p.dashCooldown = Math.max(0, p.dashCooldown - dt);
@@ -3537,6 +6629,56 @@ export class ChibiGameEngine {
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     this.heroCastTimer = Math.max(0, this.heroCastTimer - dt);
     this.swordSwingTimer = Math.max(0, this.swordSwingTimer - dt);
+    this.angelWingsCooldownLeft = Math.max(0, this.angelWingsCooldownLeft - dt);
+
+    // Update active heavenly light beams
+    for (let i = this.angelSkyBeams.length - 1; i >= 0; i--) {
+      const b = this.angelSkyBeams[i];
+      b.life -= dt;
+      if (b.followPlayer) {
+        b.x = p.x;
+        b.y = p.y;
+      }
+      if (b.life <= 0) {
+        this.angelSkyBeams.splice(i, 1);
+      }
+    }
+
+    // Periodic 10-second sky beam while holding Thánh Kiếm Thiên Thần (wide, slow, smooth & gentle)
+    if (this.isAngelSwordEquipped() && !this.playerDead) {
+      this.angelSkyBeamTimer -= dt;
+      if (this.angelSkyBeamTimer <= 0) {
+        this.angelSkyBeamTimer = ANGEL_SKY_BEAM_INTERVAL;
+        this.angelSkyBeams.push({
+          x: p.x,
+          y: p.y,
+          life: 3.8,
+          maxLife: 3.8,
+          width: 220,
+          followPlayer: true,
+        });
+        // Gentle slow-rising golden-sky motes instead of sharp pops
+        for (let i = 0; i < 8; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = 14 + Math.random() * 58;
+          this.particles.push({
+            x: p.x + Math.cos(ang) * r,
+            y: p.y + Math.sin(ang) * r * 0.48 - 4,
+            vx: (Math.random() - 0.5) * 14,
+            vy: -22 - Math.random() * 26,
+            size: 2.2 + Math.random() * 2.2,
+            color: i % 2 === 0 ? '#fef9c3' : '#bae6fd',
+            alpha: 0.72,
+            life: 2.2 + Math.random() * 1.1,
+            maxLife: 3.3,
+            shape: 'diamond',
+          });
+        }
+        chibiAudio.goddessBlessing();
+      }
+    } else {
+      this.angelSkyBeamTimer = ANGEL_SKY_BEAM_INTERVAL;
+    }
 
     if (p.comboResetTimer > 0) {
       p.comboResetTimer -= dt;
@@ -3768,12 +6910,331 @@ export class ChibiGameEngine {
       } else if (distToShop > BLACKSMITH_EXIT_RESET_RADIUS) {
         this.blacksmithExitGuard = false;
       }
+
+      // Goddess Statue of Restoration proximity check
+      const distToStatue = Math.hypot(p.x - GODDESS_STATUE_X, p.y - GODDESS_STATUE_Y);
+      this.nearGoddessStatue = distToStatue <= GODDESS_STATUE_RADIUS;
+
+      // Ground Thánh Kiếm Thiên Thần pickup proximity check
+      if (!this.hasAngelSwordOwned()) {
+        const distToSword = Math.hypot(p.x - ANGEL_SWORD_GROUND_X, p.y - ANGEL_SWORD_GROUND_Y);
+        this.nearAngelSword = distToSword <= ANGEL_SWORD_PICKUP_RADIUS;
+        if (distToSword <= 38) {
+          this.pickupAngelSword();
+        }
+      } else {
+        this.nearAngelSword = false;
+      }
     } else {
       this.nearBlacksmith = false;
       this.blacksmithExitGuard = false;
+      this.nearGoddessStatue = false;
+      this.nearAngelSword = false;
     }
 
     this.updatePointerWorld();
+  }
+
+  public isAngelSwordEquipped(): boolean {
+    return (
+      this.equippedGear.rightHand?.visualId === ANGEL_SWORD_VISUAL_ID ||
+      this.equippedGear.leftHand?.visualId === ANGEL_SWORD_VISUAL_ID
+    );
+  }
+
+  public hasAngelSwordOwned(): boolean {
+    if (this.isAngelSwordEquipped()) return true;
+    return this.equipBag.some((item) => item.visualId === ANGEL_SWORD_VISUAL_ID);
+  }
+
+  public pickupAngelSword(): boolean {
+    if (this.zone !== 'citadel' || this.hasAngelSwordOwned()) return false;
+    if (this.equipBag.length >= MAX_EQUIP_BAG) {
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 78,
+        'Túi trang bị đã đầy!',
+        '#f87171',
+        15
+      );
+      return false;
+    }
+    const sword = createAngelSwordItem();
+    this.equipBag.push(sword);
+    this.nearAngelSword = false;
+    this.angelSkyBeams.push({
+      x: ANGEL_SWORD_GROUND_X,
+      y: ANGEL_SWORD_GROUND_Y,
+      life: 1.15,
+      maxLife: 1.15,
+      width: 110,
+      isTeleport: true,
+    });
+    this.spawnRingParticle(ANGEL_SWORD_GROUND_X, ANGEL_SWORD_GROUND_Y, '#fef08a', 90);
+    this.spawnDiamonds(ANGEL_SWORD_GROUND_X, ANGEL_SWORD_GROUND_Y - 18, '#ffffff', '#fde047', 16, 175);
+    chibiAudio.goddessBlessing();
+    this.recentNotice = {
+      id: this.nextId++,
+      name: ANGEL_SWORD_NAME,
+      rarity: 'mythic',
+      action: 'equip_item',
+      level: 1,
+      color: '#fde047',
+    };
+    this.noticeTimer = 3.2;
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y - 84,
+      `+ ${ANGEL_SWORD_NAME}`,
+      '#fde047',
+      16
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public getTeleportMapData(): TeleportMapData {
+    if (this.zone === 'citadel') {
+      return {
+        zone: 'citadel',
+        worldW: CITADEL_W,
+        worldH: CITADEL_H,
+        conquered: true,
+        fogCols: 0,
+        fogRows: 0,
+        fogCellSize: FOG_CELL_SIZE,
+        fogBits: '',
+        playerX: this.player.x,
+        playerY: this.player.y,
+        gateX: CITADEL_W - 60,
+        gateY: CITADEL_GATE_Y,
+        obstacles: [
+          ...CITADEL_PROPS.map((pr) => ({ x: pr.x, y: pr.y, r: pr.radius })),
+          { x: BLACKSMITH_X, y: BLACKSMITH_Y, r: BLACKSMITH_HALF_W * 0.72 },
+        ],
+        markers: [
+          { x: GODDESS_STATUE_X, y: GODDESS_STATUE_Y, kind: 'statue', label: 'Tượng Nữ Thần' },
+          { x: BLACKSMITH_X, y: BLACKSMITH_Y, kind: 'forge', label: 'Lò Rèn' },
+        ],
+      };
+    }
+
+    if (this.zone === 'farm') {
+      return {
+        zone: 'farm',
+        worldW: FARM_W,
+        worldH: FARM_H,
+        conquered: true,
+        fogCols: 0,
+        fogRows: 0,
+        fogCellSize: FOG_CELL_SIZE,
+        fogBits: '',
+        playerX: this.player.x,
+        playerY: this.player.y,
+        gateX: FARM_EXIT_GATE_X,
+        gateY: FARM_EXIT_GATE_Y + 24,
+        obstacles: FARM_PROPS.map((pr) => ({ x: pr.x, y: pr.y, r: pr.radius })),
+        markers: [{ x: FARM_PIER_X, y: FARM_PIER_Y, kind: 'statue', label: 'Bến Câu Cá' }],
+      };
+    }
+
+    if (this.zone === 'smithy') {
+      return {
+        zone: 'smithy',
+        worldW: SMITHY_W,
+        worldH: SMITHY_H,
+        conquered: true,
+        fogCols: 0,
+        fogRows: 0,
+        fogCellSize: FOG_CELL_SIZE,
+        fogBits: '',
+        playerX: this.player.x,
+        playerY: this.player.y,
+        gateX: SMITHY_EXIT_GATE_X,
+        gateY: SMITHY_EXIT_GATE_Y - 20,
+        obstacles: [
+          ...SMITHY_PROPS.map((pr) => ({ x: pr.x, y: pr.y, r: pr.radius })),
+          ...this.getCustomPropsForZone('smithy').map((pr) => ({ x: pr.x, y: pr.y, r: pr.radius })),
+        ],
+        markers: [{ x: MINE_PORTAL_X, y: MINE_PORTAL_Y, kind: 'forge', label: 'Hang động thợ mỏ' }],
+      };
+    }
+
+    if (this.zone === 'custom') {
+      return {
+        zone: 'custom',
+        worldW: this.customWorldW,
+        worldH: this.customWorldH,
+        conquered: true,
+        fogCols: 0,
+        fogRows: 0,
+        fogCellSize: FOG_CELL_SIZE,
+        fogBits: '',
+        playerX: this.player.x,
+        playerY: this.player.y,
+        gateX: this.customWorldW * 0.5,
+        gateY: this.customWorldH * 0.5,
+        obstacles: this.getCustomPropsForZone('custom').map((pr) => ({
+          x: pr.x,
+          y: pr.y,
+          r: pr.radius,
+        })),
+        markers: (this.customPortalsByZone.custom ?? []).map((pt) => ({
+          x: pt.x,
+          y: pt.y,
+          kind: 'statue' as const,
+          label: `Cổng → ${pt.label ?? pt.to}`,
+        })),
+      };
+    }
+
+    const conquered = this.conqueredMaps.graveyard;
+    const markers: TeleportMapData['markers'] = [];
+    for (const m of this.monsters) {
+      if (!m.alive) continue;
+      if (m.tier === 'sub_boss' || m.tier === 'boss') {
+        if (conquered || this.isMonsterCurrentlyVisible(m)) {
+          markers.push({
+            x: m.x,
+            y: m.y,
+            kind: m.tier === 'boss' ? 'boss' : 'sub_boss',
+            label: m.tier === 'boss' ? 'Boss Đỏ' : 'Boss Vàng',
+          });
+        }
+      }
+    }
+
+    return {
+      zone: 'graveyard',
+      worldW: GRAVEYARD_W,
+      worldH: GRAVEYARD_H,
+      conquered,
+      fogCols: FOG_COLS,
+      fogRows: FOG_ROWS,
+      fogCellSize: FOG_CELL_SIZE,
+      fogBits: conquered ? '' : this.fogOfWar.serializeHex(),
+      playerX: this.player.x,
+      playerY: this.player.y,
+      gateX: 70,
+      gateY: GRAVEYARD_GATE_Y,
+      obstacles: this.getCurrentGraveProps().map((pr) => ({
+        x: pr.x,
+        y: pr.y,
+        r: pr.radius,
+      })),
+      markers,
+    };
+  }
+
+  public teleportToWorldPoint(wx: number, wy: number): boolean {
+    if (!this.isAngelSwordEquipped() || this.playerDead) return false;
+    if (this.angelWingsCooldownLeft > 0.01) return false;
+
+    const worldW = this.getWorldW();
+    const worldH = this.getWorldH();
+    const clampedX = Math.max(76, Math.min(worldW - 76, wx));
+    const clampedY = Math.max(76, Math.min(worldH - 76, wy));
+
+    if (this.zone === 'graveyard' && !this.conqueredMaps.graveyard) {
+      if (!this.fogOfWar.isPointRevealed(clampedX, clampedY)) {
+        return false;
+      }
+    }
+
+    let destX = clampedX;
+    let destY = clampedY;
+    if (this.zone === 'graveyard') {
+      const clear = this.conqueredMaps.graveyard
+        ? { x: clampedX, y: clampedY }
+        : findClearMazePos(clampedX, clampedY, this.player.radius);
+      destX = clear.x;
+      destY = clear.y;
+    } else if (this.zone === 'farm') {
+      const tempPt = { x: destX, y: destY, radius: this.player.radius + 8 };
+      resolveFarmTerrainCollision(tempPt);
+      destX = tempPt.x;
+      destY = tempPt.y;
+      for (const prop of FARM_PROPS) {
+        const dx = destX - prop.x;
+        const dy = destY - prop.y;
+        const d = Math.hypot(dx, dy);
+        const minDist = prop.radius + this.player.radius + 14;
+        if (d < minDist) {
+          const ang = d > 0.01 ? Math.atan2(dy, dx) : 0;
+          destX = prop.x + Math.cos(ang) * minDist;
+          destY = prop.y + Math.sin(ang) * minDist;
+        }
+      }
+      destX = Math.max(76, Math.min(FARM_W - 76, destX));
+      destY = Math.max(76, Math.min(FARM_H - 76, destY));
+    } else if (this.zone === 'smithy') {
+      const tempPt = { x: destX, y: destY, radius: this.player.radius + 8 };
+      resolveSmithyTerrainCollision(tempPt);
+      destX = tempPt.x;
+      destY = tempPt.y;
+      for (const prop of SMITHY_PROPS) {
+        const dx = destX - prop.x;
+        const dy = destY - prop.y;
+        const d = Math.hypot(dx, dy);
+        const minDist = prop.radius + this.player.radius + 14;
+        if (d < minDist) {
+          const ang = d > 0.01 ? Math.atan2(dy, dx) : 0;
+          destX = prop.x + Math.cos(ang) * minDist;
+          destY = prop.y + Math.sin(ang) * minDist;
+        }
+      }
+      destX = Math.max(120, Math.min(SMITHY_W - 120, destX));
+      destY = Math.max(150, Math.min(SMITHY_H - 80, destY));
+    } else {
+      for (const prop of CITADEL_PROPS) {
+        const dx = destX - prop.x;
+        const dy = destY - prop.y;
+        const d = Math.hypot(dx, dy);
+        const minDist = prop.radius + this.player.radius + 14;
+        if (d < minDist) {
+          const ang = d > 0.01 ? Math.atan2(dy, dx) : 0;
+          destX = prop.x + Math.cos(ang) * minDist;
+          destY = prop.y + Math.sin(ang) * minDist;
+        }
+      }
+      // Keep clear of blacksmith building footprint
+      if (
+        destX > BLACKSMITH_X - BLACKSMITH_HALF_W - 18 &&
+        destX < BLACKSMITH_X + BLACKSMITH_HALF_W + 18 &&
+        destY > BLACKSMITH_Y - BLACKSMITH_HALF_H - 18 &&
+        destY < BLACKSMITH_Y + BLACKSMITH_HALF_H + 22
+      ) {
+        destY = BLACKSMITH_DOOR_Y + 26;
+      }
+      destX = Math.max(76, Math.min(CITADEL_W - 76, destX));
+      destY = Math.max(76, Math.min(CITADEL_H - 76, destY));
+    }
+
+    const oldX = this.player.x;
+    const oldY = this.player.y;
+    this.angelSkyBeams.push(
+      { x: oldX, y: oldY, life: 0.65, maxLife: 0.65, width: 78, isTeleport: true },
+      { x: destX, y: destY, life: 0.95, maxLife: 0.95, width: 108, isTeleport: true }
+    );
+    this.spawnRingParticle(oldX, oldY, '#e0f2fe', 72);
+    this.spawnDiamonds(oldX, oldY - 12, '#ffffff', '#38bdf8', 10, 150);
+
+    this.player.x = destX;
+    this.player.y = destY;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.dashTimer = 0;
+    this.camX = destX;
+    this.camY = destY;
+    this.angelWingsCooldownLeft = ANGEL_WINGS_MAX_COOLDOWN;
+
+    this.spawnRingParticle(destX, destY, '#fef08a', 96);
+    this.spawnDiamonds(destX, destY - 12, '#fef9c3', '#38bdf8', 14, 185);
+    this.screenFlash = Math.max(this.screenFlash, 0.25);
+    this.screenFlashColor = '#e0f2fe';
+    chibiAudio.goddessBlessing();
+    this.emitHud();
+    return true;
   }
 
   public markBlacksmithClosed() {
@@ -4072,11 +7533,48 @@ export class ChibiGameEngine {
     const auraAtkSpdFactor = auraActive ? 0.9 : 1.0;
     const auraDmgMult = auraActive ? 1.1 : 1.0;
 
+    const isUnconqueredGrave = this.zone === 'graveyard' && !this.conqueredMaps.graveyard;
+    const graveProps = isUnconqueredGrave ? this.getCurrentGraveProps() : [];
+    if (isUnconqueredGrave) {
+      this.fogOfWar.updateVisibility(p.x, p.y, FOG_VISION_RADIUS, graveProps);
+    }
+    const isCoopOnline = this.isCoopActiveInCurrentZone();
     for (let mi = this.monsters.length - 1; mi >= 0; mi--) {
       const m = this.monsters[mi];
       if (!m.alive) {
-        if (m.isBossSummon || m.tier === 'sub_boss' || m.tier === 'boss') {
+        if (m.isCustomPlaced) {
+          m.respawnTimer -= dt;
+          if (m.respawnTimer <= 0 && m.customCellKey) {
+            const customItem = this.customMapsByZone[this.zone]?.get(m.customCellKey);
+            if (customItem && customItem.t === 'monster') {
+              const spawned = this.createCustomMonsterFromItem(customItem, m.id);
+              Object.assign(m, spawned);
+              this.areas.push({
+                id: this.nextId++,
+                kind: 'respawn',
+                x: m.x,
+                y: m.y,
+                radius: 48,
+                damage: 0,
+                life: 0.5,
+                maxLife: 0.5,
+                delay: 0,
+                triggered: true,
+                color: m.tint,
+                tickTimer: 0,
+              });
+              continue;
+            }
+            this.monsters.splice(mi, 1);
+          }
+          continue;
+        }
+        if (isUnconqueredGrave || m.isBossSummon || m.tier === 'sub_boss' || m.tier === 'boss') {
           this.monsters.splice(mi, 1);
+          continue;
+        }
+        if (isCoopOnline) {
+          // Server handles respawns authoritatively via world:monster_spawned
           continue;
         }
         m.respawnTimer -= dt;
@@ -4103,6 +7601,31 @@ export class ChibiGameEngine {
         continue;
       }
 
+      if (isCoopOnline) {
+        const target = this.monsterNetTargets.get(m.id);
+        const distPlayer = Math.hypot(p.x - m.x, p.y - m.y);
+        if (target && (m.aiState === 'patrol' || distPlayer > 320)) {
+          const lerp = Math.min(1, dt * 8);
+          m.x += (target.tx - m.x) * lerp;
+          m.y += (target.ty - m.y) * lerp;
+          m.vx = target.vx;
+          m.vy = target.vy;
+          m.facing = target.facing;
+          m.walkPhase += Math.hypot(m.vx, m.vy) * 0.055 * dt;
+        } else if (m.aiState === 'chase' || m.aiState === 'windup') {
+          this.coopClient!.sendMonsterPos(
+            m.id,
+            m.x,
+            m.y,
+            m.vx,
+            m.vy,
+            m.facing,
+            m.aiState,
+            m.attackAngle
+          );
+        }
+      }
+
       m.hitFlash = Math.max(0, m.hitFlash - dt);
       m.slowTimer = Math.max(0, m.slowTimer - dt);
       m.chilledTimer = Math.max(0, m.chilledTimer - dt);
@@ -4110,9 +7633,20 @@ export class ChibiGameEngine {
       m.attackCooldown = Math.max(0, m.attackCooldown - dt);
       m.attackAnimTimer = Math.max(0, m.attackAnimTimer - dt);
 
+      // In unconquered Graveyard, monsters outside live wall-blocked 300px vision freeze completely
+      if (isUnconqueredGrave && this.fogFadeAlpha > 0.25 && !this.isMonsterCurrentlyVisible(m)) {
+        m.vx = 0;
+        m.vy = 0;
+        if (m.aiState !== 'patrol') {
+          m.aiState = 'patrol';
+          m.stateTimer = 0;
+        }
+        continue;
+      }
+
       const speedMult = (m.slowTimer > 0 ? 0.45 : m.chilledTimer > 0 ? 0.7 : 1) * auraSpeedBonus;
       const effectiveAtk = Math.round(m.damage * auraDmgMult);
-      const aggroRange = this.active && !this.playerDead ? 280 : 0;
+      const aggroRange = this.active && !this.playerDead ? FOG_VISION_RADIUS - 10 : 0;
 
       // Sub-Boss (Boss Vàng) Skills: (1) Tụ Khí Hồi Phục, (2) Đại Kiếm Xoay (1.3s red line warning)
       if (this.active && !this.playerDead && m.tier === 'sub_boss') {
@@ -4139,25 +7673,32 @@ export class ChibiGameEngine {
           const spinDmg = Math.round(effectiveAtk * 1.5);
           chibiAudio.enemySkill();
           this.spawnFloatingText(m.x, m.y - 196, 'Đại Kiếm Xoay!', '#facc15', 18);
-          this.bossTelegraphs.push({
+          this.shakeMag = Math.max(this.shakeMag, 8);
+          this.projectiles.push({
             id: this.nextId++,
-            kind: 'line',
-            x: m.x,
-            y: m.y,
+            x: m.x + Math.cos(ang) * 44,
+            y: m.y - 16 + Math.sin(ang) * 44,
+            vx: Math.cos(ang) * 460,
+            vy: Math.sin(ang) * 460,
             angle: ang,
-            radius: 0,
-            length: 1080,
-            width: 112,
-            elapsed: 0,
-            duration: 1.3,
-            color: '#ef4444',
+            spinAngle: 0,
+            radius: 62,
             damage: spinDmg,
-            payload: 'spin_sword',
+            color: '#facc15',
+            glow: '#fef08a',
+            life: 4.5,
+            maxLife: 4.5,
+            pierce: true,
+            homing: false,
+            isEnemy: true,
+            kind: 'enemy_spin_sword',
+            hitIds: new Set<number>(),
+            trail: [],
           });
         }
       }
 
-      // Boss Đỏ Skills: (1) Ma xương vô hạn, (2) Aura xương, (3) Mưa Huyết Xương (1.35s red circle warnings)
+      // Boss Đỏ Skills: (1) Ma xương vô hạn, (2) Aura xương, (3) Mưa Huyết Xương (instant strike, no red warnings)
       if (this.active && !this.playerDead && m.tier === 'boss') {
         const pdistBoss = Math.hypot(p.x - m.x, p.y - m.y);
         m.summonSwarmTimer -= dt;
@@ -4221,23 +7762,7 @@ export class ChibiGameEngine {
           const rainDmg = Math.round(effectiveAtk * 0.65);
           chibiAudio.enemySkill();
           this.spawnFloatingText(m.x, m.y - 224, 'Gai Huyết Xương!', '#ef4444', 18);
-          // Spinning crimson sword burst around Boss Đỏ when unleashing Gai Huyết Xương
-          for (let si = 0; si < 3; si++) {
-            this.slashes.push({
-              x: m.x,
-              y: m.y - 30,
-              angle: (si / 3) * Math.PI * 2,
-              radius: 175,
-              spread: 2.1,
-              life: 0.34,
-              maxLife: 0.34,
-              color: '#ef4444',
-              secondary: '#fef08a',
-              flip: si % 2 === 1,
-              heavy: true,
-            });
-          }
-          // 12 red warning circles targeting the player's vicinity
+          this.shakeMag = Math.max(this.shakeMag, 9);
           for (let ri = 0; ri < 12; ri++) {
             let tx = p.x;
             let ty = p.y;
@@ -4255,21 +7780,7 @@ export class ChibiGameEngine {
               tx = p.x + Math.cos(ang) * dist;
               ty = p.y + Math.sin(ang) * dist;
             }
-            this.bossTelegraphs.push({
-              id: this.nextId++,
-              kind: 'circle',
-              x: this.clampWorldX(tx),
-              y: this.clampWorldY(ty),
-              angle: 0,
-              radius: 82,
-              length: 0,
-              width: 0,
-              elapsed: 0,
-              duration: 1.35,
-              color: '#ef4444',
-              damage: rainDmg,
-              payload: 'blood_bone_drop',
-            });
+            this.triggerBloodBoneImpact(this.clampWorldX(tx), this.clampWorldY(ty), 82, rainDmg);
           }
         }
       }
@@ -4333,25 +7844,24 @@ export class ChibiGameEngine {
           m.aiState = 'chase';
         }
       } else if (m.aiState === 'windup') {
+        m.aiState = 'chase';
+      } else if (m.aiState === 'recover') {
         m.stateTimer -= dt;
-        m.vx *= Math.pow(0.02, dt);
-        m.vy *= Math.pow(0.02, dt);
-        if (m.stateTimer <= 0) {
+        m.vx *= Math.pow(0.05, dt);
+        m.vy *= Math.pow(0.05, dt);
+        if (m.stateTimer <= 0) m.aiState = 'patrol';
+      } else if (m.aiState === 'chase') {
+        const homeDist = Math.hypot(m.x - m.homeX, m.y - m.homeY);
+        const maxChaseDist = m.tier === 'boss' || m.tier === 'sub_boss' ? 760 : 420;
+        if (!this.active || this.playerDead || distToTarget > maxChaseDist || homeDist > maxChaseDist) {
+          m.aiState = 'patrol';
+        } else if (distToTarget <= m.attackRange + targetRadius * 0.35 - 8 && m.attackCooldown <= 0) {
+          // Direct instant strike with zero windup delay & zero red slash/telegraph
+          m.attackAngle = Math.atan2(targetY - m.y, targetX - m.x);
+          m.facing = Math.cos(m.attackAngle) >= 0 ? 1 : -1;
           m.attackAnimTimer = 0.28;
           m.vx += Math.cos(m.attackAngle) * (m.tier === 'boss' || m.tier === 'sub_boss' ? 190 : 150);
           m.vy += Math.sin(m.attackAngle) * (m.tier === 'boss' || m.tier === 'sub_boss' ? 190 : 150);
-          this.slashes.push({
-            x: m.x,
-            y: m.y - 6,
-            angle: m.attackAngle,
-            radius: m.attackRange,
-            spread: m.tier === 'boss' || m.tier === 'sub_boss' ? 1.85 : 1.4,
-            life: 0.22,
-            maxLife: 0.22,
-            color: m.tier === 'boss' ? '#ef4444' : m.tier === 'sub_boss' ? '#facc15' : '#ef4444',
-            secondary: '#fee2e2',
-            flip: false,
-          });
 
           if (!this.playerDead && p.invulnTimer <= 0) {
             const pdx = p.x - m.x;
@@ -4364,7 +7874,6 @@ export class ChibiGameEngine {
             }
           }
 
-          // Check hits on active clones
           for (const c of this.clones) {
             if (c.hp <= 0) continue;
             const cdx = c.x - m.x;
@@ -4383,7 +7892,6 @@ export class ChibiGameEngine {
             }
           }
 
-          // Check hits on summoned minions
           for (const mn of this.minions) {
             if (mn.hp <= 0) continue;
             const mdx = mn.x - m.x;
@@ -4404,23 +7912,6 @@ export class ChibiGameEngine {
           m.stateTimer = 0.4;
           const baseCd = m.tier === 'boss' ? 2.0 : m.tier === 'sub_boss' ? 1.8 : 1.4;
           m.attackCooldown = baseCd * auraAtkSpdFactor;
-        }
-      } else if (m.aiState === 'recover') {
-        m.stateTimer -= dt;
-        m.vx *= Math.pow(0.05, dt);
-        m.vy *= Math.pow(0.05, dt);
-        if (m.stateTimer <= 0) m.aiState = 'patrol';
-      } else if (m.aiState === 'chase') {
-        const homeDist = Math.hypot(m.x - m.homeX, m.y - m.homeY);
-        const maxChaseDist = m.tier === 'boss' || m.tier === 'sub_boss' ? 760 : 420;
-        if (!this.active || this.playerDead || distToTarget > maxChaseDist || homeDist > maxChaseDist) {
-          m.aiState = 'patrol';
-        } else if (distToTarget <= m.attackRange + targetRadius * 0.35 - 8 && m.attackCooldown <= 0) {
-          m.aiState = 'windup';
-          // Boss attacks telegraph for a clear 1.2s so players can dodge!
-          m.stateTimer = m.tier === 'boss' || m.tier === 'sub_boss' ? 1.2 : 0.48 * auraAtkSpdFactor;
-          m.attackAngle = Math.atan2(targetY - m.y, targetX - m.x);
-          m.facing = Math.cos(m.attackAngle) >= 0 ? 1 : -1;
         } else {
           const ang = Math.atan2(targetY - m.y, targetX - m.x);
           const tvx = Math.cos(ang) * m.speed * 1.15 * speedMult;
@@ -4476,181 +7967,64 @@ export class ChibiGameEngine {
     }
   }
 
-  private updateBossTelegraphs(dt: number) {
+  private triggerBloodBoneImpact(tx: number, ty: number, radius: number, damage: number) {
     const p = this.player;
-    for (let i = this.bossTelegraphs.length - 1; i >= 0; i--) {
-      const t = this.bossTelegraphs[i];
-      t.elapsed += dt;
-      if (t.elapsed < t.duration) continue;
-
-      if (t.payload === 'spin_sword') {
-        this.shakeMag = Math.max(this.shakeMag, 8);
-        this.projectiles.push({
-          id: this.nextId++,
-          x: t.x + Math.cos(t.angle) * 44,
-          y: t.y - 16 + Math.sin(t.angle) * 44,
-          vx: Math.cos(t.angle) * 460,
-          vy: Math.sin(t.angle) * 460,
-          angle: t.angle,
-          spinAngle: 0,
-          radius: 62, // Massive golden spinning greatsword matching x3 boss
-          damage: t.damage,
-          color: '#facc15',
-          glow: '#fef08a',
-          life: 4.5,
-          maxLife: 4.5,
-          pierce: true,
-          homing: false,
-          isEnemy: true,
-          kind: 'enemy_spin_sword',
-          hitIds: new Set<number>(),
-          trail: [],
-        });
-      } else if (t.payload === 'blood_bone_drop') {
-        this.shakeMag = Math.max(this.shakeMag, 9);
-        this.spawnRingParticle(t.x, t.y, '#ef4444', t.radius * 1.25);
-        this.spawnSparks(t.x, t.y - 12, '#fca5a5', 16, 260);
-        this.areas.push({
-          id: this.nextId++,
-          kind: 'blood_rain_burst',
-          x: t.x,
-          y: t.y,
-          radius: t.radius,
-          damage: 0,
-          life: 0.72,
-          maxLife: 0.72,
-          delay: 0,
-          triggered: true,
-          color: '#ef4444',
-          tickTimer: 0,
-          seed: Math.random() * 100,
-        });
-        this.decals.push({
-          x: t.x,
-          y: t.y,
-          radius: t.radius * 0.85,
-          kind: 'crater',
-          color: '#ef4444',
-          life: 2.2,
-          maxLife: 2.2,
-          angle: Math.random() * Math.PI,
-        });
-        this.slashes.push({
-          x: t.x,
-          y: t.y - 10,
-          angle: Math.random() * Math.PI * 2,
-          radius: t.radius * 0.92,
-          spread: 2.4,
-          life: 0.24,
-          maxLife: 0.24,
-          color: '#ef4444',
-          secondary: '#fecaca',
-          flip: false,
-          heavy: true,
-        });
-        if (!this.playerDead && p.invulnTimer <= 0) {
-          const d = Math.hypot(p.x - t.x, p.y - t.y);
-          if (d <= t.radius + p.radius * 0.5) {
-            const pushA = Math.atan2(p.y - t.y, p.x - t.x);
-            this.applyPlayerDamage(t.damage, Math.cos(pushA) * 200, Math.sin(pushA) * 200);
-          }
-        }
-        for (const c of this.clones) {
-          if (c.hp > 0 && Math.hypot(c.x - t.x, c.y - t.y) <= t.radius + c.radius * 0.6) {
-            c.hp = Math.max(0, c.hp - t.damage);
-            c.hitFlash = 0.2;
-          }
-        }
-        for (const mn of this.minions) {
-          if (mn.hp > 0 && Math.hypot(mn.x - t.x, mn.y - t.y) <= t.radius + mn.radius * 0.6) {
-            mn.hp = Math.max(0, mn.hp - t.damage);
-            mn.hitFlash = 0.18;
-          }
-        }
+    this.spawnRingParticle(tx, ty, '#ef4444', radius * 1.25);
+    this.spawnSparks(tx, ty - 12, '#fca5a5', 16, 260);
+    this.areas.push({
+      id: this.nextId++,
+      kind: 'blood_rain_burst',
+      x: tx,
+      y: ty,
+      radius,
+      damage: 0,
+      life: 0.72,
+      maxLife: 0.72,
+      delay: 0,
+      triggered: true,
+      color: '#ef4444',
+      tickTimer: 0,
+      seed: Math.random() * 100,
+    });
+    this.decals.push({
+      x: tx,
+      y: ty,
+      radius: radius * 0.85,
+      kind: 'crater',
+      color: '#ef4444',
+      life: 2.2,
+      maxLife: 2.2,
+      angle: Math.random() * Math.PI,
+    });
+    if (!this.playerDead && p.invulnTimer <= 0) {
+      const d = Math.hypot(p.x - tx, p.y - ty);
+      if (d <= radius + p.radius * 0.5) {
+        const pushA = Math.atan2(p.y - ty, p.x - tx);
+        this.applyPlayerDamage(damage, Math.cos(pushA) * 200, Math.sin(pushA) * 200);
       }
-
-      this.bossTelegraphs.splice(i, 1);
+    }
+    for (const c of this.clones) {
+      if (c.hp > 0 && Math.hypot(c.x - tx, c.y - ty) <= radius + c.radius * 0.6) {
+        c.hp = Math.max(0, c.hp - damage);
+        c.hitFlash = 0.2;
+      }
+    }
+    for (const mn of this.minions) {
+      if (mn.hp > 0 && Math.hypot(mn.x - tx, mn.y - ty) <= radius + mn.radius * 0.6) {
+        mn.hp = Math.max(0, mn.hp - damage);
+        mn.hitFlash = 0.18;
+      }
     }
   }
 
-  private drawBossTelegraphs(ctx: CanvasRenderingContext2D) {
-    for (const t of this.bossTelegraphs) {
-      const prog = Math.min(1, t.elapsed / Math.max(0.05, t.duration));
-      ctx.save();
-      if (t.kind === 'circle') {
-        // Outer crisp bright-red warning ring
-        ctx.fillStyle = `rgba(220, 38, 38, ${0.18 + prog * 0.22})`;
-        ctx.strokeStyle = '#ff2a4b';
-        ctx.lineWidth = 3.6;
-        ctx.beginPath();
-        ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Crosshair lines & dashed warning circle
-        ctx.strokeStyle = 'rgba(254, 202, 202, 0.72)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(t.x - t.radius * 0.65, t.y);
-        ctx.lineTo(t.x + t.radius * 0.65, t.y);
-        ctx.moveTo(t.x, t.y - t.radius * 0.65);
-        ctx.lineTo(t.x, t.y + t.radius * 0.65);
-        ctx.stroke();
-
-        // Filling inner warning disk showing exact detonation timing
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.46)';
-        ctx.beginPath();
-        ctx.arc(t.x, t.y, t.radius * prog, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Falling crimson blood-bone spears hurtling down during final 0.55s
-        if (t.payload === 'blood_bone_drop' && prog > 0.45) {
-          const dropProg = (prog - 0.45) / 0.55;
-          const offsets: [number, number][] = [
-            [0, 0],
-            [-28, -14],
-            [26, 16],
-          ];
-          for (let bi = 0; bi < offsets.length; bi++) {
-            const [ox, oy] = offsets[bi];
-            const startY = t.y + oy - 360 * (1 - dropProg);
-            const startX = t.x + ox + 110 * (1 - dropProg);
-            ctx.save();
-            ctx.globalCompositeOperation = 'lighter';
-            const streak = ctx.createLinearGradient(startX, startY, startX + 34, startY - 108);
-            streak.addColorStop(0, 'rgba(254, 226, 226, 0.95)');
-            streak.addColorStop(0.4, 'rgba(239, 68, 68, 0.85)');
-            streak.addColorStop(1, 'rgba(185, 28, 28, 0)');
-            ctx.strokeStyle = streak;
-            ctx.lineWidth = bi === 0 ? 11 : 7;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(startX, startY);
-            ctx.lineTo(startX + 34, startY - 108);
-            ctx.stroke();
-
-            ctx.fillStyle = '#fecaca';
-            ctx.beginPath();
-            ctx.arc(startX, startY, bi === 0 ? 6 : 4, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-        }
-      } else if (t.kind === 'line') {
-        ctx.translate(t.x, t.y);
-        ctx.rotate(t.angle);
-        ctx.fillStyle = `rgba(220, 38, 38, ${0.18 + prog * 0.2})`;
-        ctx.strokeStyle = '#ff2a4b';
-        ctx.lineWidth = 3.4;
-        ctx.fillRect(0, -t.width / 2, t.length, t.width);
-        ctx.strokeRect(0, -t.width / 2, t.length, t.width);
-
-        // Progress fill sweeping along line warning
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.48)';
-        ctx.fillRect(0, -t.width / 2, t.length * prog, t.width);
-      }
-      ctx.restore();
+  private updateBossTelegraphs(_dt: number) {
+    if (this.bossTelegraphs.length > 0) {
+      this.bossTelegraphs = [];
     }
+  }
+
+  private drawBossTelegraphs(_ctx: CanvasRenderingContext2D) {
+    // Red boss ground telegraphs disabled per direct-attack setting
   }
 
   private updateDrops(dt: number) {
@@ -4693,7 +8067,14 @@ export class ChibiGameEngine {
         pr.spinAngle += dt * (pr.kind === 'enemy_spin_sword' || pr.kind === 'ally_spin_sword' ? 16 : 12);
       }
       pr.trail.push({ x: pr.x, y: pr.y });
-      if (pr.trail.length > (pr.kind === 'wave' || pr.kind === 'enemy_spin_sword' || pr.kind === 'ally_spin_sword' ? 9 : 14)) {
+      if (
+        pr.trail.length >
+        (pr.kind === 'angel_wave'
+          ? 7
+          : pr.kind === 'wave' || pr.kind === 'enemy_spin_sword' || pr.kind === 'ally_spin_sword'
+            ? 9
+            : 14)
+      ) {
         pr.trail.shift();
       }
 
@@ -4720,6 +8101,27 @@ export class ChibiGameEngine {
 
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
+
+      if (pr.kind === 'angel_wave' && this.zone === 'graveyard') {
+        this.fogOfWar.revealCircle(pr.x, pr.y, 195);
+        if (Math.random() < 0.65 && this.particles.length < 220) {
+          const perpX = -Math.sin(pr.angle);
+          const perpY = Math.cos(pr.angle);
+          const off = (Math.random() - 0.5) * pr.radius * 1.4;
+          this.particles.push({
+            x: pr.x + perpX * off,
+            y: pr.y + perpY * off,
+            vx: -Math.cos(pr.angle) * 60 + (Math.random() - 0.5) * 40,
+            vy: -Math.sin(pr.angle) * 60 + (Math.random() - 0.5) * 40,
+            size: 2.5 + Math.random() * 2.5,
+            color: Math.random() < 0.55 ? '#fef08a' : '#38bdf8',
+            alpha: 0.95,
+            life: 0.34,
+            maxLife: 0.34,
+            shape: 'diamond',
+          });
+        }
+      }
 
       let removed = false;
       if (pr.isEnemy) {
@@ -4773,15 +8175,31 @@ export class ChibiGameEngine {
           const d = Math.hypot(m.x - pr.x, m.y - pr.y);
           if (d <= pr.radius + m.radius) {
             pr.hitIds.add(m.id);
+            const kb =
+              pr.kind === 'angel_wave'
+                ? 240
+                : pr.vfxProfile?.appliesKnockback
+                  ? 220
+                  : 165;
             this.damageMonster(
               m,
               pr.damage,
-              pr.kind === 'wave' || pr.kind === 'ally_spin_sword',
+              pr.kind === 'wave' ||
+                pr.kind === 'ally_spin_sword' ||
+                pr.kind === 'angel_wave' ||
+                pr.kind === 'keyword_vfx',
               pr.angle,
-              165,
+              kb,
               !pr.isAlly,
               pr.isAlly ? 'minion' : 'player'
             );
+            if (pr.vfxProfile?.appliesSlow) {
+              m.chilledTimer = Math.max(m.chilledTimer, 2.5);
+            }
+            if (pr.vfxProfile?.appliesPoison) {
+              m.necroCursedTimer = Math.max(m.necroCursedTimer, 3.0);
+              this.spawnPetals(m.x, m.y - 16, '#22c55e', 6, 95);
+            }
             if (pr.kind === 'dagger') {
               this.spawnRingParticle(pr.x, pr.y, '#fb7185', 38);
             }
@@ -4794,9 +8212,10 @@ export class ChibiGameEngine {
         }
       }
 
+      const pad = pr.kind === 'angel_wave' ? 220 : -10;
       if (
         !removed &&
-        (pr.life <= 0 || pr.x < 10 || pr.x > WORLD_W - 10 || pr.y < 10 || pr.y > WORLD_H - 10)
+        (pr.life <= 0 || pr.x < -pad || pr.x > WORLD_W + pad || pr.y < -pad || pr.y > WORLD_H + pad)
       ) {
         this.projectiles.splice(i, 1);
       }
@@ -4843,7 +8262,19 @@ export class ChibiGameEngine {
             const d = Math.hypot(m.x - a.x, m.y - a.y);
             if (d <= a.radius + m.radius) {
               const ang = Math.atan2(m.y - a.y, m.x - a.x);
-              this.damageMonster(m, a.damage, true, ang, a.kind === 'meteor' ? 310 : 185, true);
+              const kb =
+                a.kind === 'meteor'
+                  ? 310
+                  : a.vfxProfile?.appliesKnockback
+                    ? 220
+                    : 185;
+              this.damageMonster(m, a.damage, true, ang, kb, true);
+              if (a.vfxProfile?.appliesSlow) {
+                m.chilledTimer = Math.max(m.chilledTimer, 2.5);
+              }
+              if (a.vfxProfile?.appliesPoison) {
+                m.necroCursedTimer = Math.max(m.necroCursedTimer, 3.0);
+              }
             }
           }
         }
@@ -4914,6 +8345,40 @@ export class ChibiGameEngine {
             if (this.isPointInWindRect(m.x, m.y, a.x, a.y, ang, len, halfW + m.radius * 0.55)) {
               const pctDmg = Math.max(1, Math.round(m.maxHp * 0.05) + intColdBonus);
               this.damageMonster(m, pctDmg, false, ang, 18, false, 'player');
+            }
+          }
+        }
+      }
+
+      if (a.kind === 'keyword_vfx' && a.vfxProfile) {
+        if (a.vfxProfile.delivery === 'area_dot') {
+          a.tickTimer -= dt;
+          if (a.vfxProfile.appliesSlow) {
+            for (const m of this.monsters) {
+              if (!m.alive) continue;
+              if (Math.hypot(m.x - a.x, m.y - a.y) <= a.radius + m.radius * 0.5) {
+                m.chilledTimer = Math.max(m.chilledTimer, 0.9);
+              }
+            }
+          }
+          if (a.tickTimer <= 0) {
+            a.tickTimer = 0.55;
+            for (const m of this.monsters) {
+              if (!m.alive) continue;
+              if (Math.hypot(m.x - a.x, m.y - a.y) <= a.radius + m.radius * 0.6) {
+                this.damageMonster(
+                  m,
+                  a.damage,
+                  false,
+                  Math.atan2(m.y - a.y, m.x - a.x),
+                  25,
+                  false,
+                  'player'
+                );
+                if (a.vfxProfile.appliesPoison) {
+                  this.spawnFloatingText(m.x, m.y - 44, `Độc -${a.damage}`, '#4ade80', 12);
+                }
+              }
             }
           }
         }
@@ -5075,7 +8540,12 @@ export class ChibiGameEngine {
       soulMax: 20,
       minions: this.minions.map((m) => ({ ...m })),
       zone: this.zone,
-      isSafeZone: this.zone === 'citadel',
+      isSafeZone: this.isZoneSafeForCombat(),
+      profession: this.player.profession,
+      farmGateNotice: this.farmGateNotice,
+      editorActive: this.editorActive,
+      editorMode: this.zone === 'custom' ? 'blank' : 'overlay',
+      editorItemCount: this.customMapsByZone[this.zone]?.size ?? 0,
       cameraFreePan: this.cameraFreePan,
       forgeResources: {
         ...this.forgeResources,
@@ -5083,7 +8553,37 @@ export class ChibiGameEngine {
       },
       boneMaterials: { ...this.boneMaterials },
       nearBlacksmith: this.nearBlacksmith,
+      nearGoddessStatue: this.nearGoddessStatue,
       forgeOpenSeq: this.forgeOpenSeq,
+      onlineCount: this.selfCoopUid ? this.remotePlayers.size + 1 : 0,
+      coopConnected: this.coopStatus === 'connected',
+      coopStatus: this.coopStatus,
+      graveyardConquered: this.conqueredMaps.graveyard,
+      graveyardKilledCount: this.graveyardQuest.killedIds.length,
+      graveyardTotalTargets: 100,
+      graveyardSubBossDefeated: this.graveyardQuest.subBossDefeated,
+      graveyardBossDefeated: this.graveyardQuest.bossDefeated,
+      graveyardFogPct: Math.round(this.fogOfWar.getRevealedRatio() * 100),
+      cutscenePhase: this.cutscenePhase,
+      cutsceneBanner:
+        this.cutscenePhase === 'boss_quake'
+          ? 'Boss Đỏ đã gục ngã — mặt đất rung chuyển nhẹ rồi tan thành hào quang...'
+          : this.cutscenePhase === 'victory_soldiers'
+            ? this.cutsceneHoldStarted
+              ? `Vệ binh đang đứng bảo vệ chiến trường (${Math.max(1, Math.ceil(this.cutsceneDuration - this.cutsceneHoldTimer))}s)`
+              : 'Vệ binh Tòa Thành đang tiến ra chiến trường...'
+            : this.cutscenePhase === 'victory_villagers'
+              ? this.cutsceneHoldStarted
+                ? `Người dân và vệ binh đang ăn mừng chiến thắng (${Math.max(1, Math.ceil(this.cutsceneDuration - this.cutsceneHoldTimer))}s)`
+                : 'Người dân đang ùa ra ăn mừng chiến thắng...'
+              : this.cutscenePhase === 'construction'
+                ? 'Dân làng đang tháo dỡ vật cản mê cung, mở lại Nghĩa Trang...'
+                : '',
+      angelSwordEquipped: this.isAngelSwordEquipped(),
+      angelSwordAvailableOnGround: !this.hasAngelSwordOwned(),
+      nearAngelSword: this.nearAngelSword,
+      angelWingsCooldownLeft: this.angelWingsCooldownLeft,
+      angelWingsMaxCooldown: ANGEL_WINGS_MAX_COOLDOWN,
     });
   }
 
@@ -5128,9 +8628,15 @@ export class ChibiGameEngine {
     const ctx = this.ctx;
     if (this.viewMode === 'firstperson') {
       const inCitadel = this.zone === 'citadel';
+      const inFarm = this.zone === 'farm';
+      const inSmithy = this.zone === 'smithy';
+      const inCustom = this.zone === 'custom';
+      const isSafe = this.isZoneSafeForCombat();
+      const customProps = this.getCustomPropsForZone(this.zone);
+      const customNpcs = this.customNpcsByZone[this.zone] ?? [];
       renderFirstPersonScene(ctx, {
         zone: this.zone,
-        gateOpen: this.gateOpen,
+        gateOpen: inFarm ? this.farmGateOpen : inSmithy ? this.smithyGateOpen : this.gateOpen,
         viewW: this.viewW,
         viewH: this.viewH,
         worldW: this.getWorldW(),
@@ -5152,27 +8658,53 @@ export class ChibiGameEngine {
         swordSwingColor: this.swordSwingColor,
         player: this.player,
         equippedGear: this.equippedGear,
-        graveProps: inCitadel ? [] : GRAVE_PROPS,
-        boneAuraActive: !inCitadel && this.boneAuraActiveTimer > 0,
+        graveProps: inCitadel
+          ? customProps
+          : inFarm
+            ? [...FARM_PROPS, ...customProps]
+            : inSmithy
+              ? [...SMITHY_PROPS, ...customProps]
+              : inCustom
+                ? customProps
+                : [...this.getCurrentGraveProps(), ...customProps],
+        boneAuraActive: !isSafe && this.boneAuraActiveTimer > 0,
         pillars: inCitadel
-          ? CITADEL_PROPS.filter((p) => p.id !== 501).map((g) => ({
+          ? [...CITADEL_PROPS.filter((p) => p.id !== 501), ...customProps].map((g) => ({
               x: g.x,
               y: g.y,
               radius: g.radius,
             }))
-          : GRAVE_PROPS.map((g) => ({ x: g.x, y: g.y, radius: g.radius })),
+          : inFarm
+            ? [...FARM_PROPS, ...customProps].map((g) => ({ x: g.x, y: g.y, radius: g.radius }))
+            : inSmithy
+              ? [...SMITHY_PROPS, ...customProps].map((g) => ({ x: g.x, y: g.y, radius: g.radius }))
+              : inCustom
+                ? customProps.map((g) => ({ x: g.x, y: g.y, radius: g.radius }))
+                : [...this.getCurrentGraveProps(), ...customProps].map((g) => ({
+                    x: g.x,
+                    y: g.y,
+                    radius: g.radius,
+                  })),
         braziers: [],
-        monsters: inCitadel ? [] : this.monsters,
-        npcs: inCitadel ? this.citadelResidents : this.gateGuards,
-        bossTelegraphs: inCitadel ? [] : this.bossTelegraphs,
-        corpses: inCitadel ? [] : this.corpses,
-        clones: inCitadel ? [] : this.clones,
+        monsters: isSafe ? [] : this.monsters,
+        npcs: inCitadel
+          ? [...this.citadelResidents, this.farmGatekeeper, this.smithyGatekeeper, ...customNpcs]
+          : inFarm
+            ? customNpcs
+            : inSmithy
+              ? [...this.smithyWorkers, ...customNpcs]
+              : inCustom
+                ? customNpcs
+                : [...this.gateGuards, ...customNpcs],
+        bossTelegraphs: isSafe ? [] : this.bossTelegraphs,
+        corpses: isSafe ? [] : this.corpses,
+        clones: isSafe ? [] : this.clones,
         minions: this.minions,
-        drops: inCitadel ? [] : this.drops,
+        drops: isSafe ? [] : this.drops,
         slashes: this.slashes,
         projectiles: this.projectiles,
         areas: this.areas,
-        decals: inCitadel ? [] : this.decals,
+        decals: isSafe ? [] : this.decals,
         particles: this.particles,
         texts: this.texts,
         skillDragTarget: this.skillDragTarget,
@@ -5187,12 +8719,60 @@ export class ChibiGameEngine {
     ctx.fillStyle = '#0e1318';
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
-    const activeZoom = this.zoom * (1 + this.zoomPunch);
-    const sx = (Math.random() - 0.5) * this.shakeMag * 2;
-    const sy = (Math.random() - 0.5) * this.shakeMag * 2;
+    const rawActiveZoom = this.zoom * (1 + this.zoomPunch) * this.dropZoomFactor;
+    const activeZoom = this.editorActive
+      ? rawActiveZoom
+      : Math.max(this.minZoom, rawActiveZoom);
+    const halfW = this.viewW / (2 * activeZoom);
+    const halfH = this.viewH / (2 * activeZoom);
+    const worldW = this.getWorldW();
+    const worldH = this.getWorldH();
+    let renderCamX = this.camX;
+    let renderCamY = this.camY;
+    if (!this.editorActive && this.dropCamBlend > 0.001) {
+      renderCamX = this.camX + (this.dropCamTargetX - this.camX) * this.dropCamBlend;
+      renderCamY = this.camY + (this.dropCamTargetY - this.camY) * this.dropCamBlend;
+    }
+    if (!this.editorActive) {
+      renderCamX =
+        worldW <= halfW * 2
+          ? worldW * 0.5
+          : Math.max(halfW, Math.min(worldW - halfW, renderCamX));
+      renderCamY =
+        worldH <= halfH * 2
+          ? worldH * 0.5
+          : Math.max(halfH, Math.min(worldH - halfH, renderCamY));
+    }
+
+    const dropShakeAmp =
+      this.dropShakeTimer > 0 && this.dropShakeDuration > 0
+        ? this.dropShakeMag * Math.pow(this.dropShakeTimer / this.dropShakeDuration, 0.72)
+        : 0;
+    const totalShake = Math.max(this.shakeMag, dropShakeAmp);
+    const sx = (Math.random() - 0.5) * totalShake * 2;
+    const sy = (Math.random() - 0.5) * totalShake * 2;
     ctx.translate(this.viewW / 2 + sx, this.viewH / 2 + sy);
     ctx.scale(activeZoom, activeZoom);
-    ctx.translate(-this.camX, -this.camY);
+    ctx.translate(-renderCamX, -renderCamY);
+
+    const viewLeft = renderCamX - halfW;
+    const viewTop = renderCamY - halfH;
+    const viewRight = renderCamX + halfW;
+    const viewBottom = renderCamY + halfH;
+    this.cullLeft = viewLeft;
+    this.cullTop = viewTop;
+    this.cullRight = viewRight;
+    this.cullBottom = viewBottom;
+
+    const isUnconqueredGrave = this.zone === 'graveyard' && !this.conqueredMaps.graveyard;
+    const gravePropsForFog = isUnconqueredGrave ? this.getCurrentGraveProps() : [];
+    if (isUnconqueredGrave && this.fogFadeAlpha > 0.01) {
+      this.fogOfWar.updateVisibility(this.player.x, this.player.y, FOG_VISION_RADIUS, gravePropsForFog);
+    }
+    const hideBehindFog = (wx: number, wy: number, slack = 22) =>
+      isUnconqueredGrave &&
+      this.fogFadeAlpha > 0.25 &&
+      !this.fogOfWar.isPointVisible(wx, wy, this.player.x, this.player.y, FOG_VISION_RADIUS, slack);
 
     if (this.zone === 'citadel') {
       drawCitadelFloor2D(ctx, CITADEL_W, CITADEL_H, this.elapsed);
@@ -5205,29 +8785,122 @@ export class ChibiGameEngine {
         this.elapsed,
         'Ra Nghĩa Trang'
       );
+      drawRusticFarmGate2D(
+        ctx,
+        FARM_GATE_CITADEL_X,
+        FARM_GATE_CITADEL_Y,
+        this.farmGateOpen,
+        this.elapsed,
+        'Farm',
+        -1
+      );
+    } else if (this.zone === 'farm') {
+      drawFarmFloor2D(
+        ctx,
+        viewLeft - 32,
+        viewTop - 32,
+        viewRight + 32,
+        viewBottom + 32,
+        this.elapsed
+      );
+      if (this.isInCullRect(FARM_EXIT_GATE_X, FARM_EXIT_GATE_Y, 200)) {
+        drawRusticFarmGate2D(
+          ctx,
+          FARM_EXIT_GATE_X,
+          FARM_EXIT_GATE_Y,
+          this.farmGateOpen,
+          this.elapsed,
+          'Về Thành',
+          1
+        );
+      }
+    } else if (this.zone === 'smithy') {
+      drawSmithyFloor2D(ctx, SMITHY_W, SMITHY_H, this.elapsed, this.smithyGateOpen);
+    } else if (this.zone === 'custom') {
+      drawBlankMapFloor2D(
+        ctx,
+        this.customWorldW,
+        this.customWorldH,
+        viewLeft - 32,
+        viewTop - 32,
+        viewRight + 32,
+        viewBottom + 32,
+        this.customCellSize
+      );
+      if (this.isCombatZoneActive()) {
+        this.drawGroundDecals(ctx);
+        this.drawAreaGroundIndicators(ctx);
+        this.drawBossTelegraphs(ctx);
+        this.drawCorpses(ctx);
+      }
     } else {
-      drawGraveyardFloor2D(ctx, GRAVEYARD_W, GRAVEYARD_H, this.tiles, this.elapsed);
-      drawWoodenCitadelGate(
+      drawGraveyardFloor2D(
         ctx,
-        24,
-        GRAVEYARD_GATE_Y,
-        'left',
-        this.gateOpen,
+        GRAVEYARD_W,
+        GRAVEYARD_H,
+        this.tiles,
         this.elapsed,
-        'Cổng Tòa Thành'
+        viewLeft - 32,
+        viewTop - 32,
+        viewRight + 32,
+        viewBottom + 32
       );
-      drawBossTombLandmark(
-        ctx,
-        this.elapsed,
-        this.monsters.some((m) => m.alive && m.tier === 'sub_boss'),
-        this.subBossCountdown,
-        this.monsters.some((m) => m.alive && m.tier === 'boss'),
-        this.bossCountdown
-      );
+      if (this.isInCullRect(24, GRAVEYARD_GATE_Y, 180)) {
+        drawWoodenCitadelGate(
+          ctx,
+          24,
+          GRAVEYARD_GATE_Y,
+          'left',
+          this.gateOpen,
+          this.elapsed,
+          'Cổng Tòa Thành'
+        );
+      }
+      if (this.isInCullRect(2420, 290, 240) && !hideBehindFog(2420, 290, 80)) {
+        drawBossTombLandmark(
+          ctx,
+          this.elapsed,
+          this.monsters.some((m) => m.alive && m.tier === 'sub_boss'),
+          this.subBossCountdown,
+          this.monsters.some((m) => m.alive && m.tier === 'boss'),
+          this.bossCountdown,
+          isUnconqueredGrave
+            ? {
+                subBossDefeated: this.graveyardQuest.subBossDefeated,
+                bossDefeated: this.graveyardQuest.bossDefeated,
+              }
+            : undefined
+        );
+      }
       this.drawGroundDecals(ctx);
       this.drawAreaGroundIndicators(ctx);
       this.drawBossTelegraphs(ctx);
       this.drawCorpses(ctx);
+    }
+    if (this.zone !== 'graveyard' && this.zone !== 'custom' && this.isCombatZoneActive()) {
+      this.drawGroundDecals(ctx);
+      this.drawAreaGroundIndicators(ctx);
+      this.drawBossTelegraphs(ctx);
+      this.drawCorpses(ctx);
+    }
+    for (const pt of this.customPortalsByZone[this.zone] ?? []) {
+      if (!this.isInCullRect(pt.x, pt.y, 120)) continue;
+      drawCustomPortal2D(ctx, pt.x, pt.y, pt.to, this.elapsed, pt.label);
+    }
+    if (this.editorActive) {
+      drawEditorGridOverlay2D(
+        ctx,
+        this.getWorldW(),
+        this.getWorldH(),
+        viewLeft - 16,
+        viewTop - 16,
+        viewRight + 16,
+        viewBottom + 16,
+        this.customMapsByZone[this.zone],
+        this.editorHoverCell,
+        this.editorBrush,
+        this.getActiveCellSize()
+      );
     }
     if (this.skillDragTarget) {
       const dt = this.skillDragTarget;
@@ -5315,7 +8988,7 @@ export class ChibiGameEngine {
       }
       ctx.restore();
     }
-    if (this.zone === 'graveyard') {
+    if (this.isCombatZoneActive()) {
       this.drawDroppedOrbs(ctx);
     }
 
@@ -5331,25 +9004,125 @@ export class ChibiGameEngine {
       for (const res of this.citadelResidents) {
         drawList.push({ y: res.y, draw: () => this.drawWorldNpc2D(ctx, res) });
       }
+      drawList.push({
+        y: this.farmGatekeeper.y,
+        draw: () => this.drawWorldNpc2D(ctx, this.farmGatekeeper),
+      });
+      drawList.push({
+        y: this.smithyGatekeeper.y,
+        draw: () => this.drawWorldNpc2D(ctx, this.smithyGatekeeper),
+      });
       for (const mn of this.minions) {
+        drawList.push({ y: mn.y, draw: () => this.drawSummonedMinion(ctx, mn) });
+      }
+      if (!this.hasAngelSwordOwned()) {
+        drawList.push({
+          y: ANGEL_SWORD_GROUND_Y,
+          draw: () => this.drawGroundAngelSword(ctx),
+        });
+      }
+    } else if (this.zone === 'farm') {
+      for (const prop of FARM_PROPS) {
+        if (!this.isInCullRect(prop.x, prop.y, 140)) continue;
+        drawList.push({
+          y: prop.y + 8,
+          draw: () => drawGraveProp2D(ctx, prop, this.elapsed, 0),
+        });
+      }
+      for (const mn of this.minions) {
+        if (!this.isInCullRect(mn.x, mn.y, 110)) continue;
+        drawList.push({ y: mn.y, draw: () => this.drawSummonedMinion(ctx, mn) });
+      }
+    } else if (this.zone === 'smithy') {
+      for (const prop of SMITHY_PROPS) {
+        if (!this.isInCullRect(prop.x, prop.y, 140)) continue;
+        drawList.push({
+          y: prop.y + 8,
+          draw: () => drawGraveProp2D(ctx, prop, this.elapsed, 0),
+        });
+      }
+      for (const wk of this.smithyWorkers) {
+        if (!this.isInCullRect(wk.x, wk.y, 120)) continue;
+        drawList.push({ y: wk.y, draw: () => this.drawWorldNpc2D(ctx, wk) });
+      }
+      for (const mn of this.minions) {
+        if (!this.isInCullRect(mn.x, mn.y, 110)) continue;
+        drawList.push({ y: mn.y, draw: () => this.drawSummonedMinion(ctx, mn) });
+      }
+    } else if (this.zone === 'custom') {
+      for (const mn of this.minions) {
+        if (!this.isInCullRect(mn.x, mn.y, 110)) continue;
         drawList.push({ y: mn.y, draw: () => this.drawSummonedMinion(ctx, mn) });
       }
     } else {
-      for (const prop of GRAVE_PROPS) {
-        drawList.push({ y: prop.y + 8, draw: () => drawGraveProp2D(ctx, prop, this.elapsed) });
+      const graveProps = isUnconqueredGrave ? gravePropsForFog : this.getCurrentGraveProps();
+      for (const prop of graveProps) {
+        if (!this.isInCullRect(prop.x, prop.y, 130)) continue;
+        // Skip props in pitch-black unexplored space completely
+        if (isUnconqueredGrave && this.fogFadeAlpha > 0.25 && !this.fogOfWar.isPointRevealed(prop.x, prop.y)) {
+          continue;
+        }
+        const dp =
+          this.cutscenePhase === 'construction'
+            ? this.mazeDismantleProgress.get(prop.id) ?? 0
+            : 0;
+        if (dp >= 1) continue;
+        drawList.push({
+          y: prop.y + 8,
+          draw: () => drawGraveProp2D(ctx, prop, this.elapsed, dp),
+        });
       }
       for (const guard of this.gateGuards) {
+        if (!this.isInCullRect(guard.x, guard.y, 110)) continue;
         drawList.push({ y: guard.y, draw: () => this.drawWorldNpc2D(ctx, guard) });
       }
-      for (const m of this.monsters) {
-        if (!m.alive) continue;
-        drawList.push({ y: m.y, draw: () => this.drawMonster(ctx, m) });
+      if (this.cutscenePhase !== 'none') {
+        for (const npc of this.cutsceneNpcs) {
+          if (!this.isInCullRect(npc.x, npc.y, 110)) continue;
+          drawList.push({ y: npc.y, draw: () => this.drawWorldNpc2D(ctx, npc) });
+        }
       }
       for (const c of this.clones) {
+        if (!this.isInCullRect(c.x, c.y, 110)) continue;
         drawList.push({ y: c.y, draw: () => this.drawPlayerClone(ctx, c) });
       }
       for (const mn of this.minions) {
+        if (!this.isInCullRect(mn.x, mn.y, 110)) continue;
         drawList.push({ y: mn.y, draw: () => this.drawSummonedMinion(ctx, mn) });
+      }
+    }
+
+    // Custom Map Editor walls, trees, NPCs, and monsters (across any zone)
+    for (const entry of this.customPropsByZone[this.zone] ?? []) {
+      if (!this.isInCullRect(entry.prop.x, entry.prop.y, 140)) continue;
+      drawList.push({
+        y: entry.prop.y + 8,
+        draw: () => drawCustomWallOrTree2D(ctx, entry.item, entry.prop.x, entry.prop.y, this.elapsed),
+      });
+    }
+    for (const cNpc of this.customNpcsByZone[this.zone] ?? []) {
+      if (!this.isInCullRect(cNpc.x, cNpc.y, 120)) continue;
+      drawList.push({ y: cNpc.y, draw: () => this.drawWorldNpc2D(ctx, cNpc) });
+    }
+    if (this.isCombatZoneActive()) {
+      for (const m of this.monsters) {
+        if (!m.alive) continue;
+        if (!this.isInCullRect(m.x, m.y, 140)) continue;
+        if (!this.isMonsterCurrentlyVisible(m)) continue;
+        drawList.push({ y: m.y, draw: () => this.drawMonster(ctx, m) });
+      }
+    }
+    // Render connected friends & their summoned Ma Xương minions only in shared zones
+    if (!isUnconqueredGrave) {
+      for (const rp of this.remotePlayers.values()) {
+        if (rp.zone !== this.zone) continue;
+        for (const rmn of rp.minions) {
+          drawList.push({
+            y: rmn.y,
+            draw: () => this.drawRemoteMinion(ctx, rmn, rp.name),
+          });
+        }
+        drawList.push({ y: rp.ry, draw: () => this.drawRemotePlayer(ctx, rp) });
       }
     }
     drawList.push({ y: this.player.y, draw: () => this.drawPlayer(ctx) });
@@ -5357,7 +9130,17 @@ export class ChibiGameEngine {
     drawList.sort((a, b) => a.y - b.y);
     for (const item of drawList) item.draw();
 
-    const activeNpcs = this.zone === 'citadel' ? this.citadelResidents : this.gateGuards;
+    const customActiveNpcs = this.customNpcsByZone[this.zone] ?? [];
+    const activeNpcs =
+      this.cutscenePhase !== 'none'
+        ? this.cutsceneNpcs
+        : this.zone === 'citadel'
+          ? [...this.citadelResidents, this.farmGatekeeper, this.smithyGatekeeper, ...customActiveNpcs]
+          : this.zone === 'farm' || this.zone === 'custom'
+            ? customActiveNpcs
+            : this.zone === 'smithy'
+              ? [...this.smithyWorkers, ...customActiveNpcs]
+              : [...this.gateGuards, ...customActiveNpcs];
     for (const npc of activeNpcs) {
       if (npc.dialogueShowTimer > 0 && npc.dialogues.length > 0) {
         const line = npc.dialogues[npc.dialogueIndex % npc.dialogues.length];
@@ -5374,7 +9157,34 @@ export class ChibiGameEngine {
       }
     }
 
-    if (this.zone === 'graveyard') {
+    // Overhead world chat bubbles for self & friends
+    if (this.localChatTimer > 0 && this.localChatText) {
+      drawNpcSpeechBubble(
+        ctx,
+        this.player.x,
+        this.player.y - 118,
+        this.localChatText,
+        Math.min(1, this.localChatTimer * 1.6),
+        1
+      );
+    }
+    for (const rp of this.remotePlayers.values()) {
+      if (isUnconqueredGrave) continue;
+      if (rp.zone !== this.zone || !rp.chatText || !rp.chatExpiresAt) continue;
+      const remain = (rp.chatExpiresAt - Date.now()) / 1000;
+      if (remain > 0) {
+        drawNpcSpeechBubble(
+          ctx,
+          rp.rx,
+          rp.ry - 118,
+          rp.chatText,
+          Math.min(1, remain * 1.6),
+          1
+        );
+      }
+    }
+
+    if (this.isCombatZoneActive()) {
       this.drawSlashes(ctx);
       this.drawProjectiles(ctx);
       this.drawAreaBursts(ctx);
@@ -5383,27 +9193,85 @@ export class ChibiGameEngine {
     this.drawFloatingTexts(ctx);
 
     if (this.zone === 'graveyard') {
+      ctx.save();
       for (const e of this.embers) {
-        ctx.save();
+        if (!this.isInCullRect(e.x, e.y, 24)) continue;
+        if (hideBehindFog(e.x, e.y, 12)) continue;
         ctx.globalAlpha = 0.28 + 0.3 * Math.sin(this.elapsed * 2.5 + e.phase);
         ctx.fillStyle = e.color;
         ctx.beginPath();
         ctx.arc(e.x, e.y, e.size, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
+      ctx.restore();
+      // 2-Layer Fog of War (black unexplored, dimmed explored, wall-blocked 300px vision)
+      if (isUnconqueredGrave || this.fogFadeAlpha > 0.01) {
+        this.fogOfWar.render(
+          ctx,
+          this.player.x,
+          this.player.y,
+          FOG_VISION_RADIUS,
+          this.fogFadeAlpha,
+          gravePropsForFog,
+          viewLeft - 24,
+          viewTop - 24,
+          this.viewW / activeZoom + 48,
+          this.viewH / activeZoom + 48
+        );
+      }
+    }
+
+    // Cave bat flocks + moody cavern lighting veil inside Thợ Rèn
+    if (this.zone === 'smithy') {
+      drawSmithyBats2D(ctx, SMITHY_W, SMITHY_H, this.elapsed);
+      drawSmithyLighting2D(ctx, SMITHY_W, SMITHY_H, this.player.x, this.player.y, this.elapsed);
+    }
+
+    // Massive heavenly light beams (10s Angel Sword beam, teleport arrival/departure)
+    if (this.angelSkyBeams.length > 0) {
+      this.drawAngelSkyBeams(ctx);
+    }
+
+    // Persistent vertical loot light pillars (remain until player picks up item)
+    if (this.isCombatZoneActive() && this.drops.length > 0) {
+      for (const d of this.drops) {
+        if (!d.pillarActive || !d.pillarColor) continue;
+        if (!this.isInCullRect(d.x, d.y, 200)) continue;
+        const burst = d.pillarBurstTimer ? Math.min(1, d.pillarBurstTimer / 2.4) : 0;
+        drawGroundLootLightPillar(ctx, d.x, d.y, d.pillarColor, this.elapsed, d.id, burst);
+      }
+    }
+
+    // Dragon energy convergence streams spawned by Drop VFX descriptions
+    if (this.dropConvergeEffects.length > 0) {
+      drawDropConvergeDragons(
+        ctx,
+        this.dropConvergeEffects,
+        viewLeft,
+        viewTop,
+        viewRight,
+        viewBottom,
+        this.elapsed,
+        this.player.x,
+        this.player.y
+      );
     }
 
     ctx.restore();
 
-    // Screen flash glow on massive skills
+    // Screen flash glow on massive skills & Drop VFX impacts
     if (this.screenFlash > 0.01) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = this.screenFlash * 0.45;
+      ctx.globalAlpha = Math.min(0.88, this.screenFlash * (this.screenFlash > 0.55 ? 0.68 : 0.45));
       ctx.fillStyle = this.screenFlashColor;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
       ctx.restore();
+    }
+
+    // Subtle ink-wash vignette framing the zoomed-out Drop VFX ritual
+    if (this.dropVignetteIntensity > 0.01) {
+      drawDropCinematicVignette(ctx, this.viewW, this.viewH, this.dropVignetteIntensity);
     }
 
     const vig = ctx.createRadialGradient(
@@ -5415,7 +9283,16 @@ export class ChibiGameEngine {
       Math.max(this.viewW, this.viewH) * 0.72
     );
     vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, this.zone === 'citadel' ? 'rgba(20,12,6,0.32)' : 'rgba(10,14,20,0.42)');
+    vig.addColorStop(
+      1,
+      this.zone === 'citadel'
+        ? 'rgba(20,12,6,0.32)'
+        : this.zone === 'farm'
+          ? 'rgba(14, 24, 14, 0.18)'
+          : this.zone === 'smithy'
+            ? 'rgba(6, 5, 10, 0.45)'
+            : 'rgba(10,14,20,0.42)'
+    );
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
@@ -5428,7 +9305,16 @@ export class ChibiGameEngine {
 
 
   private drawGroundDecals(ctx: CanvasRenderingContext2D) {
+    const isUnconqueredGrave = this.zone === 'graveyard' && !this.conqueredMaps.graveyard;
     for (const d of this.decals) {
+      if (!this.isInCullRect(d.x, d.y, d.radius + 40)) continue;
+      if (
+        isUnconqueredGrave &&
+        this.fogFadeAlpha > 0.25 &&
+        !this.fogOfWar.isPointVisible(d.x, d.y, this.player.x, this.player.y, FOG_VISION_RADIUS, d.radius * 0.5)
+      ) {
+        continue;
+      }
       const alpha = Math.min(1, (d.life / d.maxLife) * 1.4);
       ctx.save();
       ctx.translate(d.x, d.y);
@@ -5542,6 +9428,8 @@ export class ChibiGameEngine {
         castTimer: 0,
         castColor: img.tint,
         isClone: true,
+        gender: this.playerGender,
+        appearance: this.playerAppearance,
       });
       ctx.restore();
     }
@@ -5564,6 +9452,40 @@ export class ChibiGameEngine {
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(0, 0, 38, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Continuous radiant golden-sky aura while wielding Thánh Kiếm Thiên Thần
+    if (this.isAngelSwordEquipped()) {
+      const pulse = 0.8 + 0.2 * Math.sin(this.elapsed * 4.2);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Soft divine radial glow behind hero
+      const bodyGlow = ctx.createRadialGradient(p.x, p.y - 26, 6, p.x, p.y - 26, 56 * pulse);
+      bodyGlow.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+      bodyGlow.addColorStop(0.5, 'rgba(254, 240, 138, 0.16)');
+      bodyGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = bodyGlow;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 26, 56 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating sacred ground ring
+      ctx.translate(p.x, p.y + 3);
+      ctx.scale(1, 0.42);
+      ctx.rotate(this.elapsed * 1.4);
+      ctx.strokeStyle = `rgba(254, 240, 138, ${0.58 * pulse})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 44, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([12, 10]);
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.55 * pulse})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -5595,18 +9517,29 @@ export class ChibiGameEngine {
       castTimer: this.heroCastTimer,
       castColor: this.heroCastColor,
       hitFlash: p.hitFlash,
+      gender: this.playerGender,
+      appearance: this.playerAppearance,
     });
 
     ctx.restore();
 
-    // Compact overhead HP bar above main character for quick combat tracking
+    // Compact overhead nameplate + HP bar above main character
     const hStats = this.getEffectiveStats();
     const hpRatio = Math.max(0, Math.min(1, hStats.hp / Math.max(1, hStats.maxHp)));
-    const bw = 46;
+    const bw = 48;
     const bh = 5;
     const bx = p.x - bw / 2;
-    const by = p.y + bobY - 82;
+    const by = p.y + bobY - 84;
     ctx.save();
+    ctx.font = '700 11px "Be Vietnam Pro", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const selfLabel = `${this.playerName} · Lv.${p.level}`;
+    ctx.strokeStyle = 'rgba(10, 14, 20, 0.92)';
+    ctx.lineWidth = 3.5;
+    ctx.strokeText(selfLabel, p.x, by - 6);
+    ctx.fillStyle = this.playerGender === 'female' ? '#fbcfe8' : '#e2e8f0';
+    ctx.fillText(selfLabel, p.x, by - 6);
+
     ctx.fillStyle = 'rgba(10, 14, 20, 0.85)';
     ctx.beginPath();
     ctx.roundRect(bx - 1, by - 1, bw + 2, bh + 2, 3);
@@ -5617,6 +9550,153 @@ export class ChibiGameEngine {
       ctx.roundRect(bx, by, bw * hpRatio, bh, 2);
       ctx.fill();
     }
+    ctx.restore();
+  }
+
+  private drawRemotePlayer(ctx: CanvasRenderingContext2D, rp: RemotePlayerState & { rx: number; ry: number }) {
+    const speed = Math.hypot(rp.vx, rp.vy);
+    const bobY = speed > 26 ? Math.abs(Math.sin(rp.walkPhase)) * -6 : Math.sin(this.elapsed * 3.1 + rp.rx * 0.01) * 2;
+    const equippedRec = this.compactToEquipRecord(rp.equipped);
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(10, 12, 18, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(rp.rx, rp.ry + 4, 21, 8.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Casting sigil
+    if ((rp.castTimer ?? 0) > 0) {
+      ctx.save();
+      ctx.translate(rp.rx, rp.ry + 3);
+      ctx.scale(1, 0.44);
+      ctx.rotate(this.elapsed * 4);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = rp.castColor || '#38bdf8';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(rp.rx, rp.ry + bobY);
+    ctx.scale(rp.facing * 1.04, 1.04);
+    drawLayeredHero({
+      ctx,
+      equipped: equippedRec,
+      pose: rp.pose,
+      walkPhase: rp.walkPhase,
+      elapsed: this.elapsed,
+      attackProg: rp.pose === 'strike' ? 0.55 : 0,
+      activeAttackStep: 0,
+      castTimer: rp.castTimer ?? 0,
+      castColor: rp.castColor || '#38bdf8',
+      gender: rp.gender,
+      appearance: rp.appearance,
+    });
+    ctx.restore();
+
+    // Overhead nameplate & HP bar
+    const hpRatio = Math.max(0, Math.min(1, rp.hp / Math.max(1, rp.maxHp)));
+    const bw = 46;
+    const bh = 5;
+    const bx = rp.rx - bw / 2;
+    const by = rp.ry + bobY - 84;
+    ctx.save();
+    ctx.textAlign = 'center';
+    if (rp.isBusyPanel) {
+      ctx.font = '600 9.5px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.strokeStyle = 'rgba(10, 14, 20, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.strokeText('Đang mở bảng', rp.rx, by - 20);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('Đang mở bảng', rp.rx, by - 20);
+    }
+    ctx.font = '700 11px "Be Vietnam Pro", system-ui, sans-serif';
+    const label = `${rp.name} · Lv.${rp.level}`;
+    ctx.strokeStyle = 'rgba(10, 14, 20, 0.92)';
+    ctx.lineWidth = 3.5;
+    ctx.strokeText(label, rp.rx, by - 6);
+    ctx.fillStyle = rp.gender === 'female' ? '#f9a8d4' : '#7dd3fc';
+    ctx.fillText(label, rp.rx, by - 6);
+
+    ctx.fillStyle = 'rgba(10, 14, 20, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(bx - 1, by - 1, bw + 2, bh + 2, 3);
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    if (hpRatio > 0) {
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw * hpRatio, bh, 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawRemoteMinion(ctx: CanvasRenderingContext2D, mn: RemoteMinionState, ownerName: string) {
+    if (this.zone === 'citadel' || this.zone === 'farm' || this.zone === 'smithy') {
+      const wispColors =
+        mn.tier === 'boss'
+          ? { core: '#fef2f2', mid: '#ef4444', glow: 'rgba(239, 68, 68, 0.45)' }
+          : mn.tier === 'sub_boss'
+          ? { core: '#fefce8', mid: '#facc15', glow: 'rgba(250, 204, 21, 0.45)' }
+          : mn.tier === 'elite'
+          ? { core: '#f0f9ff', mid: '#38bdf8', glow: 'rgba(56, 189, 248, 0.45)' }
+          : { core: '#ffffff', mid: '#cbd5e1', glow: 'rgba(226, 232, 240, 0.4)' };
+      const floatY = -26 + Math.sin(this.elapsed * 4 + mn.id) * 5;
+      const baseR = mn.tier === 'boss' ? 10 : mn.tier === 'sub_boss' ? 8.5 : 7;
+      ctx.save();
+      ctx.translate(mn.x, mn.y + floatY);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = wispColors.mid;
+      ctx.beginPath();
+      ctx.arc(0, 0, baseR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = wispColors.core;
+      ctx.beginPath();
+      ctx.arc(0, 0, baseR * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    const moving = Math.hypot(mn.vx, mn.vy) > 12;
+    const bob = moving ? Math.abs(Math.sin(this.elapsed * 8 + mn.id)) * -3.5 : Math.sin(this.elapsed * 3.2 + mn.id) * 1.5;
+    ctx.save();
+    ctx.globalAlpha = 0.82;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(mn.x, mn.y + 3, 22 * mn.scale, 9 * mn.scale, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(mn.x, mn.y + bob);
+    drawSkeleton2D({
+      ctx,
+      tier: mn.tier,
+      facing: mn.facing,
+      walkPhase: this.elapsed * 6 + mn.id,
+      elapsed: this.elapsed,
+      aiState: 'chase',
+      attackAnimTimer: 0,
+      hitFlash: 0,
+      frozen: false,
+      boneAuraActive: false,
+      isMinion: true,
+      scale: mn.scale * 1.08,
+    });
+    ctx.restore();
+
+    ctx.font = '600 9.5px "Be Vietnam Pro", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#bae6fd';
+    ctx.strokeStyle = 'rgba(10,14,20,0.88)';
+    ctx.lineWidth = 3;
+    ctx.strokeText(`[${ownerName}]`, mn.x, mn.y - 54 * mn.scale);
+    ctx.fillText(`[${ownerName}]`, mn.x, mn.y - 54 * mn.scale);
     ctx.restore();
   }
 
@@ -5683,6 +9763,67 @@ export class ChibiGameEngine {
       ctx.fillStyle = '#93c5fd';
       ctx.fillText(npc.name, npc.x, npc.y - 88);
       ctx.restore();
+    } else if (npc.kind === 'farm_gatekeeper') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(npc.x, npc.y + 3, 24, 9, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(npc.x, npc.y);
+      drawFarmGatekeeperSprite(ctx, npc, this.elapsed, npc.scale ?? 1.08);
+      ctx.restore();
+
+      ctx.save();
+      ctx.font = '700 10.5px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(9, 13, 20, 0.94)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(npc.name, npc.x, npc.y - 84);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(npc.name, npc.x, npc.y - 84);
+      ctx.restore();
+    } else if (npc.kind === 'smithy_gatekeeper') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.48)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(npc.x, npc.y + 3, 26, 10, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(npc.x, npc.y);
+      drawSmithyGatekeeperSprite(ctx, npc, this.elapsed, npc.scale ?? 1.15);
+      ctx.restore();
+
+      ctx.save();
+      ctx.font = '700 10.5px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(9, 13, 20, 0.94)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(npc.name, npc.x, npc.y - 94);
+      ctx.fillStyle = '#fed7aa';
+      ctx.fillText(npc.name, npc.x, npc.y - 94);
+      ctx.restore();
+    } else if (npc.kind === 'smithy_worker') {
+      ctx.save();
+      ctx.translate(npc.x, npc.y);
+      drawSmithyMinerSprite(ctx, npc, this.elapsed, npc.scale ?? 1.0);
+      ctx.restore();
+
+      ctx.save();
+      ctx.font = '600 10.5px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(9, 11, 16, 0.95)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(npc.name, npc.x, npc.y - 78);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(npc.name, npc.x, npc.y - 78);
+      ctx.restore();
     } else {
       ctx.save();
       ctx.translate(npc.x, npc.y);
@@ -5703,33 +9844,6 @@ export class ChibiGameEngine {
   }
 
   private drawMonster(ctx: CanvasRenderingContext2D, m: MonsterState) {
-    if (m.aiState === 'windup') {
-      const isBigBoss = m.tier === 'boss' || m.tier === 'sub_boss';
-      const totalWindup = isBigBoss ? 1.2 : 0.48;
-      const prog = Math.max(0, Math.min(1, 1 - m.stateTimer / totalWindup));
-      const coneHalf = isBigBoss ? 0.92 : 0.72;
-      ctx.save();
-      ctx.translate(m.x, m.y);
-      ctx.fillStyle = `rgba(220, 38, 38, ${0.14 + prog * 0.2})`;
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.95)';
-      ctx.lineWidth = isBigBoss ? 3.2 : 2.5;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, m.attackRange, m.attackAngle - coneHalf, m.attackAngle + coneHalf);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Filling progress sector inside the red warning cone
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.42)';
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, m.attackRange * prog, m.attackAngle - coneHalf, m.attackAngle + coneHalf);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
     ctx.fillStyle = 'rgba(10, 12, 18, 0.48)';
     ctx.beginPath();
     ctx.ellipse(m.x, m.y + 4, 22 * m.scale, 9 * m.scale, 0, 0, Math.PI * 2);
@@ -5859,7 +9973,18 @@ export class ChibiGameEngine {
   }
 
   private drawCorpses(ctx: CanvasRenderingContext2D) {
+    const isUnconqueredGrave = this.zone === 'graveyard' && !this.conqueredMaps.graveyard;
     for (const c of this.corpses) {
+      if (!this.isInCullRect(c.x, c.y, 110)) continue;
+      // Keep fallen boss corpse visible during the 5s boss_quake cutscene!
+      if (
+        this.cutscenePhase !== 'boss_quake' &&
+        isUnconqueredGrave &&
+        this.fogFadeAlpha > 0.25 &&
+        !this.fogOfWar.isPointVisible(c.x, c.y, this.player.x, this.player.y, FOG_VISION_RADIUS, 28)
+      ) {
+        continue;
+      }
       drawBonePile2D(ctx, c, this.elapsed);
     }
   }
@@ -5899,6 +10024,8 @@ export class ChibiGameEngine {
       castColor: '#818cf8',
       hitFlash: c.hitFlash,
       isClone: true,
+      gender: this.playerGender,
+      appearance: this.playerAppearance,
     });
     ctx.restore();
 
@@ -5918,7 +10045,7 @@ export class ChibiGameEngine {
   }
 
   private drawSummonedMinion(ctx: CanvasRenderingContext2D, mn: SummonedMinion) {
-    if (this.zone === 'citadel') {
+    if (this.zone === 'citadel' || this.zone === 'farm' || this.zone === 'smithy') {
       // In safe Citadel: shrink into floating colored spirit flame wisps matching monster tier
       const wispColors =
         mn.tier === 'boss'
@@ -6212,7 +10339,16 @@ export class ChibiGameEngine {
   }
 
   private drawDroppedOrbs(ctx: CanvasRenderingContext2D) {
+    const isUnconqueredGrave = this.zone === 'graveyard' && !this.conqueredMaps.graveyard;
     for (const d of this.drops) {
+      if (!this.isInCullRect(d.x, d.y, 60)) continue;
+      if (
+        isUnconqueredGrave &&
+        this.fogFadeAlpha > 0.25 &&
+        !this.fogOfWar.isPointVisible(d.x, d.y, this.player.x, this.player.y, FOG_VISION_RADIUS, 28)
+      ) {
+        continue;
+      }
       if (d.boneType) {
         const bt = d.boneType;
         const bMeta =
@@ -6266,48 +10402,33 @@ export class ChibiGameEngine {
         ctx.restore();
 
         ctx.save();
-        ctx.font = '700 10.5px "Be Vietnam Pro", system-ui, sans-serif';
+        ctx.font = '700 10px "Be Vietnam Pro", system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
+        ctx.textBaseline = 'bottom';
         ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(10, 14, 20, 0.92)';
-        ctx.strokeText(bMeta.label, d.x, d.y + 12);
+        ctx.strokeStyle = 'rgba(10, 14, 20, 0.94)';
+        ctx.strokeText(bMeta.label, d.x, d.y - 22);
         ctx.fillStyle = bMeta.color;
-        ctx.fillText(bMeta.label, d.x, d.y + 12);
+        ctx.fillText(bMeta.label, d.x, d.y - 22);
         ctx.restore();
         continue;
       }
 
       const rarity = d.equip ? d.equip.rarity : d.skill ? d.skill.rarity : 'common';
-      const label = d.equip ? d.equip.name : d.skill ? SKILL_TEMPLATES[d.skill.skillId].name : '';
-      const rInfo = RARITY_INFO[rarity];
+      const label = d.equip ? d.equip.name : d.skill ? getSkillTemplate(d.skill.skillId).name : '';
+      const palette = getGroundRarityPalette(rarity);
+      const bob = Math.sin(this.elapsed * 3.8 + d.id) * 2.8;
 
-      // Subtle grounded contact shadow
-      ctx.fillStyle = 'rgba(8, 11, 16, 0.55)';
-      ctx.beginPath();
-      ctx.ellipse(d.x, d.y + 4, 16, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
+      // Ground contact shadow + glowing rarity aura (Trắng / Xanh / Vàng / Đỏ)
+      drawGroundFloorAura(ctx, d.x, d.y, palette, this.elapsed, d.id);
 
-      // Subtle stationary rarity ring on the ground
+      // Item miniature icon gently bobbing above its aura
       ctx.save();
-      ctx.strokeStyle = rInfo.border;
-      ctx.lineWidth = 1.4;
-      ctx.fillStyle = rInfo.bg;
-      ctx.globalAlpha = 0.55;
-      ctx.beginPath();
-      ctx.ellipse(d.x, d.y + 3, 18, 8.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 0.9;
-      ctx.stroke();
-      ctx.restore();
-
-      // Item miniature icon resting directly on the ground
+      ctx.translate(d.x, d.y - 10 + bob);
       if (d.equip) {
-        this.drawGroundEquipIcon(ctx, d.equip, d.x, d.y - 6);
+        drawGroundWeaponOrGear(ctx, d.equip, palette, this.elapsed, d.id);
       } else {
-        ctx.save();
-        ctx.translate(d.x, d.y - 7);
-        ctx.fillStyle = rInfo.color;
+        ctx.fillStyle = palette.color;
         ctx.strokeStyle = '#0f172a';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
@@ -6319,31 +10440,32 @@ export class ChibiGameEngine {
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#ffffff';
-        ctx.globalAlpha = 0.78;
+        ctx.globalAlpha = 0.82;
         ctx.beginPath();
         ctx.arc(0, -1.5, 3.2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
+      ctx.restore();
 
-      // Item name colored by rarity directly BELOW the icon
+      // Compact item name colored by rarity directly ABOVE the icon
       ctx.save();
-      ctx.font = '600 11px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.font = '700 10.5px "Be Vietnam Pro", system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(10, 14, 20, 0.92)';
-      ctx.strokeText(label, d.x, d.y + 13);
-      ctx.fillStyle = rInfo.color;
-      ctx.fillText(label, d.x, d.y + 13);
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = 'rgba(8, 12, 18, 0.94)';
+      ctx.strokeText(label, d.x, d.y - 29 + bob * 0.35);
+      ctx.fillStyle = palette.color;
+      ctx.fillText(label, d.x, d.y - 29 + bob * 0.35);
       ctx.restore();
     }
   }
 
   private drawSlashes(ctx: CanvasRenderingContext2D) {
     if (this.slashes.length === 0) return;
-    const bladeImg = vfxSprites.get('crimson');
     for (const s of this.slashes) {
+      // Skip Angel Sword 2D slash arc (angel_wave already draws the divine light beam cleanly)
+      if (s.color === '#fef08a') continue;
       const t = 1 - s.life / Math.max(0.01, s.maxLife);
       const { scale, alpha } = popHoldFade(t);
       ctx.save();
@@ -6351,19 +10473,238 @@ export class ChibiGameEngine {
       ctx.rotate(s.angle);
       if (s.flip) ctx.scale(1, -1);
       ctx.globalAlpha = alpha;
-      if (bladeImg) {
-        const size = s.radius * 2.2 * scale;
-        ctx.drawImage(bladeImg, -size * 0.42, -size * 0.5, size, size);
-      } else {
-        ctx.strokeStyle = s.color;
-        ctx.lineWidth = s.heavy ? 12 : 8;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(0, 0, s.radius * scale, -0.75, 0.75);
-        ctx.stroke();
-      }
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.heavy ? 10 : 7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius * scale, -0.75, 0.75);
+      ctx.stroke();
       ctx.restore();
     }
+  }
+
+  private drawGroundAngelSword(ctx: CanvasRenderingContext2D) {
+    const x = ANGEL_SWORD_GROUND_X;
+    const y = ANGEL_SWORD_GROUND_Y;
+    const t = this.elapsed;
+    // Slow, gentle breathing rhythm matching the 10s Angel Sword sky beam
+    const pulse = 0.88 + 0.12 * Math.sin(t * 1.15);
+    const bob = Math.sin(t * 1.2) * 3.2;
+
+    ctx.save();
+    // 1. Wide, soft, slow-breathing vertical heavenly light pillar
+    ctx.globalCompositeOperation = 'lighter';
+    const pillarTop = y - 700;
+    const beamOuter = ctx.createLinearGradient(x - 135, y, x + 135, y);
+    beamOuter.addColorStop(0, 'rgba(186, 230, 253, 0)');
+    beamOuter.addColorStop(0.22, `rgba(186, 230, 253, ${0.06 * pulse})`);
+    beamOuter.addColorStop(0.38, `rgba(254, 249, 195, ${0.14 * pulse})`);
+    beamOuter.addColorStop(0.5, `rgba(254, 249, 195, ${0.24 * pulse})`);
+    beamOuter.addColorStop(0.62, `rgba(254, 249, 195, ${0.14 * pulse})`);
+    beamOuter.addColorStop(0.78, `rgba(186, 230, 253, ${0.06 * pulse})`);
+    beamOuter.addColorStop(1, 'rgba(186, 230, 253, 0)');
+    ctx.fillStyle = beamOuter;
+    ctx.fillRect(x - 135, pillarTop, 270, y - pillarTop + 26);
+
+    const beamCore = ctx.createLinearGradient(x - 48, y, x + 48, y);
+    beamCore.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    beamCore.addColorStop(0.35, `rgba(255, 255, 255, ${0.14 * pulse})`);
+    beamCore.addColorStop(0.5, `rgba(255, 255, 255, ${0.3 * pulse})`);
+    beamCore.addColorStop(0.65, `rgba(255, 255, 255, ${0.14 * pulse})`);
+    beamCore.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = beamCore;
+    ctx.fillRect(x - 48, pillarTop, 96, y - pillarTop + 18);
+
+    // 2. Wide soft radiant ground light pool
+    ctx.save();
+    ctx.translate(x, y + 2);
+    ctx.scale(1, 0.44);
+    const groundGlow = ctx.createRadialGradient(0, 0, 12, 0, 0, 108 * pulse);
+    groundGlow.addColorStop(0, 'rgba(255, 255, 255, 0.38)');
+    groundGlow.addColorStop(0.4, 'rgba(254, 249, 195, 0.24)');
+    groundGlow.addColorStop(0.72, 'rgba(186, 230, 253, 0.1)');
+    groundGlow.addColorStop(1, 'rgba(186, 230, 253, 0)');
+    ctx.fillStyle = groundGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 108 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(t * 0.35);
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.5)';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([14, 12]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 52, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. Gentle glowing halo orb around the sword body
+    const swordGlow = ctx.createRadialGradient(x, y - 34 + bob, 6, x, y - 34 + bob, 62 * pulse);
+    swordGlow.addColorStop(0, 'rgba(255,255,255,0.52)');
+    swordGlow.addColorStop(0.48, 'rgba(254,249,195,0.28)');
+    swordGlow.addColorStop(1, 'rgba(186,230,253,0)');
+    ctx.fillStyle = swordGlow;
+    ctx.beginPath();
+    ctx.arc(x, y - 34 + bob, 62 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 4. Planted / gently hovering upright Angel Sword sprite
+    ctx.save();
+    ctx.translate(x, y - 8 + bob);
+    // Pointed blade pointing down into the light seal
+    ctx.fillStyle = '#fef9c3';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, 10);
+    ctx.lineTo(-5.5, -10);
+    ctx.lineTo(-6, -42);
+    ctx.lineTo(6, -42);
+    ctx.lineTo(5.5, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cyan-white divine core
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 4);
+    ctx.lineTo(0, -38);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 4);
+    ctx.lineTo(0, -38);
+    ctx.stroke();
+
+    // Angelic wing crossguard
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -40);
+    ctx.lineTo(-22, -52);
+    ctx.lineTo(-16, -40);
+    ctx.lineTo(-7, -36);
+    ctx.lineTo(0, -35);
+    ctx.lineTo(7, -36);
+    ctx.lineTo(16, -40);
+    ctx.lineTo(22, -52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Wing feather highlight tips
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-18, -48, 3, 0, Math.PI * 2);
+    ctx.arc(18, -48, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Center gem
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(0, -45);
+    ctx.lineTo(4, -40);
+    ctx.lineTo(0, -35);
+    ctx.lineTo(-4, -40);
+    ctx.closePath();
+    ctx.fill();
+
+    // Grip & glowing pommel
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(-3, -57, 6, 13);
+    ctx.strokeRect(-3, -57, 6, 13);
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(0, -65);
+    ctx.lineTo(4.5, -60);
+    ctx.lineTo(0, -55);
+    ctx.lineTo(-4.5, -60);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // 5. Floating name label above the sword
+    ctx.save();
+    ctx.font = '700 12px "Be Vietnam Pro", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const label = this.nearAngelSword ? `${ANGEL_SWORD_NAME} [E]` : ANGEL_SWORD_NAME;
+    ctx.strokeStyle = 'rgba(10, 14, 20, 0.92)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(label, x, y - 82 + bob * 0.5);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(label, x, y - 82 + bob * 0.5);
+    ctx.restore();
+  }
+
+  private drawAngelSkyBeams(ctx: CanvasRenderingContext2D) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const b of this.angelSkyBeams) {
+      // p goes 0 -> 1 over beam lifetime
+      const p = Math.max(0, Math.min(1, 1 - b.life / Math.max(0.01, b.maxLife)));
+      // Smoothstep velvety ease-in (0->0.3), gentle plateau (0.3->0.55), silky long fade-out (0.55->1.0)
+      let env: number;
+      if (p < 0.3) {
+        const u = p / 0.3;
+        env = u * u * (3 - 2 * u);
+      } else if (p < 0.55) {
+        env = 1 - 0.08 * Math.sin(((p - 0.3) / 0.25) * Math.PI);
+      } else {
+        const u = (p - 0.55) / 0.45;
+        env = 1 - u * u * (3 - 2 * u);
+      }
+      // Slowly blooms outward as the light descends and disperses
+      const w = b.width * (0.78 + 0.52 * (p * p * (3 - 2 * p)));
+      const topY = b.y - 820;
+
+      // Wide multi-stop atmospheric outer wash (zero harsh edges)
+      const outerGrad = ctx.createLinearGradient(b.x - w, b.y, b.x + w, b.y);
+      outerGrad.addColorStop(0, 'rgba(186, 230, 253, 0)');
+      outerGrad.addColorStop(0.22, `rgba(186, 230, 253, ${0.09 * env})`);
+      outerGrad.addColorStop(0.38, `rgba(254, 249, 195, ${0.2 * env})`);
+      outerGrad.addColorStop(0.5, `rgba(254, 249, 195, ${0.32 * env})`);
+      outerGrad.addColorStop(0.62, `rgba(254, 249, 195, ${0.2 * env})`);
+      outerGrad.addColorStop(0.78, `rgba(186, 230, 253, ${0.09 * env})`);
+      outerGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+      ctx.fillStyle = outerGrad;
+      ctx.fillRect(b.x - w, topY, w * 2, b.y - topY + 34);
+
+      // Soft ivory inner glow column
+      const coreW = w * 0.42;
+      const coreGrad = ctx.createLinearGradient(b.x - coreW, b.y, b.x + coreW, b.y);
+      coreGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      coreGrad.addColorStop(0.32, `rgba(255, 255, 255, ${0.18 * env})`);
+      coreGrad.addColorStop(0.5, `rgba(255, 255, 255, ${0.42 * env})`);
+      coreGrad.addColorStop(0.68, `rgba(255, 255, 255, ${0.18 * env})`);
+      coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = coreGrad;
+      ctx.fillRect(b.x - coreW, topY, coreW * 2, b.y - topY + 22);
+
+      // Wide gentle light pool on the ground
+      ctx.save();
+      ctx.translate(b.x, b.y + 4);
+      ctx.scale(1, 0.42);
+      const r = w * 1.02;
+      const ringGrad = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r);
+      ringGrad.addColorStop(0, `rgba(255, 255, 255, ${0.42 * env})`);
+      ringGrad.addColorStop(0.45, `rgba(254, 249, 195, ${0.24 * env})`);
+      ringGrad.addColorStop(0.75, `rgba(186, 230, 253, ${0.1 * env})`);
+      ringGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+      ctx.fillStyle = ringGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   private drawProjectiles(ctx: CanvasRenderingContext2D) {
@@ -6427,6 +10768,61 @@ export class ChibiGameEngine {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+      } else if (pr.kind === 'angel_wave') {
+        ctx.rotate(pr.angle);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const r = pr.radius;
+
+        // Sweeping golden-sky energy ribbon behind the crescent
+        const trailGrad = ctx.createLinearGradient(-r * 1.4, 0, r * 0.45, 0);
+        trailGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+        trailGrad.addColorStop(0.55, 'rgba(254, 240, 138, 0.28)');
+        trailGrad.addColorStop(1, 'rgba(255, 255, 255, 0.58)');
+        ctx.fillStyle = trailGrad;
+        ctx.beginPath();
+        ctx.arc(-r * 0.15, 0, r * 1.04, -1.12, 1.12);
+        ctx.lineTo(-r * 1.35, r * 0.72);
+        ctx.lineTo(-r * 1.35, -r * 0.72);
+        ctx.closePath();
+        ctx.fill();
+
+        // Outer divine sky-blue shockwave arc
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+        ctx.lineWidth = 28;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-r * 0.28, 0, r, -1.08, 1.08);
+        ctx.stroke();
+
+        // Middle radiant gold crescent
+        ctx.strokeStyle = 'rgba(254, 240, 138, 0.96)';
+        ctx.lineWidth = 17;
+        ctx.beginPath();
+        ctx.arc(-r * 0.22, 0, r * 0.98, -1.04, 1.04);
+        ctx.stroke();
+
+        // Blinding white razor-sharp leading edge
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 7.5;
+        ctx.beginPath();
+        ctx.arc(-r * 0.16, 0, r * 0.96, -0.96, 0.96);
+        ctx.stroke();
+
+        // Winged sparkle flares on both tips
+        for (const sign of [-1, 1]) {
+          const tx = -r * 0.22 + Math.cos(sign * 1.0) * r * 0.98;
+          const ty = Math.sin(sign * 1.0) * r * 0.98;
+          const g = ctx.createRadialGradient(tx, ty, 2, tx, ty, 24);
+          g.addColorStop(0, 'rgba(255,255,255,0.95)');
+          g.addColorStop(0.5, 'rgba(254,240,138,0.55)');
+          g.addColorStop(1, 'rgba(56,189,248,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(tx, ty, 24, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       } else if (pr.kind === 'wave') {
         ctx.rotate(pr.angle);
         if (bladeImg) {
@@ -6487,6 +10883,8 @@ export class ChibiGameEngine {
         ctx.beginPath();
         ctx.arc(0, 0, pr.radius * 0.55, 0, Math.PI * 2);
         ctx.fill();
+      } else if (pr.kind === 'keyword_vfx' && pr.vfxProfile) {
+        drawKeywordProjectileVfx(ctx, pr.vfxProfile, pr.angle, pr.radius, this.elapsed);
       } else {
         ctx.rotate(pr.angle);
         ctx.fillStyle = pr.glow;
@@ -6722,6 +11120,17 @@ export class ChibiGameEngine {
           ctx.stroke();
         }
         ctx.restore();
+      } else if (a.kind === 'keyword_vfx' && a.vfxProfile) {
+        drawKeywordAreaVfx(
+          ctx,
+          a.vfxProfile,
+          a.x,
+          a.y,
+          a.radius,
+          prog,
+          this.elapsed,
+          a.seed ?? 1
+        );
       } else if (a.kind === 'bone_aura_pulse') {
         ctx.translate(a.x, a.y);
         ctx.globalCompositeOperation = 'lighter';
@@ -6839,6 +11248,7 @@ export class ChibiGameEngine {
 
   private drawParticles(ctx: CanvasRenderingContext2D) {
     for (const pt of this.particles) {
+      if (!this.isInCullRect(pt.x, pt.y, pt.size + 24)) continue;
       ctx.save();
       if (pt.additive) ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = pt.alpha;
@@ -6886,6 +11296,7 @@ export class ChibiGameEngine {
   private drawFloatingTexts(ctx: CanvasRenderingContext2D) {
     ctx.textAlign = 'center';
     for (const ft of this.texts) {
+      if (!this.isInCullRect(ft.x, ft.y, 120)) continue;
       const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -6897,5 +11308,502 @@ export class ChibiGameEngine {
       ctx.fillText(ft.text, ft.x, ft.y);
       ctx.restore();
     }
+  }
+
+  // ==================== MAP EDITOR ====================
+  private updateCustomNpcs(dt: number) {
+    const list = this.customNpcsByZone[this.zone];
+    if (!list || list.length === 0) return;
+    const p = this.player;
+    for (const npc of list) {
+      npc.dialogueShowTimer = Math.max(0, npc.dialogueShowTimer - dt);
+      const dist = Math.hypot(p.x - npc.x, p.y - npc.y);
+      if (dist < 220) {
+        npc.facing = p.x >= npc.x ? 1 : -1;
+      }
+      if (dist < 88) {
+        if (!npc.wasPlayerNear) {
+          npc.wasPlayerNear = true;
+          if (npc.dialogues.length > 0) {
+            npc.dialogueIndex = (npc.dialogueIndex + 1) % npc.dialogues.length;
+            npc.dialogueShowTimer = 4.6;
+            this.activeWorkerNoticeId = npc.id;
+            this.farmGateNotice = {
+              id: this.nextId++,
+              npcName: npc.name,
+              message: npc.dialogues[npc.dialogueIndex],
+            };
+            this.emitHud();
+          }
+        }
+      } else if (npc.wasPlayerNear && dist > 145) {
+        npc.wasPlayerNear = false;
+        if (this.activeWorkerNoticeId === npc.id) {
+          this.activeWorkerNoticeId = null;
+          this.farmGateNotice = null;
+          this.emitHud();
+        }
+      }
+    }
+  }
+
+  private createCustomMonsterFromItem(item: EditorPlacedItem, overrideId?: number): MonsterState {
+    const cs = this.getActiveCellSize();
+    const pos = cellToWorldCenter(item.c, item.r, cs);
+    const id = overrideId ?? 80000 + this.nextId++;
+    let tier: MonsterTier = 'normal';
+    let kind: MonsterState['kind'] = 'raider';
+    let name = 'Ma Xương';
+    let maxHp = 135;
+    let speed = 132;
+    let damage = 18;
+    let radius = 17;
+    let scale = 0.88;
+    let tint = '#e2e8f0';
+    let attackRange = 66;
+
+    if (item.k === 'archer') {
+      name = 'Xương Cung';
+      maxHp = 115;
+      speed = 142;
+      damage = 20;
+      radius = 17;
+      scale = 0.88;
+      tint = '#38bdf8';
+      attackRange = 135;
+    } else if (item.k === 'elite') {
+      tier = 'elite';
+      kind = 'captain';
+      name = 'Ma Xương Tinh Anh';
+      maxHp = 340;
+      speed = 122;
+      damage = 34;
+      radius = 23;
+      scale = 1.24;
+      tint = 'rgba(96, 165, 250, 0.9)';
+      attackRange = 80;
+    } else if (item.k === 'sub_boss') {
+      tier = 'sub_boss';
+      kind = 'captain';
+      name = 'Boss Vàng';
+      maxHp = 900;
+      speed = 112;
+      damage = 60;
+      radius = cs <= 56 ? 32 : 46;
+      scale = cs <= 56 ? 1.85 : 2.64;
+      tint = 'rgba(250, 204, 21, 0.92)';
+      attackRange = cs <= 56 ? 135 : 175;
+    } else if (item.k === 'boss_red') {
+      tier = 'boss';
+      kind = 'captain';
+      name = 'Boss Đỏ';
+      maxHp = 2200;
+      speed = 108;
+      damage = 85;
+      radius = cs <= 56 ? 34 : 56;
+      scale = cs <= 56 ? 2.15 : 3.05;
+      tint = 'rgba(239, 68, 68, 0.94)';
+      attackRange = cs <= 56 ? 150 : 225;
+    }
+
+    if (item.name && item.name.trim()) {
+      name = item.name.trim();
+    }
+
+    const m = this.spawnMonster({
+      id,
+      name,
+      tier,
+      kind,
+      x: pos.x,
+      y: pos.y,
+      maxHp,
+      speed,
+      damage,
+      radius,
+      scale,
+      tint,
+    });
+    m.attackRange = attackRange;
+    m.isCustomPlaced = true;
+    m.customCellKey = cellKey(item.c, item.r);
+    if (item.drops && item.drops.length > 0) {
+      m.drops = item.drops.map((d) => ({ ...d }));
+    }
+    return m;
+  }
+
+  private getCachedItemImage(src: string): HTMLImageElement | null {
+    if (!src || typeof Image === 'undefined') return null;
+    let img = this.itemImageCache.get(src);
+    if (!img) {
+      img = requestQueuedImage(src, 3, (ok) => {
+        if (ok) this.itemImageReady.set(src, true);
+      });
+      this.itemImageCache.set(src, img);
+    }
+    if (this.itemImageReady.get(src) || (img.complete && img.naturalWidth > 0)) {
+      return img;
+    }
+    return null;
+  }
+
+  private rebuildCustomZoneEntities(zone: GameZone) {
+    const map = this.customMapsByZone[zone];
+    const cs = zone === 'custom' ? this.customCellSize : EDITOR_CELL_SIZE;
+    const propsList: { prop: GraveProp; item: EditorPlacedItem }[] = [];
+    const portalList: {
+      id: number;
+      c: number;
+      r: number;
+      x: number;
+      y: number;
+      to: GameZone;
+      targetMapRaw?: string;
+      targetX?: number;
+      targetY?: number;
+      label?: string;
+    }[] = [];
+    const npcList: WorldNpc[] = [];
+
+    if (map) {
+      for (const item of map.values()) {
+        const pos = cellToWorldCenter(item.c, item.r, cs);
+        if (item.t === 'tree' || item.t === 'wall') {
+          const vDef = getVariantDef(item.t, item.k);
+          propsList.push({
+            prop: {
+              id: 700000 + item.c * 1000 + item.r,
+              kind: item.t === 'tree' ? 'dead_tree' : 'tombstone',
+              x: pos.x,
+              y: pos.y,
+              radius: vDef.radius,
+              scale: 1,
+              variant: (item.c + item.r) % 3,
+            },
+            item,
+          });
+        } else if (item.t === 'portal') {
+          const resolved = resolvePortalTargetZone(item.targetMapRaw ?? item.to);
+          portalList.push({
+            id: 750000 + item.c * 1000 + item.r,
+            c: item.c,
+            r: item.r,
+            x: pos.x,
+            y: pos.y,
+            to: resolved.zone ?? item.to ?? 'citadel',
+            targetMapRaw: item.targetMapRaw,
+            targetX: item.targetX,
+            targetY: item.targetY,
+            label: resolved.displayLabel,
+          });
+        } else if (item.t === 'npc') {
+          const npc = createCustomEditorNpc(780000 + item.c * 1000 + item.r, item.k, pos.x, pos.y);
+          if (item.name && item.name.trim()) {
+            npc.name = item.name.trim();
+          }
+          npcList.push(npc);
+        }
+      }
+    }
+
+    this.customPropsByZone[zone] = propsList;
+    this.customPortalsByZone[zone] = portalList;
+    this.customNpcsByZone[zone] = npcList;
+  }
+
+  private syncCustomMonstersInCurrentZone() {
+    const map = this.customMapsByZone[this.zone];
+    // Remove custom monsters whose grid cells were deleted or overwritten
+    this.monsters = this.monsters.filter((m) => {
+      if (!m.isCustomPlaced) return true;
+      if (!map || !m.customCellKey) return false;
+      const item = map.get(m.customCellKey);
+      return Boolean(item && item.t === 'monster');
+    });
+
+    if (!map) return;
+    const existingKeys = new Set<string>();
+    for (const m of this.monsters) {
+      if (m.isCustomPlaced && m.customCellKey) {
+        existingKeys.add(m.customCellKey);
+      }
+    }
+    for (const [k, item] of map.entries()) {
+      if (item.t !== 'monster') continue;
+      if (!existingKeys.has(k)) {
+        this.monsters.push(this.createCustomMonsterFromItem(item));
+      }
+    }
+  }
+
+  public setMapEditorActive(active: boolean) {
+    if (this.editorActive === active) return;
+    this.editorActive = active;
+    if (active) {
+      if (this.viewMode === 'firstperson') {
+        this.viewMode = 'topdown';
+      }
+      this.clearKeys();
+      this.attackingHold = false;
+      this.skillDragTarget = null;
+      this.editorMode = this.zone === 'custom' ? 'blank' : 'overlay';
+      if (this.zone !== 'custom') {
+        this.editorReturnZone = this.zone;
+      }
+      this.rebuildCustomZoneEntities(this.zone);
+      this.syncCustomMonstersInCurrentZone();
+      this.updateMinZoom();
+      this.clampCamera();
+    } else {
+      this.editorHoverCell = null;
+      this.cameraFreePan = false;
+      this.updateMinZoom();
+      this.clampCamera();
+      this.resolveCircleObstacles(this.player);
+    }
+    this.emitHud();
+  }
+
+  public setEditorBrush(patch: Partial<EditorBrush>) {
+    this.editorBrush = { ...this.editorBrush, ...patch };
+  }
+
+  public updateEditorHoverAtScreen(screenX: number, screenY: number) {
+    if (!this.editorActive) return;
+    const wx = this.camX + (screenX - this.viewW / 2) / this.zoom;
+    const wy = this.camY + (screenY - this.viewH / 2) / this.zoom;
+    this.editorHoverCell = worldToCell(
+      wx,
+      wy,
+      this.getWorldW(),
+      this.getWorldH(),
+      this.getActiveCellSize()
+    );
+  }
+
+  public clearEditorHover() {
+    this.editorHoverCell = null;
+  }
+
+  public applyEditorBrushAtScreen(screenX: number, screenY: number): boolean {
+    if (!this.editorActive) return false;
+    const wx = this.camX + (screenX - this.viewW / 2) / this.zoom;
+    const wy = this.camY + (screenY - this.viewH / 2) / this.zoom;
+    const cell = worldToCell(
+      wx,
+      wy,
+      this.getWorldW(),
+      this.getWorldH(),
+      this.getActiveCellSize()
+    );
+    this.editorHoverCell = cell;
+    if (!cell) return false;
+
+    const key = cellKey(cell.c, cell.r);
+    let map = this.customMapsByZone[this.zone];
+    if (!map) {
+      map = new Map<string, EditorPlacedItem>();
+      this.customMapsByZone[this.zone] = map;
+    }
+
+    if (this.editorBrush.tool === 'erase') {
+      if (!map.has(key)) return false;
+      map.delete(key);
+      this.rebuildCustomZoneEntities(this.zone);
+      this.syncCustomMonstersInCurrentZone();
+      this.emitHud();
+      return true;
+    }
+
+    const cat = this.editorBrush.tool;
+    const vDef = getVariantDef(cat, this.editorBrush.variant);
+    const nextItem: EditorPlacedItem = {
+      c: cell.c,
+      r: cell.r,
+      t: cat,
+      k: vDef.key,
+      ...(cat === 'portal' ? { to: this.editorBrush.portalTarget } : {}),
+    };
+
+    const prev = map.get(key);
+    if (
+      prev &&
+      prev.t === nextItem.t &&
+      prev.k === nextItem.k &&
+      prev.to === nextItem.to
+    ) {
+      return false;
+    }
+
+    // If replacing an existing monster cell with a different monster type, remove old monster first
+    if (prev && prev.t === 'monster') {
+      this.monsters = this.monsters.filter((m) => !(m.isCustomPlaced && m.customCellKey === key));
+    }
+
+    map.set(key, nextItem);
+    this.rebuildCustomZoneEntities(this.zone);
+    this.syncCustomMonstersInCurrentZone();
+    this.emitHud();
+    return true;
+  }
+
+  private movePlayerToSafeZoneSpawn(targetZone: GameZone) {
+    if (targetZone === 'custom') {
+      if (this.customSpawnCell) {
+        const sp = cellToWorldCenter(this.customSpawnCell.c, this.customSpawnCell.r, this.customCellSize);
+        this.player.x = sp.x;
+        this.player.y = sp.y;
+      } else {
+        this.player.x = this.customWorldW / 2;
+        this.player.y = this.customWorldH / 2;
+      }
+    } else if (targetZone === 'citadel') {
+      this.player.x = CITADEL_W / 2;
+      this.player.y = CITADEL_H / 2 + 80;
+    } else if (targetZone === 'farm') {
+      this.player.x = FARM_EXIT_GATE_X;
+      this.player.y = FARM_EXIT_GATE_Y + 95;
+    } else if (targetZone === 'smithy') {
+      this.player.x = SMITHY_EXIT_GATE_X;
+      this.player.y = SMITHY_EXIT_GATE_Y - 76;
+    } else {
+      this.player.x = 148;
+      this.player.y = GRAVEYARD_GATE_Y;
+    }
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.resolveCircleObstacles(this.player);
+    this.updateMinZoom();
+    if (targetZone === 'custom' && (this.customWorldW < 1000 || this.customWorldH < 1000)) {
+      const fitZoom = Math.min(this.viewW / this.customWorldW, this.viewH / this.customWorldH) * 0.92;
+      this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, fitZoom));
+    }
+    this.camX = this.player.x;
+    this.camY = this.player.y;
+    this.clampCamera();
+  }
+
+  public setEditorMapMode(mode: EditorMode) {
+    if (mode === 'blank') {
+      if (this.zone !== 'custom') {
+        this.editorReturnZone = this.zone;
+      }
+      this.editorMode = 'blank';
+      this.zone = 'custom';
+      this.slashes = [];
+      this.projectiles = [];
+      this.areas = [];
+      this.corpses = [];
+      this.drops = [];
+      this.dropConvergeEffects = [];
+      this.resetDropCameraState();
+      this.initMonstersForZone();
+      this.movePlayerToSafeZoneSpawn('custom');
+    } else {
+      this.editorMode = 'overlay';
+      if (this.zone === 'custom') {
+        const dest = this.editorReturnZone === 'custom' ? 'citadel' : this.editorReturnZone;
+        this.zone = dest;
+        this.slashes = [];
+        this.projectiles = [];
+        this.areas = [];
+        this.corpses = [];
+        this.drops = [];
+        this.dropConvergeEffects = [];
+        this.resetDropCameraState();
+        this.initMonstersForZone();
+        this.movePlayerToSafeZoneSpawn(dest);
+      }
+    }
+    this.emitHud();
+  }
+
+  public clearCurrentEditorMap() {
+    const map = this.customMapsByZone[this.zone];
+    if (map) {
+      map.clear();
+    }
+    this.rebuildCustomZoneEntities(this.zone);
+    this.syncCustomMonstersInCurrentZone();
+    this.emitHud();
+  }
+
+  public exportEditorMapJson(): string {
+    const mode: EditorMode = this.zone === 'custom' ? 'blank' : 'overlay';
+    return serializeEditorMapJson(
+      this.zone,
+      mode,
+      this.getWorldW(),
+      this.getWorldH(),
+      this.customMapsByZone[this.zone],
+      this.getActiveCellSize(),
+      this.zone === 'custom' ? this.customSpawnCell ?? undefined : undefined
+    );
+  }
+
+  public importEditorMapJson(rawText: string): {
+    ok: boolean;
+    message: string;
+    itemCount: number;
+  } {
+    const parsed = parseEditorMapJson(rawText);
+    if (!parsed.ok) {
+      return { ok: false, message: parsed.error, itemCount: 0 };
+    }
+    const data: EditorMapJson = parsed.data;
+    const targetZone: GameZone = data.m === 'blank' ? 'custom' : data.z;
+    if (targetZone !== 'custom' && this.zone !== 'custom') {
+      this.editorReturnZone = targetZone;
+    }
+
+    if (targetZone === 'custom') {
+      this.customWorldW = data.w;
+      this.customWorldH = data.h;
+      this.customCellSize = data.cs;
+      this.customSpawnCell = data.spawn ?? null;
+      this.customMapName = data.name ?? null;
+    }
+
+    const nextMap = new Map<string, EditorPlacedItem>();
+    for (const item of data.items) {
+      nextMap.set(cellKey(item.c, item.r), item);
+    }
+    this.customMapsByZone[targetZone] = nextMap;
+
+    this.zone = targetZone;
+    this.editorMode = targetZone === 'custom' ? 'blank' : 'overlay';
+    this.slashes = [];
+    this.projectiles = [];
+    this.areas = [];
+    this.corpses = [];
+    this.drops = [];
+    this.dropConvergeEffects = [];
+    this.resetDropCameraState();
+    this.initMonstersForZone();
+    this.movePlayerToSafeZoneSpawn(targetZone);
+    this.emitHud();
+
+    const colsCount = Math.max(1, Math.round(data.w / data.cs));
+    const rowsCount = Math.max(1, Math.round(data.h / data.cs));
+    const mapLabel = data.name ? ` "${data.name}"` : '';
+    return {
+      ok: true,
+      message: `Đã nhập${mapLabel} (${colsCount}×${rowsCount} ô · ${data.cs}px · ${data.items.length} vật thể).`,
+      itemCount: data.items.length,
+    };
+  }
+
+  public async loadPublicMapByFile(file: string): Promise<{
+    ok: boolean;
+    message: string;
+    itemCount: number;
+  }> {
+    await loadItemsCatalog();
+    const raw = await fetchPublicMapJson(file);
+    if (!raw) {
+      return { ok: false, message: `Không thể tải bản đồ "${file}".`, itemCount: 0 };
+    }
+    return this.importEditorMapJson(raw);
   }
 }

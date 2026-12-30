@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "m": "overlay",
+  "z": "graveyard",
+  "cs": 80,
+  "w": 2400,
+  "h": 1840,
+  "name": "Nghĩa Địa Cổ Mộ (Mở rộng)",
+  "items": [
+    { "c": 14, "r": 11, "t": "wall", "k": "pillar" },
+    { "c": 16, "r": 11, "t": "wall", "k": "pillar" },
+    {
+      "c": 15,
+      "r": 14,
+      "t": "monster",
+      "k": "elite",
+      "drops": [
+        { "itemId": "mat_tich_hoa_long_chuong", "chance": 0.55 },
+        { "itemId": "dan_hoi_huyet", "chance": 0.75 }
+      ]
+    },
+    {
+      "c": 17,
+      "r": 15,
+      "t": "monster",
+      "k": "sub_boss",
+      "drops": [
+        { "itemId": "mat_tich_cuu_thien_loi_kiem", "chance": 0.7 },
+        { "itemId": "kiem_huyet_long", "chance": 0.4 }
+      ]
+    }
+  ]
+}

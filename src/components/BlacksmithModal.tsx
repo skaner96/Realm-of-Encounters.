@@ -26,6 +26,9 @@ import {
   MAX_ENHANCE_LEVEL,
 } from '../chibi/forge.ts';
 import { RARITY_INFO } from '../chibi/skills.ts';
+
+const getRarityInfo = (rarity: unknown) =>
+  RARITY_INFO[rarity as keyof typeof RARITY_INFO] ?? RARITY_INFO.common;
 import type {
   BoneMaterials,
   BoneMaterialType,
@@ -769,7 +772,7 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = ({
                       }`}
                       style={
                         craftPreview && !craftPreview.redGlow
-                          ? { borderColor: RARITY_INFO[craftPreview.rarity].color }
+                          ? { borderColor: getRarityInfo(craftPreview.rarity).color }
                           : undefined
                       }
                     >
@@ -786,8 +789,8 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = ({
                         style={
                           craftPreview && !craftPreview.redGlow
                             ? {
-                                borderColor: RARITY_INFO[craftPreview.rarity].color,
-                                backgroundColor: RARITY_INFO[craftPreview.rarity].bg,
+                                borderColor: getRarityInfo(craftPreview.rarity).color,
+                                backgroundColor: getRarityInfo(craftPreview.rarity).bg,
                               }
                             : undefined
                         }
@@ -811,7 +814,7 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = ({
                             style={{
                               color: craftPreview.redGlow
                                 ? '#fca5a5'
-                                : RARITY_INFO[craftPreview.rarity].color,
+                                : getRarityInfo(craftPreview.rarity).color,
                             }}
                           >
                             {craftPreview.name}
@@ -929,7 +932,7 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = ({
                         <RecipeOrItemIcon
                           kind={activeEquip.item.icon}
                           boneColors={activeEquip.item.boneColors}
-                          accentColor={RARITY_INFO[activeEquip.item.rarity].color}
+                          accentColor={getRarityInfo(activeEquip.item.rarity).color}
                           className="w-11 h-11"
                         />
                       ) : (
@@ -961,7 +964,7 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = ({
                     <div className="w-full sm:w-[250px] flex flex-col gap-2">
                       <div
                         className="text-sm font-bold border-b border-[#8f6d3c]/40 pb-1 truncate"
-                        style={{ color: RARITY_INFO[activeEquip.item.rarity].color }}
+                        style={{ color: getRarityInfo(activeEquip.item.rarity).color }}
                       >
                         {activeEquip.item.name}
                       </div>
@@ -1100,7 +1103,7 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = ({
                           <RecipeOrItemIcon
                             kind={activeEquip.item.icon}
                             boneColors={activeEquip.item.boneColors}
-                            accentColor={RARITY_INFO[activeEquip.item.rarity].color}
+                            accentColor={getRarityInfo(activeEquip.item.rarity).color}
                             className="w-10 h-10"
                           />
                           {(activeEquip.item.enhanceLevel ?? 0) > 0 && (
@@ -1159,7 +1162,7 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = ({
                     <div className="flex items-center gap-2 text-xs">
                       <span
                         className="font-bold truncate max-w-[150px]"
-                        style={{ color: RARITY_INFO[activeEquip.item.rarity].color }}
+                        style={{ color: getRarityInfo(activeEquip.item.rarity).color }}
                       >
                         {activeEquip.item.name}
                       </span>
@@ -1499,13 +1502,13 @@ function EquipmentPickerStrip({
               <RecipeOrItemIcon
                 kind={ref.item.icon}
                 boneColors={ref.item.boneColors}
-                accentColor={RARITY_INFO[ref.item.rarity].color}
+                accentColor={getRarityInfo(ref.item.rarity).color}
                 className="w-5 h-5 shrink-0"
               />
               <div className="min-w-0 flex-1">
                 <div
                   className="text-[11px] font-semibold truncate"
-                  style={{ color: RARITY_INFO[ref.item.rarity].color }}
+                  style={{ color: getRarityInfo(ref.item.rarity).color }}
                 >
                   {enh > 0 ? `+${enh} ` : ''}
                   {ref.item.name}

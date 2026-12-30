@@ -8,9 +8,25 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase.ts';
+import {
+  DEFAULT_APPEARANCE_FEMALE,
+  DEFAULT_APPEARANCE_MALE,
+} from '../chibi/types.ts';
+import {
+  CURRENT_PROFILE_SCHEMA_VERSION,
+  CURRENT_SAVE_SCHEMA_VERSION,
+  LOCAL_PENDING_SAVE_PREFIX,
+  LOCAL_PROFILE_CACHE_PREFIX,
+  safeLocalStorageSet,
+  sanitizeLightweightUrl,
+} from '../utils/localStorageGuard.ts';
 import type {
   BoneMaterials,
   BoneMaterialType,
+  CharacterAppearance,
+  CharacterGender,
+  CharacterProfession,
+  CharacterProfile,
   EquipSlotKey,
   EquipmentItem,
   EquippedSlot,
@@ -57,6 +73,7 @@ export interface PlayerSaveData {
     baseSpd: number;
     statPoints: number;
     allocatedStats: Record<StatKey, number>;
+    profession?: CharacterProfession;
   };
   progress: {
     kills: number;
@@ -71,6 +88,17 @@ export interface PlayerSaveData {
   slots: (EquippedSlot | null)[];
   bag: OwnedSkill[];
   minions: SavedMinion[];
+  conqueredMaps?: {
+    graveyard: boolean;
+  };
+  graveyardQuest?: {
+    killedIds: number[];
+    subBossDefeated: boolean;
+    bossDefeated: boolean;
+    victoryCutsceneDone?: boolean;
+    constructionCutsceneDone?: boolean;
+    fogBits?: string;
+  };
 }
 
 const VALID_SKILL_IDS = new Set<SkillId>([
@@ -104,7 +132,10 @@ const MAX_SLOTS = 5;
 const MAX_SKILL_BAG = 40;
 const MAX_MINIONS = 20;
 
+export const DEV_DISABLE_CLOUD_SAVE = true;
+
 const saveDocExistsCache = new Map<string, boolean>();
+const saveQueueByUid = new Map<string, Promise<void>>();
 
 function clampInt(val: unknown, min: number, max: number, fallback = 0): number {
   const n = typeof val === 'number' && Number.isFinite(val) ? Math.floor(val) : fallback;
@@ -121,15 +152,33 @@ function truncStr(val: unknown, maxLen: number, fallback = ''): string {
   return val.slice(0, maxLen);
 }
 
+const VALID_EQUIP_SLOT_SET = new Set<EquipSlotKey>(EQUIP_SLOT_KEYS);
+const VALID_GEM_SET = new Set<GemType>(GEM_KEYS);
+const VALID_BONE_SET = new Set<BoneMaterialType>(['white', 'blue', 'gold', 'red']);
+
+function sanitizeRarity(val: unknown): OwnedSkill['rarity'] {
+  return val === 'rare' || val === 'epic' || val === 'mythic' ? val : 'common';
+}
+
+function sanitizeProfession(val: unknown): CharacterProfession {
+  return val === 'farmer' ? 'farmer' : val === 'blacksmith' ? 'blacksmith' : 'adventurer';
+}
+
+function isValidSkillId(val: unknown): val is SkillId {
+  if (typeof val !== 'string') return false;
+  if (VALID_SKILL_IDS.has(val)) return true;
+  return /^[a-zA-Z0-9_-]{1,80}$/.test(val);
+}
+
 function sanitizeOwnedSkill(raw: OwnedSkill | null | undefined): OwnedSkill | null {
   if (!raw || typeof raw !== 'object') return null;
-  if (!VALID_SKILL_IDS.has(raw.skillId)) return null;
+  if (!isValidSkillId(raw.skillId)) return null;
   const uid = truncStr(raw.uid, 80);
   if (!uid) return null;
   return {
     uid,
     skillId: raw.skillId,
-    rarity: raw.rarity,
+    rarity: sanitizeRarity(raw.rarity),
     level: clampInt(raw.level, 1, 99, 1),
     bonusDmgPct: clampNum(raw.bonusDmgPct, 0, 1000, 0),
   };
@@ -139,27 +188,41 @@ function sanitizeEquipmentItem(raw: EquipmentItem | null | undefined): Equipment
   if (!raw || typeof raw !== 'object') return null;
   const uid = truncStr(raw.uid, 80);
   if (!uid) return null;
+  if (!VALID_EQUIP_SLOT_SET.has(raw.slot)) return null;
 
   const clean: EquipmentItem = {
     uid,
     slot: raw.slot,
     name: truncStr(raw.name, 80, 'Trang bị'),
-    rarity: raw.rarity,
+    rarity: sanitizeRarity(raw.rarity),
     statLabel: truncStr(raw.statLabel, 160, ''),
-    icon: raw.icon,
+    icon: truncStr(raw.icon, 24, 'sword') as EquipmentItem['icon'],
     visualId: truncStr(raw.visualId, 64, 'default'),
     primaryColor: truncStr(raw.primaryColor, 24, '#cbd5e1'),
     accentColor: truncStr(raw.accentColor, 24, '#94a3b8'),
   };
 
+  if (typeof raw.catalogItemId === 'string') clean.catalogItemId = truncStr(raw.catalogItemId, 80);
+  const safeImage = sanitizeLightweightUrl(raw.image, 256);
+  if (safeImage) clean.image = safeImage;
+  if (typeof raw.description === 'string') clean.description = truncStr(raw.description, 400);
+  if (typeof raw.dropVfx === 'string') clean.dropVfx = truncStr(raw.dropVfx, 400);
+  if (typeof raw.itemType === 'string') clean.itemType = truncStr(raw.itemType, 40);
+  if (typeof raw.isSkillBook === 'boolean') clean.isSkillBook = raw.isSkillBook;
+  if (isValidSkillId(raw.teachesSkillId)) clean.teachesSkillId = raw.teachesSkillId;
+  if (typeof raw.isConsumable === 'boolean') clean.isConsumable = raw.isConsumable;
+  if (typeof raw.healHp === 'number') clean.healHp = clampNum(raw.healHp, 0, 100000);
+  if (typeof raw.healMp === 'number') clean.healMp = clampNum(raw.healMp, 0, 100000);
   if (raw.handedness === '1h' || raw.handedness === '2h') clean.handedness = raw.handedness;
   if (typeof raw.weaponKind === 'string') clean.weaponKind = truncStr(raw.weaponKind, 24) as EquipmentItem['weaponKind'];
-  if (typeof raw.bookTier === 'string') clean.bookTier = truncStr(raw.bookTier, 12) as BoneMaterialType;
+  if (VALID_BONE_SET.has(raw.bookTier as BoneMaterialType)) clean.bookTier = raw.bookTier;
   if (Array.isArray(raw.inscribedSkills)) {
     clean.inscribedSkills = raw.inscribedSkills.slice(0, 2).map((s) => sanitizeOwnedSkill(s));
   }
   if (Array.isArray(raw.boneColors)) {
-    clean.boneColors = raw.boneColors.slice(0, 25);
+    clean.boneColors = raw.boneColors
+      .filter((c): c is BoneMaterialType => VALID_BONE_SET.has(c))
+      .slice(0, 25);
   }
   if (typeof raw.redGlow === 'boolean') clean.redGlow = raw.redGlow;
   if (typeof raw.bonusHp === 'number') clean.bonusHp = clampNum(raw.bonusHp, 0, 100000);
@@ -170,7 +233,9 @@ function sanitizeEquipmentItem(raw: EquipmentItem | null | undefined): Equipment
   if (typeof raw.bonusSpd === 'number') clean.bonusSpd = clampNum(raw.bonusSpd, -1000, 5000);
   if (typeof raw.enhanceLevel === 'number') clean.enhanceLevel = clampInt(raw.enhanceLevel, 0, 20);
   if (Array.isArray(raw.socketedGems)) {
-    clean.socketedGems = raw.socketedGems.slice(0, 6).map((g) => g ?? null);
+    clean.socketedGems = raw.socketedGems
+      .slice(0, 6)
+      .map((g) => (g && VALID_GEM_SET.has(g) ? g : null));
   }
 
   return clean;
@@ -187,28 +252,36 @@ function sanitizeSlot(raw: EquippedSlot | null | undefined): EquippedSlot | null
   };
 }
 
-function sanitizeMinion(raw: SavedMinion): SavedMinion {
+function sanitizeMinion(raw: unknown): SavedMinion | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<SavedMinion>;
+  const tier: MonsterTier =
+    r.tier === 'elite' || r.tier === 'sub_boss' || r.tier === 'boss' ? r.tier : 'normal';
+  const kind: MonsterKind = r.kind === 'captain' ? 'captain' : 'raider';
+  const maxHp = clampNum(r.maxHp, 1, 10000000, 100);
   return {
-    id: clampInt(raw.id, 1, 999999999, 1),
-    tier: raw.tier,
-    kind: raw.kind,
-    name: truncStr(raw.name, 64, 'Ma Xương'),
-    hp: clampNum(raw.hp, 1, 10000000, 100),
-    maxHp: clampNum(raw.maxHp, 1, 10000000, 100),
-    radius: clampNum(raw.radius, 4, 120, 16),
-    speed: clampNum(raw.speed, 10, 1000, 140),
-    damage: clampNum(raw.damage, 0, 1000000, 10),
-    attackRange: clampNum(raw.attackRange, 10, 500, 60),
-    scale: clampNum(raw.scale, 0.3, 5, 1),
-    tint: truncStr(raw.tint, 24, '#e2e8f0'),
-    soulCost: clampInt(raw.soulCost, 1, 10, 1),
-    skills: Array.isArray(raw.skills)
-      ? raw.skills.slice(0, 8).map((s) => truncStr(s, 48))
+    id: clampInt(r.id, 1, 999999999, 1),
+    tier,
+    kind,
+    name: truncStr(r.name, 64, 'Ma Xương'),
+    hp: clampNum(r.hp, 1, maxHp, maxHp),
+    maxHp,
+    radius: clampNum(r.radius, 4, 120, 16),
+    speed: clampNum(r.speed, 10, 1000, 140),
+    damage: clampNum(r.damage, 0, 1000000, 10),
+    attackRange: clampNum(r.attackRange, 10, 500, 60),
+    scale: clampNum(r.scale, 0.3, 5, 1),
+    tint: truncStr(r.tint, 40, '#e2e8f0'),
+    soulCost: clampInt(r.soulCost, 1, 10, 1),
+    skills: Array.isArray(r.skills)
+      ? r.skills.slice(0, 8).map((s) => truncStr(s, 48))
       : [],
   };
 }
 
-export function sanitizePlayerSave(raw: PlayerSaveData): PlayerSaveData {
+export function sanitizePlayerSave(rawInput: PlayerSaveData | unknown): PlayerSaveData {
+  const raw: Partial<PlayerSaveData> =
+    rawInput && typeof rawInput === 'object' ? (rawInput as Partial<PlayerSaveData>) : {};
   const allocatedStats: Record<StatKey, number> = {
     hp: 0,
     mp: 0,
@@ -273,6 +346,7 @@ export function sanitizePlayerSave(raw: PlayerSaveData): PlayerSaveData {
     for (const m of raw.minions) {
       if (minions.length >= MAX_MINIONS) break;
       const clean = sanitizeMinion(m);
+      if (!clean) continue;
       if (soulTotal + clean.soulCost > 20) continue;
       soulTotal += clean.soulCost;
       minions.push(clean);
@@ -295,11 +369,19 @@ export function sanitizePlayerSave(raw: PlayerSaveData): PlayerSaveData {
       baseSpd: clampNum(raw.character?.baseSpd, 10, 10000, 320),
       statPoints: clampInt(raw.character?.statPoints, 0, 99999, 0),
       allocatedStats,
+      profession: sanitizeProfession(raw.character?.profession),
     },
     progress: {
       kills: clampInt(raw.progress?.kills, 0, 10000000, 0),
       dropsCollected: clampInt(raw.progress?.dropsCollected, 0, 10000000, 0),
-      zone: raw.progress?.zone === 'graveyard' ? 'graveyard' : 'citadel',
+      zone:
+        raw.progress?.zone === 'graveyard'
+          ? 'graveyard'
+          : raw.progress?.zone === 'farm'
+            ? 'farm'
+            : raw.progress?.zone === 'smithy'
+              ? 'smithy'
+              : 'citadel',
       matchElapsed: clampNum(raw.progress?.matchElapsed, 0, 100000000, 0),
     },
     boneMaterials: {
@@ -320,6 +402,37 @@ export function sanitizePlayerSave(raw: PlayerSaveData): PlayerSaveData {
     slots,
     bag,
     minions,
+    conqueredMaps: raw.conqueredMaps
+      ? { graveyard: Boolean(raw.conqueredMaps.graveyard) }
+      : { graveyard: false },
+    graveyardQuest: raw.graveyardQuest
+      ? {
+          killedIds: Array.isArray(raw.graveyardQuest.killedIds)
+            ? Array.from(
+                new Set(
+                  raw.graveyardQuest.killedIds
+                    .map((id) => Math.floor(Number(id)))
+                    .filter((id) => Number.isFinite(id) && id >= 1 && id <= 100)
+                )
+              ).slice(0, 120)
+            : [],
+          subBossDefeated: Boolean(raw.graveyardQuest.subBossDefeated),
+          bossDefeated: Boolean(raw.graveyardQuest.bossDefeated),
+          victoryCutsceneDone: Boolean(raw.graveyardQuest.victoryCutsceneDone),
+          constructionCutsceneDone: Boolean(raw.graveyardQuest.constructionCutsceneDone),
+          fogBits:
+            typeof raw.graveyardQuest.fogBits === 'string'
+              ? raw.graveyardQuest.fogBits.replace(/[^0-9a-fA-F]/g, '').slice(0, 300)
+              : '',
+        }
+      : {
+          killedIds: [],
+          subBossDefeated: false,
+          bossDefeated: false,
+          victoryCutsceneDone: false,
+          constructionCutsceneDone: false,
+          fogBits: '',
+        },
   };
 }
 
@@ -329,6 +442,7 @@ export function computeSaveSignature(save: PlayerSaveData): string {
     lvl: clean.character.level,
     xp: Math.floor(clean.character.xp),
     sp: clean.character.statPoints,
+    prof: clean.character.profession ?? 'adventurer',
     alloc: clean.character.allocatedStats,
     kills: clean.progress.kills,
     drops: clean.progress.dropsCollected,
@@ -340,13 +454,82 @@ export function computeSaveSignature(save: PlayerSaveData): string {
     slots: clean.slots.map((s) => (s ? s.skill : null)),
     bag: clean.bag,
     minions: clean.minions.map((m) => [m.id, m.tier, m.soulCost, Math.floor(m.hp)]),
+    cm: clean.conqueredMaps,
+    gq: clean.graveyardQuest
+      ? {
+          k: clean.graveyardQuest.killedIds.length,
+          sb: clean.graveyardQuest.subBossDefeated,
+          b: clean.graveyardQuest.bossDefeated,
+          vc: Boolean(clean.graveyardQuest.victoryCutsceneDone),
+          cc: Boolean(clean.graveyardQuest.constructionCutsceneDone),
+          fb: clean.graveyardQuest.fogBits ?? '',
+        }
+      : null,
   });
 }
 
-export async function ensureUserProfile(user: User): Promise<void> {
+export function sanitizeAppearance(
+  raw: unknown,
+  gender: CharacterGender
+): CharacterAppearance {
+  const fallback = gender === 'female' ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE;
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const obj = raw as Record<string, unknown>;
+  const hairStyle =
+    obj.hairStyle === 'classic' ||
+    obj.hairStyle === 'ponytail' ||
+    obj.hairStyle === 'long' ||
+    obj.hairStyle === 'spiky' ||
+    obj.hairStyle === 'bun'
+      ? obj.hairStyle
+      : fallback.hairStyle;
+  const hairColor = truncStr(obj.hairColor, 32, fallback.hairColor);
+  const faceStyle =
+    obj.faceStyle === 'resolute' ||
+    obj.faceStyle === 'calm' ||
+    obj.faceStyle === 'sharp' ||
+    obj.faceStyle === 'mystic' ||
+    obj.faceStyle === 'fierce'
+      ? obj.faceStyle
+      : fallback.faceStyle;
+  const outfitStyle =
+    obj.outfitStyle === 'novice' ||
+    obj.outfitStyle === 'wanderer' ||
+    obj.outfitStyle === 'ronin' ||
+    obj.outfitStyle === 'hunter' ||
+    obj.outfitStyle === 'noble'
+      ? obj.outfitStyle
+      : fallback.outfitStyle;
+  const outfitColor = truncStr(obj.outfitColor, 32, fallback.outfitColor);
+  return { hairStyle, hairColor, faceStyle, outfitStyle, outfitColor };
+}
+
+export function sanitizeCharacterName(raw: string): string {
+  return raw
+    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 20);
+}
+
+export async function ensureUserProfile(user: User): Promise<CharacterProfile | null> {
   const uid = user.uid;
+  const cached = readLocalCharacterProfile(uid);
+  if (DEV_DISABLE_CLOUD_SAVE) {
+    if (cached) return cached;
+    const defaultProfile: CharacterProfile = {
+      characterName: sanitizeCharacterName(user.displayName || 'Hiệp Sĩ'),
+      gender: 'male',
+      appearance: { ...DEFAULT_APPEARANCE_MALE },
+      profession: 'adventurer',
+    };
+    cacheLocalCharacterProfile(uid, defaultProfile);
+    return defaultProfile;
+  }
+
   const displayName = truncStr(user.displayName || 'Người chơi', MAX_DISPLAY_NAME_LEN);
-  const photoURL = truncStr(user.photoURL || '', MAX_PHOTO_URL_LEN);
+  const photoURL = sanitizeLightweightUrl(user.photoURL, MAX_PHOTO_URL_LEN) ?? '';
+  let charProfile: CharacterProfile | null = null;
 
   // 1. Non-PII profile document (/users/{uid})
   const profilePath = `users/${uid}`;
@@ -372,6 +555,19 @@ export async function ensureUserProfile(user: User): Promise<void> {
       handleFirestoreError(error, OperationType.CREATE, profilePath);
     }
   } else {
+    const existingData = profileSnap.data() as Record<string, unknown>;
+    if (
+      typeof existingData.characterName === 'string' &&
+      existingData.characterName.trim().length >= 2 &&
+      (existingData.gender === 'male' || existingData.gender === 'female')
+    ) {
+      charProfile = {
+        characterName: sanitizeCharacterName(existingData.characterName),
+        gender: existingData.gender,
+        appearance: sanitizeAppearance(existingData.appearance, existingData.gender),
+        profession: sanitizeProfession(existingData.profession),
+      };
+    }
     try {
       await updateDoc(profileRef, {
         displayName,
@@ -420,9 +616,205 @@ export async function ensureUserProfile(user: User): Promise<void> {
       }
     }
   }
+  return charProfile;
 }
 
-export async function loadCloudSave(uid: string): Promise<PlayerSaveData | null> {
+export async function saveCharacterProfile(
+  uid: string,
+  characterName: string,
+  gender: CharacterGender,
+  appearance?: CharacterAppearance,
+  profession: CharacterProfession = 'adventurer'
+): Promise<CharacterProfile> {
+  const cleanName = sanitizeCharacterName(characterName);
+  if (cleanName.length < 2) {
+    throw new Error('Tên nhân vật phải có từ 2 đến 20 ký tự.');
+  }
+  const cleanGender: CharacterGender = gender === 'female' ? 'female' : 'male';
+  const cleanApp = sanitizeAppearance(appearance, cleanGender);
+  const cleanProfession: CharacterProfession = sanitizeProfession(profession);
+  const profile: CharacterProfile = {
+    characterName: cleanName,
+    gender: cleanGender,
+    appearance: cleanApp,
+    profession: cleanProfession,
+  };
+  cacheLocalCharacterProfile(uid, profile);
+
+  if (DEV_DISABLE_CLOUD_SAVE) {
+    return profile;
+  }
+
+  const profilePath = `users/${uid}`;
+  const profileRef = doc(db, 'users', uid);
+  try {
+    await updateDoc(profileRef, {
+      characterName: cleanName,
+      gender: cleanGender,
+      appearance: cleanApp,
+      profession: cleanProfession,
+      updatedAt: serverTimestamp(),
+    });
+    return profile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, profilePath);
+  }
+}
+
+export interface CloudSaveWithMeta {
+  save: PlayerSaveData;
+  updatedAtMs: number;
+}
+
+export interface LocalPendingSaveRecord {
+  schemaVersion: number;
+  uid: string;
+  updatedAtMs: number;
+  pendingSync: boolean;
+  save: PlayerSaveData;
+}
+
+export function cacheLocalCharacterProfile(uid: string, profile: CharacterProfile): void {
+  if (typeof window === 'undefined' || !uid) return;
+  safeLocalStorageSet(`${LOCAL_PROFILE_CACHE_PREFIX}${uid}`, {
+    schemaVersion: CURRENT_PROFILE_SCHEMA_VERSION,
+    characterName: sanitizeCharacterName(profile.characterName),
+    gender: profile.gender === 'female' ? 'female' : 'male',
+    appearance: sanitizeAppearance(profile.appearance, profile.gender),
+    profession: sanitizeProfession(profile.profession),
+  });
+}
+
+export function readLocalCharacterProfile(uid: string): CharacterProfile | null {
+  if (typeof window === 'undefined' || !uid) return null;
+  const key = `${LOCAL_PROFILE_CACHE_PREFIX}${uid}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as (Partial<CharacterProfile> & { schemaVersion?: number }) | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      (parsed.schemaVersion !== undefined && parsed.schemaVersion !== CURRENT_PROFILE_SCHEMA_VERSION)
+    ) {
+      try {
+        window.localStorage.removeItem(key);
+      } catch {
+        // ignore
+      }
+      return null;
+    }
+    const gender: CharacterGender = parsed.gender === 'female' ? 'female' : 'male';
+    const name = sanitizeCharacterName(parsed.characterName ?? '');
+    if (name.length < 2) {
+      try {
+        window.localStorage.removeItem(key);
+      } catch {
+        // ignore
+      }
+      return null;
+    }
+    return {
+      characterName: name,
+      gender,
+      appearance: sanitizeAppearance(parsed.appearance, gender),
+      profession: sanitizeProfession(parsed.profession),
+    };
+  } catch {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+}
+
+export function writeLocalPendingSave(
+  uid: string,
+  rawSave: PlayerSaveData,
+  pendingSync: boolean
+): void {
+  if (typeof window === 'undefined' || !uid) return;
+  const clean = sanitizePlayerSave(rawSave);
+  const record: LocalPendingSaveRecord = {
+    schemaVersion: CURRENT_SAVE_SCHEMA_VERSION,
+    uid,
+    updatedAtMs: Date.now(),
+    pendingSync,
+    save: clean,
+  };
+  safeLocalStorageSet(`${LOCAL_PENDING_SAVE_PREFIX}${uid}`, record);
+}
+
+export function readLocalPendingSave(uid: string): LocalPendingSaveRecord | null {
+  if (typeof window === 'undefined' || !uid) return null;
+  try {
+    const raw = window.localStorage.getItem(`${LOCAL_PENDING_SAVE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalPendingSaveRecord> | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.uid !== uid ||
+      !parsed.save ||
+      typeof parsed.save !== 'object' ||
+      (parsed.schemaVersion !== undefined && parsed.schemaVersion !== CURRENT_SAVE_SCHEMA_VERSION) ||
+      parsed.save.schemaVersion !== CURRENT_SAVE_SCHEMA_VERSION
+    ) {
+      clearLocalPendingSave(uid);
+      return null;
+    }
+    return {
+      schemaVersion: CURRENT_SAVE_SCHEMA_VERSION,
+      uid,
+      updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : 0,
+      pendingSync: Boolean(parsed.pendingSync),
+      save: sanitizePlayerSave(parsed.save),
+    };
+  } catch {
+    clearLocalPendingSave(uid);
+    return null;
+  }
+}
+
+export function markLocalSaveSynced(uid: string): void {
+  const existing = readLocalPendingSave(uid);
+  if (!existing) return;
+  writeLocalPendingSave(uid, existing.save, false);
+}
+
+export function clearLocalPendingSave(uid: string): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.removeItem(`${LOCAL_PENDING_SAVE_PREFIX}${uid}`);
+  } catch {
+    // ignore
+  }
+}
+
+export function scoreSaveProgress(save: PlayerSaveData): number {
+  return (
+    save.character.level * 1_000_000 +
+    Math.floor(save.character.xp) * 100 +
+    save.progress.kills * 25 +
+    save.progress.dropsCollected * 10 +
+    Math.floor(save.progress.matchElapsed)
+  );
+}
+
+export async function loadCloudSaveWithMeta(uid: string): Promise<CloudSaveWithMeta | null> {
+  if (DEV_DISABLE_CLOUD_SAVE) {
+    const local = readLocalPendingSave(uid);
+    if (local?.save) {
+      return {
+        save: local.save,
+        updatedAtMs: local.updatedAtMs,
+      };
+    }
+    return null;
+  }
+
   const savePath = `users/${uid}/saves/main`;
   const saveRef = doc(db, 'users', uid, 'saves', 'main');
   try {
@@ -432,14 +824,46 @@ export async function loadCloudSave(uid: string): Promise<PlayerSaveData | null>
       return null;
     }
     saveDocExistsCache.set(uid, true);
-    const data = snap.data() as PlayerSaveData;
-    return sanitizePlayerSave(data);
+    const data = snap.data() as PlayerSaveData & { updatedAt?: { toMillis?: () => number } };
+    const updatedAtMs =
+      data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+        ? data.updatedAt.toMillis()
+        : 0;
+    return {
+      save: sanitizePlayerSave(data),
+      updatedAtMs,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, savePath);
   }
 }
 
+export async function loadCloudSave(uid: string): Promise<PlayerSaveData | null> {
+  const res = await loadCloudSaveWithMeta(uid);
+  return res ? res.save : null;
+}
+
 export async function saveCloudData(uid: string, rawSave: PlayerSaveData): Promise<void> {
+  if (DEV_DISABLE_CLOUD_SAVE) {
+    writeLocalPendingSave(uid, rawSave, false);
+    return;
+  }
+
+  const prev = saveQueueByUid.get(uid) ?? Promise.resolve();
+  const run = prev
+    .catch(() => {})
+    .then(() => saveCloudDataInner(uid, rawSave));
+  saveQueueByUid.set(uid, run);
+  try {
+    await run;
+  } finally {
+    if (saveQueueByUid.get(uid) === run) {
+      saveQueueByUid.delete(uid);
+    }
+  }
+}
+
+async function saveCloudDataInner(uid: string, rawSave: PlayerSaveData): Promise<void> {
   const clean = sanitizePlayerSave(rawSave);
   const savePath = `users/${uid}/saves/main`;
   const saveRef = doc(db, 'users', uid, 'saves', 'main');
@@ -455,40 +879,82 @@ export async function saveCloudData(uid: string, rawSave: PlayerSaveData): Promi
     }
   }
 
+  const payload: Record<string, unknown> = {
+    schemaVersion: clean.schemaVersion,
+    character: clean.character,
+    progress: clean.progress,
+    boneMaterials: clean.boneMaterials,
+    forgeResources: clean.forgeResources,
+    equippedGear: clean.equippedGear,
+    equipBag: clean.equipBag,
+    slots: clean.slots,
+    bag: clean.bag,
+    minions: clean.minions,
+    conqueredMaps: clean.conqueredMaps,
+    graveyardQuest: clean.graveyardQuest,
+    updatedAt: serverTimestamp(),
+  };
+
   if (!exists) {
     try {
       await setDoc(saveRef, {
         uid,
-        ...clean,
+        ...payload,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
       saveDocExistsCache.set(uid, true);
     } catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (code === 'permission-denied') {
+        let alreadyExists = false;
+        try {
+          const checkSnap = await getDoc(saveRef);
+          alreadyExists = checkSnap.exists();
+        } catch {
+          alreadyExists = false;
+        }
+        if (alreadyExists) {
+          saveDocExistsCache.set(uid, true);
+          try {
+            await updateDoc(saveRef, payload);
+            return;
+          } catch (updateErr) {
+            handleFirestoreError(updateErr, OperationType.UPDATE, savePath);
+          }
+        }
+      }
       handleFirestoreError(error, OperationType.CREATE, savePath);
     }
   } else {
     try {
-      await updateDoc(saveRef, {
-        schemaVersion: clean.schemaVersion,
-        character: clean.character,
-        progress: clean.progress,
-        boneMaterials: clean.boneMaterials,
-        forgeResources: clean.forgeResources,
-        equippedGear: clean.equippedGear,
-        equipBag: clean.equipBag,
-        slots: clean.slots,
-        bag: clean.bag,
-        minions: clean.minions,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(saveRef, payload);
     } catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (code === 'not-found') {
+        saveDocExistsCache.set(uid, false);
+        try {
+          await setDoc(saveRef, {
+            uid,
+            ...payload,
+            createdAt: serverTimestamp(),
+          });
+          saveDocExistsCache.set(uid, true);
+          return;
+        } catch (createErr) {
+          handleFirestoreError(createErr, OperationType.CREATE, savePath);
+        }
+      }
       handleFirestoreError(error, OperationType.UPDATE, savePath);
     }
   }
 }
 
 export async function deleteCloudSave(uid: string): Promise<void> {
+  clearLocalPendingSave(uid);
+  if (DEV_DISABLE_CLOUD_SAVE) {
+    saveDocExistsCache.set(uid, false);
+    return;
+  }
   const savePath = `users/${uid}/saves/main`;
   const saveRef = doc(db, 'users', uid, 'saves', 'main');
   try {

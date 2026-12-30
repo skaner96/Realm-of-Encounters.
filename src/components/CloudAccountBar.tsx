@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Cloud, CloudOff, Download, Loader2, LogIn, LogOut, Save, Trash2, X } from 'lucide-react';
+import { Cloud, CloudOff, Download, Loader2, LogIn, LogOut, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
+import { DEV_DISABLE_CLOUD_SAVE } from '../services/cloudSave.ts';
 
 interface CloudAccountBarProps {
   variant: 'title' | 'hud';
@@ -30,6 +31,7 @@ export const CloudAccountBar: React.FC<CloudAccountBarProps> = ({
     syncStatus,
     lastSavedAt,
     cloudError,
+    quotaLimited,
     signInWithGoogle,
     signOutAccount,
     clearError,
@@ -60,11 +62,19 @@ export const CloudAccountBar: React.FC<CloudAccountBarProps> = ({
   }, [notice]);
 
   const handleSave = async () => {
+    if (DEV_DISABLE_CLOUD_SAVE) {
+      setNotice('Chế độ thử nghiệm: Đã tắt lưu đám mây (Dữ liệu tạm trong RAM).');
+      return;
+    }
     const ok = await onManualSave();
     setNotice(ok ? 'Đã lưu dữ liệu lên đám mây.' : 'Không thể lưu lúc này.');
   };
 
   const handleLoad = async () => {
+    if (DEV_DISABLE_CLOUD_SAVE) {
+      setNotice('Chế độ thử nghiệm: Đã tắt nạp đám mây.');
+      return;
+    }
     const ok = await onManualLoad();
     setNotice(ok ? 'Đã tải dữ liệu từ đám mây.' : 'Chưa có bản lưu trên đám mây.');
   };
@@ -73,7 +83,7 @@ export const CloudAccountBar: React.FC<CloudAccountBarProps> = ({
     if (!onDeleteSave) return;
     const ok = await onDeleteSave();
     setConfirmDelete(false);
-    setNotice(ok ? 'Đã xóa vĩnh viễn bản lưu đám mây.' : 'Không thể xóa bản lưu lúc này.');
+    setNotice(ok ? 'Đã xóa bản lưu.' : 'Không thể xóa bản lưu lúc này.');
   };
 
   if (variant === 'title') {
@@ -88,7 +98,7 @@ export const CloudAccountBar: React.FC<CloudAccountBarProps> = ({
           className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#1b242d]/90 px-4 text-sm font-medium text-slate-100 hover:bg-[#24303c] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
         >
           <LogIn className="w-4 h-4 text-sky-300 shrink-0" />
-          <span>Đăng nhập Google</span>
+          <span>Đăng nhập Google (Tùy chọn)</span>
         </button>
       );
     }
@@ -109,12 +119,16 @@ export const CloudAccountBar: React.FC<CloudAccountBarProps> = ({
           <span className="max-w-[130px] truncate font-semibold text-slate-100">
             {user.displayName || 'Tài khoản Google'}
           </span>
-          <span className="text-[10px] text-sky-300">
-            {syncStatus === 'loading'
-              ? 'Đang tải bản lưu...'
-              : syncStatus === 'saving'
-                ? 'Đang đồng bộ...'
-                : 'Đã kết nối đám mây'}
+          <span className={`text-[10px] ${DEV_DISABLE_CLOUD_SAVE ? 'text-amber-300' : quotaLimited || syncStatus === 'offline' ? 'text-amber-300' : 'text-sky-300'}`}>
+            {DEV_DISABLE_CLOUD_SAVE
+              ? 'Chế độ thử nghiệm (Session only)'
+              : syncStatus === 'loading'
+                ? 'Đang tải bản lưu...'
+                : syncStatus === 'saving'
+                  ? 'Đang đồng bộ...'
+                  : quotaLimited || syncStatus === 'offline'
+                    ? 'Đang ngoại tuyến - Không thể lưu lên đám mây'
+                    : 'Đã kết nối đám mây'}
           </span>
         </div>
         <button
@@ -216,14 +230,28 @@ export const CloudAccountBar: React.FC<CloudAccountBarProps> = ({
                     {user.displayName || 'Người chơi'}
                   </div>
                   <div className="text-[10px] text-slate-400 tabular-nums">
-                    {syncStatus === 'saving'
-                      ? 'Đang lưu...'
-                      : syncStatus === 'loading'
-                        ? 'Đang tải...'
-                        : `Lưu gần nhất: ${formatSavedTime(lastSavedAt)}`}
+                    {DEV_DISABLE_CLOUD_SAVE
+                      ? 'Chế độ thử nghiệm (Tắt lưu đám mây)'
+                      : syncStatus === 'saving'
+                        ? 'Đang lưu...'
+                        : syncStatus === 'loading'
+                          ? 'Đang tải...'
+                          : quotaLimited
+                            ? 'Đang ngoại tuyến - Không thể lưu lên đám mây'
+                            : `Lưu gần nhất: ${formatSavedTime(lastSavedAt)}`}
                   </div>
                 </div>
               </div>
+
+              {DEV_DISABLE_CLOUD_SAVE ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-200">
+                  Đang bật Chế độ Thử Nghiệm — Tiến trình chỉ lưu tạm trong phiên chơi (RAM), không gửi lên Firestore.
+                </div>
+              ) : quotaLimited ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-200">
+                  Đang ngoại tuyến - Không thể lưu lên đám mây
+                </div>
+              ) : null}
 
               <div className="grid grid-cols-2 gap-2">
                 <button

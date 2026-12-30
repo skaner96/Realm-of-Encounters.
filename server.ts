@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { SharedWorldChannel } from './src/server/worldChannel.ts';
 import {
   BOARD_SIZE,
   calculateEloDelta,
@@ -701,12 +702,17 @@ app.get('/delete-account', (_req, res) => {
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
+const worldChannel = new SharedWorldChannel();
 
 server.on('upgrade', (req, socket, head) => {
   const pathname = (req.url || '/').split('?')[0];
   if (pathname === '/ws') {
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);
+    });
+  } else if (pathname === '/world-ws') {
+    worldChannel.wss.handleUpgrade(req, socket, head, (ws) => {
+      worldChannel.wss.emit('connection', ws, req);
     });
   }
 });
@@ -1105,7 +1111,12 @@ self.addEventListener('activate', (event) => {
       server: {
         middlewareMode: true,
         hmr: false,
-        ws: false,
+        watch: null,
+        allowedHosts: true,
+        ws: {
+          server,
+          path: '/__vite_ws',
+        },
       },
       appType: 'spa',
     });

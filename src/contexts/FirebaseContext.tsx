@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -7,13 +7,23 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider, isQuotaExceededError } from '../firebase.ts';
 import {
+  cacheLocalCharacterProfile,
+  clearLocalPendingSave,
   clearSaveExistsCache,
   deleteCloudSave,
+  DEV_DISABLE_CLOUD_SAVE,
   ensureUserProfile,
-  loadCloudSave,
+  loadCloudSaveWithMeta,
+  markLocalSaveSynced,
+  readLocalCharacterProfile,
+  readLocalPendingSave,
+  saveCharacterProfile,
   saveCloudData,
+  scoreSaveProgress,
+  writeLocalPendingSave,
   type PlayerSaveData,
 } from '../services/cloudSave.ts';
+import type { CharacterAppearance, CharacterGender, CharacterProfession, CharacterProfile } from '../chibi/types.ts';
 
 export type CloudSyncStatus = 'idle' | 'loading' | 'saving' | 'saved' | 'error' | 'offline';
 
@@ -21,11 +31,20 @@ interface FirebaseContextValue {
   authReady: boolean;
   profileReady: boolean;
   user: User | null;
+  characterProfile: CharacterProfile | null;
   syncStatus: CloudSyncStatus;
   lastSavedAt: Date | null;
   cloudError: string | null;
+  quotaLimited: boolean;
+  reportQuotaExceeded: () => void;
   signInWithGoogle: () => Promise<boolean>;
   signOutAccount: () => Promise<void>;
+  updateCharacterProfile: (
+    name: string,
+    gender: CharacterGender,
+    appearance?: CharacterAppearance,
+    profession?: CharacterProfession
+  ) => Promise<boolean>;
   fetchSave: () => Promise<PlayerSaveData | null>;
   pushSave: (data: PlayerSaveData) => Promise<boolean>;
   removeSave: () => Promise<boolean>;
@@ -38,9 +57,18 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [authReady, setAuthReady] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [characterProfile, setCharacterProfile] = useState<CharacterProfile | null>(null);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [quotaLimited, setQuotaLimited] = useState(false);
+  const serverProfileSyncedUidRef = useRef<string | null>(null);
+
+  const reportQuotaExceeded = useCallback(() => {
+    setQuotaLimited(true);
+    setSyncStatus('offline');
+    setCloudError(null);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -49,33 +77,47 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setCloudError(null);
       if (nextUser) {
         if (!nextUser.emailVerified) {
+          serverProfileSyncedUidRef.current = null;
           setUser(nextUser);
+          setCharacterProfile(null);
           setProfileReady(false);
           setSyncStatus('error');
           setCloudError('Tài khoản email chưa được xác minh để lưu đám mây.');
         } else {
           setProfileReady(false);
           try {
-            await ensureUserProfile(nextUser);
+            const loadedProfile = await ensureUserProfile(nextUser);
             if (!active || auth.currentUser?.uid !== nextUser.uid) return;
+            serverProfileSyncedUidRef.current = nextUser.uid;
             setUser(nextUser);
+            setCharacterProfile(loadedProfile);
             setProfileReady(true);
+            setQuotaLimited(false);
             setSyncStatus('idle');
           } catch (err) {
             if (!active || auth.currentUser?.uid !== nextUser.uid) return;
+            serverProfileSyncedUidRef.current = null;
             setUser(nextUser);
-            setProfileReady(false);
-            setSyncStatus('error');
-            setCloudError(
-              isQuotaExceededError(err)
-                ? 'Đã vượt hạn mức lưu trữ hôm nay. Thử lại vào ngày mai.'
-                : 'Không thể đồng bộ hồ sơ tài khoản.'
-            );
+            if (isQuotaExceededError(err)) {
+              setCharacterProfile(null);
+              setProfileReady(false);
+              setQuotaLimited(true);
+              setSyncStatus('offline');
+              setCloudError(null);
+            } else {
+              setCharacterProfile(null);
+              setProfileReady(false);
+              setSyncStatus('error');
+              setCloudError('Không thể đồng bộ hồ sơ tài khoản.');
+            }
           }
         }
       } else {
+        serverProfileSyncedUidRef.current = null;
         setUser(null);
+        setCharacterProfile(null);
         setProfileReady(false);
+        setQuotaLimited(false);
         clearSaveExistsCache();
         setSyncStatus('idle');
         setLastSavedAt(null);
@@ -118,8 +160,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const signOutAccount = useCallback(async () => {
     try {
       await signOut(auth);
+      serverProfileSyncedUidRef.current = null;
       clearSaveExistsCache();
+      setCharacterProfile(null);
       setProfileReady(false);
+      setQuotaLimited(false);
       setSyncStatus('idle');
       setLastSavedAt(null);
       setCloudError(null);
@@ -128,64 +173,165 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, []);
 
+  const updateCharacterProfile = useCallback(
+    async (
+      name: string,
+      gender: CharacterGender,
+      appearance?: CharacterAppearance,
+      profession: CharacterProfession = 'adventurer'
+    ): Promise<boolean> => {
+      const currentUser = auth.currentUser;
+      if (DEV_DISABLE_CLOUD_SAVE) {
+        const uid = currentUser?.uid || 'guest_dev';
+        const saved = await saveCharacterProfile(uid, name, gender, appearance, profession);
+        setCharacterProfile(saved);
+        setProfileReady(true);
+        setSyncStatus('idle');
+        return true;
+      }
+      if (!currentUser || !currentUser.emailVerified) return false;
+      setSyncStatus('saving');
+      setCloudError(null);
+      try {
+        if (!profileReady || serverProfileSyncedUidRef.current !== currentUser.uid) {
+          await ensureUserProfile(currentUser);
+          serverProfileSyncedUidRef.current = currentUser.uid;
+          setProfileReady(true);
+        }
+        const saved = await saveCharacterProfile(currentUser.uid, name, gender, appearance, profession);
+        setCharacterProfile(saved);
+        setQuotaLimited(false);
+        setSyncStatus('saved');
+        return true;
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          setQuotaLimited(true);
+          setSyncStatus('offline');
+          setCloudError(null);
+        } else {
+          setSyncStatus('error');
+          setCloudError(
+            err instanceof Error ? err.message : 'Không thể lưu thông tin nhân vật.'
+          );
+        }
+        return false;
+      }
+    },
+    [profileReady]
+  );
+
   const fetchSave = useCallback(async (): Promise<PlayerSaveData | null> => {
+    if (DEV_DISABLE_CLOUD_SAVE) {
+      setSyncStatus('idle');
+      return null;
+    }
     const currentUser = auth.currentUser;
     if (!currentUser || !currentUser.emailVerified) return null;
+
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setSyncStatus('offline');
       return null;
     }
+
     setSyncStatus('loading');
     setCloudError(null);
     try {
-      if (!profileReady) {
-        await ensureUserProfile(currentUser);
+      if (!profileReady || serverProfileSyncedUidRef.current !== currentUser.uid) {
+        const loaded = await ensureUserProfile(currentUser);
+        serverProfileSyncedUidRef.current = currentUser.uid;
+        if (loaded) {
+          setCharacterProfile(loaded);
+        }
         setProfileReady(true);
       }
-      const data = await loadCloudSave(currentUser.uid);
-      setSyncStatus(data ? 'saved' : 'idle');
-      return data;
+
+      const remoteMeta = await loadCloudSaveWithMeta(currentUser.uid);
+      setQuotaLimited(false);
+
+      if (remoteMeta) {
+        setSyncStatus('saved');
+        return remoteMeta.save;
+      }
+
+      setSyncStatus('idle');
+      return null;
     } catch (err) {
+      if (isQuotaExceededError(err)) {
+        setQuotaLimited(true);
+        setSyncStatus('offline');
+        setCloudError(null);
+        return null;
+      }
       setSyncStatus('error');
-      setCloudError(
-        isQuotaExceededError(err)
-          ? 'Đã vượt hạn mức đọc dữ liệu hôm nay.'
-          : 'Không thể tải dữ liệu lưu từ đám mây.'
-      );
+      setCloudError('Không thể tải dữ liệu lưu từ đám mây.');
       return null;
     }
   }, [profileReady]);
 
-  const pushSave = useCallback(async (data: PlayerSaveData): Promise<boolean> => {
-    const currentUser = auth.currentUser;
-    if (!currentUser || !currentUser.emailVerified) return false;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setSyncStatus('offline');
-      return false;
-    }
-    setSyncStatus('saving');
-    setCloudError(null);
-    try {
-      if (!profileReady) {
-        await ensureUserProfile(currentUser);
-        setProfileReady(true);
+  const pushSave = useCallback(
+    async (data: PlayerSaveData): Promise<boolean> => {
+      if (DEV_DISABLE_CLOUD_SAVE) {
+        const uid = auth.currentUser?.uid || 'guest_dev';
+        writeLocalPendingSave(uid, data, false);
+        setLastSavedAt(new Date());
+        setSyncStatus('idle');
+        return true;
       }
-      await saveCloudData(currentUser.uid, data);
-      setLastSavedAt(new Date());
-      setSyncStatus('saved');
-      return true;
-    } catch (err) {
-      setSyncStatus('error');
-      setCloudError(
-        isQuotaExceededError(err)
-          ? 'Đã vượt hạn mức ghi dữ liệu hôm nay.'
-          : 'Lưu lên đám mây thất bại.'
-      );
-      return false;
-    }
-  }, [profileReady]);
+
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.emailVerified) return false;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncStatus('offline');
+        setCloudError('Đang ngoại tuyến - Không thể lưu lên đám mây');
+        return false;
+      }
+      if (quotaLimited) {
+        setSyncStatus('offline');
+        setCloudError('Đang ngoại tuyến - Không thể lưu lên đám mây');
+        return false;
+      }
+
+      setSyncStatus('saving');
+      setCloudError(null);
+      try {
+        if (!profileReady || serverProfileSyncedUidRef.current !== currentUser.uid) {
+          const loaded = await ensureUserProfile(currentUser);
+          serverProfileSyncedUidRef.current = currentUser.uid;
+          if (loaded) {
+            setCharacterProfile(loaded);
+          }
+          setProfileReady(true);
+        }
+        await saveCloudData(currentUser.uid, data);
+        setQuotaLimited(false);
+        setLastSavedAt(new Date());
+        setSyncStatus('saved');
+        return true;
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          setQuotaLimited(true);
+          setSyncStatus('offline');
+          setCloudError('Đang ngoại tuyến - Không thể lưu lên đám mây');
+        } else {
+          setSyncStatus('error');
+          setCloudError('Lưu lên đám mây thất bại.');
+        }
+        return false;
+      }
+    },
+    [profileReady, quotaLimited]
+  );
 
   const removeSave = useCallback(async (): Promise<boolean> => {
+    if (DEV_DISABLE_CLOUD_SAVE) {
+      const uid = auth.currentUser?.uid || 'guest_dev';
+      clearLocalPendingSave(uid);
+      setLastSavedAt(null);
+      setSyncStatus('idle');
+      return true;
+    }
+
     const currentUser = auth.currentUser;
     if (!currentUser || !currentUser.emailVerified) return false;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -200,12 +346,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setSyncStatus('idle');
       return true;
     } catch (err) {
-      setSyncStatus('error');
-      setCloudError(
-        isQuotaExceededError(err)
-          ? 'Đã vượt hạn mức thao tác hôm nay.'
-          : 'Không thể xóa bản lưu đám mây lúc này.'
-      );
+      if (isQuotaExceededError(err)) {
+        setQuotaLimited(true);
+        setSyncStatus('offline');
+        setCloudError(null);
+      } else {
+        setSyncStatus('error');
+        setCloudError('Không thể xóa bản lưu đám mây lúc này.');
+      }
       return false;
     }
   }, []);
@@ -218,11 +366,15 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         authReady,
         profileReady,
         user,
+        characterProfile,
         syncStatus,
         lastSavedAt,
         cloudError,
+        quotaLimited,
+        reportQuotaExceeded,
         signInWithGoogle,
         signOutAccount,
+        updateCharacterProfile,
         fetchSave,
         pushSave,
         removeSave,

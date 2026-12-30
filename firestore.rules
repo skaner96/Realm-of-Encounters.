@@ -40,19 +40,37 @@ service cloud.firestore {
       return (val is int || val is float) && val >= 0 && val <= maxVal;
     }
 
+    function isBoundedNumber(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
     function isBoundedInt(val, minVal, maxVal) {
       return val is int && val >= minVal && val <= maxVal;
     }
 
     // --- Entity Validation Blueprints (Anti-Update-Gap) ---
+    function isValidAppearance(app) {
+      return app is map
+        && app.keys().hasAll(['hairStyle', 'hairColor', 'faceStyle', 'outfitStyle', 'outfitColor'])
+        && app.keys().hasOnly(['hairStyle', 'hairColor', 'faceStyle', 'outfitStyle', 'outfitColor'])
+        && app.hairStyle is string && (app.hairStyle in ['classic', 'ponytail', 'long', 'spiky', 'bun'])
+        && app.hairColor is string && app.hairColor.size() <= 32
+        && app.faceStyle is string && (app.faceStyle in ['resolute', 'calm', 'sharp', 'mystic', 'fierce'])
+        && app.outfitStyle is string && (app.outfitStyle in ['novice', 'wanderer', 'ronin', 'hunter', 'noble'])
+        && app.outfitColor is string && app.outfitColor.size() <= 32;
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt', 'lastLoginAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt', 'lastLoginAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'characterName', 'gender', 'appearance', 'createdAt', 'updatedAt', 'lastLoginAt'])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.uid == userId
         && data.uid == request.auth.uid
         && data.displayName is string && data.displayName.size() <= 80
         && data.photoURL is string && data.photoURL.size() <= 512
+        && (!('characterName' in data) || (data.characterName is string && data.characterName.size() >= 2 && data.characterName.size() <= 20))
+        && (!('gender' in data) || (data.gender is string && (data.gender == 'male' || data.gender == 'female')))
+        && (!('appearance' in data) || isValidAppearance(data.appearance))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.lastLoginAt is timestamp;
@@ -182,7 +200,7 @@ service cloud.firestore {
         && (!('bonusAtk' in val) || isNonNegNumber(val.bonusAtk, 100000))
         && (!('bonusInt' in val) || isNonNegNumber(val.bonusInt, 100000))
         && (!('bonusDef' in val) || isNonNegNumber(val.bonusDef, 100000))
-        && (!('bonusSpd' in val) || (val.bonusSpd is int || val.bonusSpd is float) && val.bonusSpd >= -1000 && val.bonusSpd <= 5000)
+        && (!('bonusSpd' in val) || isBoundedNumber(val.bonusSpd, -1000, 5000))
         && (!('enhanceLevel' in val) || isBoundedInt(val.enhanceLevel, 0, 20))
         && (!('socketedGems' in val) || (val.socketedGems is list && val.socketedGems.size() <= 6))
       );
@@ -265,16 +283,39 @@ service cloud.firestore {
         );
     }
 
+    function isValidConqueredMaps(cm) {
+      return cm == null || (
+        cm is map
+        && cm.keys().hasAll(['graveyard'])
+        && cm.keys().hasOnly(['graveyard'])
+        && cm.graveyard is bool
+      );
+    }
+
+    function isValidGraveyardQuest(gq) {
+      return gq == null || (
+        gq is map
+        && gq.keys().hasAll(['killedIds', 'subBossDefeated', 'bossDefeated'])
+        && gq.keys().hasOnly(['killedIds', 'subBossDefeated', 'bossDefeated', 'victoryCutsceneDone', 'constructionCutsceneDone', 'fogBits'])
+        && gq.killedIds is list && gq.killedIds.size() <= 120
+        && gq.subBossDefeated is bool
+        && gq.bossDefeated is bool
+        && (!('victoryCutsceneDone' in gq) || gq.victoryCutsceneDone is bool)
+        && (!('constructionCutsceneDone' in gq) || gq.constructionCutsceneDone is bool)
+        && (!('fogBits' in gq) || (gq.fogBits is string && gq.fogBits.size() <= 300))
+      );
+    }
+
     function isValidPlayerSave(data, userId) {
       return data.keys().hasAll([
           'uid', 'schemaVersion', 'character', 'progress', 'boneMaterials',
           'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions',
-          'createdAt', 'updatedAt'
+          'conqueredMaps', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'uid', 'schemaVersion', 'character', 'progress', 'boneMaterials',
           'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions',
-          'createdAt', 'updatedAt'
+          'conqueredMaps', 'graveyardQuest', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.uid == userId
@@ -289,8 +330,186 @@ service cloud.firestore {
         && isValidSlotList(data.slots)
         && isValidSkillBag(data.bag)
         && isValidMinionList(data.minions)
+        && isValidConqueredMaps(data.conqueredMaps)
+        && (!('graveyardQuest' in data) || isValidGraveyardQuest(data.graveyardQuest))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCompactEquipItem(val) {
+      return val == null || (
+        val is map
+        && val.keys().hasAll(['slot', 'visualId', 'icon', 'primaryColor', 'accentColor'])
+        && val.keys().hasOnly(['slot', 'visualId', 'icon', 'primaryColor', 'accentColor', 'weaponKind', 'handedness', 'boneColors', 'redGlow'])
+        && val.slot is string && val.slot.size() <= 20
+        && val.visualId is string && val.visualId.size() <= 64
+        && val.icon is string && val.icon.size() <= 24
+        && val.primaryColor is string && val.primaryColor.size() <= 24
+        && val.accentColor is string && val.accentColor.size() <= 24
+        && (!('weaponKind' in val) || (val.weaponKind is string && val.weaponKind.size() <= 24))
+        && (!('handedness' in val) || (val.handedness is string && (val.handedness == '1h' || val.handedness == '2h')))
+        && (!('boneColors' in val) || (val.boneColors is list && val.boneColors.size() <= 25))
+        && (!('redGlow' in val) || val.redGlow is bool)
+      );
+    }
+
+    function isValidCompactEquipped(eq) {
+      return eq is map
+        && eq.keys().hasOnly(['leftHand', 'rightHand', 'armor', 'helmet', 'cape', 'ring'])
+        && (!('leftHand' in eq) || isValidCompactEquipItem(eq.leftHand))
+        && (!('rightHand' in eq) || isValidCompactEquipItem(eq.rightHand))
+        && (!('armor' in eq) || isValidCompactEquipItem(eq.armor))
+        && (!('helmet' in eq) || isValidCompactEquipItem(eq.helmet))
+        && (!('cape' in eq) || isValidCompactEquipItem(eq.cape))
+        && (!('ring' in eq) || isValidCompactEquipItem(eq.ring));
+    }
+
+    function isValidRemoteMinions(listVal) {
+      return listVal is list
+        && listVal.size() <= 20
+        && (
+          listVal.size() == 0
+          || (
+            listVal[0] is map
+            && listVal[0].keys().hasAll(['id', 'tier', 'kind', 'name', 'x', 'y', 'vx', 'vy', 'facing', 'hp', 'maxHp', 'radius', 'scale', 'tint'])
+            && listVal[0].keys().hasOnly(['id', 'tier', 'kind', 'name', 'x', 'y', 'vx', 'vy', 'facing', 'hp', 'maxHp', 'radius', 'scale', 'tint'])
+            && listVal[0].id is int
+            && listVal[0].tier is string && listVal[0].tier.size() <= 16
+            && listVal[0].kind is string && listVal[0].kind.size() <= 16
+            && listVal[0].name is string && listVal[0].name.size() <= 64
+            && isBoundedNumber(listVal[0].x, -200, 4200)
+            && isBoundedNumber(listVal[0].y, -200, 3200)
+            && isBoundedNumber(listVal[0].vx, -3000, 3000)
+            && isBoundedNumber(listVal[0].vy, -3000, 3000)
+            && (listVal[0].facing == 1 || listVal[0].facing == -1)
+            && isBoundedNumber(listVal[0].hp, 0, 10000000)
+            && isBoundedNumber(listVal[0].maxHp, 1, 10000000)
+            && isBoundedNumber(listVal[0].radius, 2, 160)
+            && isBoundedNumber(listVal[0].scale, 0.2, 6)
+            && listVal[0].tint is string && listVal[0].tint.size() <= 40
+          )
+        );
+    }
+
+    function isValidWorldPlayer(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'worldId', 'name', 'gender', 'appearance', 'level', 'zone',
+          'x', 'y', 'vx', 'vy', 'facing', 'pose', 'walkPhase', 'hp', 'maxHp',
+          'isBusyPanel', 'castColor', 'castTimer', 'equipped', 'minions',
+          'clientUpdatedMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'worldId', 'name', 'gender', 'appearance', 'level', 'zone',
+          'x', 'y', 'vx', 'vy', 'facing', 'pose', 'walkPhase', 'hp', 'maxHp',
+          'isBusyPanel', 'castColor', 'castTimer', 'equipped', 'minions',
+          'clientUpdatedMs', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.worldId is string && data.worldId == 'world-main'
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 20
+        && data.gender is string && (data.gender == 'male' || data.gender == 'female')
+        && isValidAppearance(data.appearance)
+        && isBoundedInt(data.level, 1, 999)
+        && data.zone is string && data.zone.size() <= 20 && (data.zone == 'citadel' || data.zone == 'graveyard')
+        && isBoundedNumber(data.x, 0, 4000)
+        && isBoundedNumber(data.y, 0, 3000)
+        && isBoundedNumber(data.vx, -3000, 3000)
+        && isBoundedNumber(data.vy, -3000, 3000)
+        && (data.facing == 1 || data.facing == -1)
+        && data.pose is string && (data.pose in ['idle', 'run', 'windup', 'strike', 'cast'])
+        && isBoundedNumber(data.walkPhase, -1000000, 1000000)
+        && isBoundedNumber(data.hp, 0, 1000000)
+        && isBoundedNumber(data.maxHp, 1, 1000000)
+        && data.isBusyPanel is bool
+        && data.castColor is string && data.castColor.size() <= 24
+        && isBoundedNumber(data.castTimer, 0, 10)
+        && isValidCompactEquipped(data.equipped)
+        && isValidRemoteMinions(data.minions)
+        && isBoundedNumber(data.clientUpdatedMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldMonster(data, monsterKey) {
+      return data.keys().hasAll([
+          'key', 'worldId', 'id', 'name', 'tier', 'kind', 'isBossSummon',
+          'x', 'y', 'homeX', 'homeY', 'vx', 'vy', 'facing', 'hp', 'maxHp',
+          'radius', 'speed', 'damage', 'attackRange', 'scale', 'tint',
+          'aiState', 'alive', 'respawnAtMs', 'lastHitByUid', 'lastHitByName',
+          'lastHitDmg', 'lastHitCrit', 'lastHitSeq', 'killerUid', 'killerName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'key', 'worldId', 'id', 'name', 'tier', 'kind', 'isBossSummon',
+          'x', 'y', 'homeX', 'homeY', 'vx', 'vy', 'facing', 'hp', 'maxHp',
+          'radius', 'speed', 'damage', 'attackRange', 'scale', 'tint',
+          'aiState', 'alive', 'respawnAtMs', 'lastHitByUid', 'lastHitByName',
+          'lastHitDmg', 'lastHitCrit', 'lastHitSeq', 'killerUid', 'killerName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 64 && data.key.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.key == monsterKey
+        && data.worldId is string && data.worldId == 'world-main'
+        && isBoundedInt(data.id, 1, 999999999)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 64
+        && data.tier is string && (data.tier in ['normal', 'elite', 'sub_boss', 'boss'])
+        && data.kind is string && (data.kind in ['raider', 'guard', 'captain', 'boss'])
+        && data.isBossSummon is bool
+        && isBoundedNumber(data.x, 0, 4000)
+        && isBoundedNumber(data.y, 0, 3000)
+        && isBoundedNumber(data.homeX, 0, 4000)
+        && isBoundedNumber(data.homeY, 0, 3000)
+        && isBoundedNumber(data.vx, -3000, 3000)
+        && isBoundedNumber(data.vy, -3000, 3000)
+        && (data.facing == 1 || data.facing == -1)
+        && isBoundedNumber(data.hp, 0, 10000000)
+        && isBoundedNumber(data.maxHp, 1, 10000000)
+        && isBoundedNumber(data.radius, 4, 160)
+        && isBoundedNumber(data.speed, 0, 1000)
+        && isBoundedNumber(data.damage, 0, 100000)
+        && isBoundedNumber(data.attackRange, 10, 600)
+        && isBoundedNumber(data.scale, 0.2, 6)
+        && data.tint is string && data.tint.size() <= 40
+        && data.aiState is string && (data.aiState in ['patrol', 'chase', 'windup', 'recover', 'channel_heal', 'spin_windup', 'spin_active'])
+        && data.alive is bool
+        && isBoundedNumber(data.respawnAtMs, 0, 9999999999999)
+        && data.lastHitByUid is string && data.lastHitByUid.size() <= 128
+        && data.lastHitByName is string && data.lastHitByName.size() <= 20
+        && isBoundedNumber(data.lastHitDmg, 0, 10000000)
+        && data.lastHitCrit is bool
+        && isBoundedInt(data.lastHitSeq, 0, 999999999)
+        && data.killerUid is string && data.killerUid.size() <= 128
+        && data.killerName is string && data.killerName.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldState(data) {
+      return data.keys().hasAll(['worldId', 'subBossNextAtMs', 'bossNextAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['worldId', 'subBossNextAtMs', 'bossNextAtMs', 'createdAt', 'updatedAt'])
+        && data.worldId is string && data.worldId == 'world-main'
+        && isBoundedNumber(data.subBossNextAtMs, 0, 9999999999999)
+        && isBoundedNumber(data.bossNextAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldChat(data, msgId) {
+      return data.keys().hasAll(['id', 'worldId', 'uid', 'name', 'gender', 'zone', 'text', 'createdAtMs', 'createdAt'])
+        && data.keys().hasOnly(['id', 'worldId', 'uid', 'name', 'gender', 'zone', 'text', 'createdAtMs', 'createdAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.id == msgId
+        && data.worldId is string && data.worldId == 'world-main'
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 20
+        && data.gender is string && (data.gender == 'male' || data.gender == 'female')
+        && data.zone is string && data.zone.size() <= 20 && (data.zone == 'citadel' || data.zone == 'graveyard')
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 120
+        && isBoundedNumber(data.createdAtMs, 0, 9999999999999)
+        && data.createdAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -310,8 +529,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt', 'lastLoginAt'])
+          (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'characterName', 'gender', 'appearance', 'updatedAt', 'lastLoginAt'])
             && incoming().lastLoginAt == request.time)
+          || incoming().diff(existing()).affectedKeys().hasOnly(['characterName', 'gender', 'appearance', 'updatedAt'])
         );
       allow delete: if false;
 
@@ -338,17 +558,16 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // 3. PlayerSave (Cloud save snapshot gated by parent profile existence)
+      // 3. PlayerSave (Owner-isolated cloud save snapshot)
       match /saves/{saveId} {
-        allow get: if isOwner(userId) && isValidId(saveId) && saveId == 'main' && hasParentUser(userId);
+        allow get: if isOwner(userId) && isValidId(saveId) && saveId == 'main';
         allow list: if false;
         allow create: if isOwner(userId)
           && isValidId(saveId)
           && saveId == 'main'
           && isValidPlayerSave(incoming(), userId)
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && hasParentUser(userId);
+          && incoming().updatedAt == request.time;
         allow update: if isOwner(userId)
           && isValidId(saveId)
           && saveId == 'main'
@@ -358,11 +577,111 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'schemaVersion', 'character', 'progress', 'boneMaterials',
-            'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions', 'updatedAt'
-          ])
-          && hasParentUser(userId);
-        allow delete: if isOwner(userId) && isValidId(saveId) && saveId == 'main' && hasParentUser(userId);
+            'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions',
+            'conqueredMaps', 'graveyardQuest', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(saveId) && saveId == 'main';
       }
+    }
+
+    // 4. Shared World Players (Non-PII live position, appearance, gear & minions)
+    match /world_players/{userId} {
+      allow get: if isVerified() && isValidId(userId);
+      allow list: if isVerified() && existing().worldId == 'world-main';
+      allow create: if isOwner(userId)
+        && isValidWorldPlayer(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidWorldPlayer(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().worldId == existing().worldId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'gender', 'appearance', 'level', 'zone',
+          'x', 'y', 'vx', 'vy', 'facing', 'pose', 'walkPhase',
+          'hp', 'maxHp', 'isBusyPanel', 'castColor', 'castTimer',
+          'equipped', 'minions', 'clientUpdatedMs', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId);
+    }
+
+    // 5. Shared World Monsters & Bosses (world-main)
+    match /world_monsters/{monsterKey} {
+      allow get: if isVerified() && isValidId(monsterKey);
+      allow list: if isVerified() && existing().worldId == 'world-main';
+      allow create: if isVerified()
+        && isValidId(monsterKey)
+        && isValidWorldMonster(incoming(), monsterKey)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasParentUser(request.auth.uid);
+      allow update: if isVerified()
+        && isValidId(monsterKey)
+        && isValidWorldMonster(incoming(), monsterKey)
+        && incoming().key == existing().key
+        && incoming().worldId == existing().worldId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && hasParentUser(request.auth.uid)
+        && (
+          (incoming().lastHitByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'hp', 'alive', 'x', 'y', 'vx', 'vy', 'facing', 'aiState',
+              'respawnAtMs', 'lastHitByUid', 'lastHitByName', 'lastHitDmg',
+              'lastHitCrit', 'lastHitSeq', 'killerUid', 'killerName', 'updatedAt'
+            ]))
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'x', 'y', 'vx', 'vy', 'facing', 'aiState', 'hp', 'updatedAt'
+          ])
+          || (incoming().alive == true
+            && incoming().hp == incoming().maxHp
+            && incoming().lastHitByUid == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'alive', 'hp', 'maxHp', 'x', 'y', 'vx', 'vy', 'facing', 'aiState',
+              'respawnAtMs', 'lastHitByUid', 'lastHitByName', 'lastHitDmg',
+              'lastHitCrit', 'lastHitSeq', 'killerUid', 'killerName', 'updatedAt'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    // 6. Shared World Boss Schedule State
+    match /world_state/{channelId} {
+      allow get: if isVerified() && isValidId(channelId) && channelId == 'world-main';
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(channelId)
+        && channelId == 'world-main'
+        && isValidWorldState(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasParentUser(request.auth.uid);
+      allow update: if isVerified()
+        && isValidId(channelId)
+        && channelId == 'world-main'
+        && isValidWorldState(incoming())
+        && incoming().worldId == existing().worldId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subBossNextAtMs', 'bossNextAtMs', 'updatedAt'])
+        && hasParentUser(request.auth.uid);
+      allow delete: if false;
+    }
+
+    // 7. Shared World Chat Messages
+    match /world_chat/{msgId} {
+      allow get: if isVerified() && isValidId(msgId);
+      allow list: if isVerified() && existing().worldId == 'world-main';
+      allow create: if isVerified()
+        && isValidId(msgId)
+        && isValidWorldChat(incoming(), msgId)
+        && incoming().createdAt == request.time
+        && hasParentUser(request.auth.uid);
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

@@ -50,7 +50,7 @@ export const RARITY_INFO: Record<
   },
 };
 
-export const SKILL_TEMPLATES: Record<SkillId, SkillTemplate> = {
+export const SKILL_TEMPLATES: Record<string, SkillTemplate> = {
   shadow_clone: {
     id: 'shadow_clone',
     name: 'Phân Thân',
@@ -89,7 +89,33 @@ export const SKILL_TEMPLATES: Record<SkillId, SkillTemplate> = {
   },
 };
 
-const SKILL_IDS = Object.keys(SKILL_TEMPLATES) as SkillId[];
+export const CORE_SKILL_IDS: SkillId[] = [
+  'shadow_clone',
+  'necromancy_summon',
+  'condensed_wind',
+];
+
+export function registerDynamicSkillTemplate(tpl: SkillTemplate) {
+  SKILL_TEMPLATES[tpl.id] = tpl;
+}
+
+export function getSkillTemplate(skillId: SkillId): SkillTemplate {
+  return (
+    SKILL_TEMPLATES[skillId] ?? {
+      id: skillId,
+      name: skillId,
+      shortDesc: 'Kỹ năng võ công đặc biệt',
+      color: '#38bdf8',
+      glow: '#bae6fd',
+      cooldown: 6.0,
+      mpCost: 35,
+      baseDamage: 55,
+      range: 240,
+      icon: 'burst',
+    }
+  );
+}
+
 let skillUidCounter = 1;
 
 export function rollRarity(guaranteedMin?: SkillRarity): SkillRarity {
@@ -106,7 +132,7 @@ export function rollRarity(guaranteedMin?: SkillRarity): SkillRarity {
 }
 
 export function generateRandomSkill(guaranteedMin?: SkillRarity): OwnedSkill {
-  const skillId = SKILL_IDS[Math.floor(Math.random() * SKILL_IDS.length)];
+  const skillId = CORE_SKILL_IDS[Math.floor(Math.random() * CORE_SKILL_IDS.length)];
   const rarity = rollRarity(guaranteedMin);
   const [minB, maxB] = RARITY_INFO[rarity].bonusRange;
   const bonusDmgPct = Math.round(minB + Math.random() * (maxB - minB));
@@ -120,7 +146,7 @@ export function generateRandomSkill(guaranteedMin?: SkillRarity): OwnedSkill {
 }
 
 export function computeSkillDamage(skill: OwnedSkill, heroInt = 30): number {
-  const tpl = SKILL_TEMPLATES[skill.skillId];
+  const tpl = getSkillTemplate(skill.skillId);
   if (tpl.baseDamage <= 0) return 0;
   const rMult = RARITY_INFO[skill.rarity].mult;
   const lvMult = 1 + (skill.level - 1) * 0.28;
@@ -130,7 +156,7 @@ export function computeSkillDamage(skill: OwnedSkill, heroInt = 30): number {
 }
 
 export function computeSkillCooldown(skill: OwnedSkill): number {
-  const tpl = SKILL_TEMPLATES[skill.skillId];
+  const tpl = getSkillTemplate(skill.skillId);
   const reduction = Math.min(0.32, (skill.level - 1) * 0.06);
   return Math.max(0.8, Number((tpl.cooldown * (1 - reduction)).toFixed(2)));
 }

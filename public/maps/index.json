@@ -1,0 +1,22 @@
+{
+  "maps": [
+    {
+      "id": "thung_lung_bi_kip",
+      "name": "Thung Lũng Bí Kíp",
+      "file": "thung_lung_bi_kip.json",
+      "description": "Bản đồ săn bí kíp võ công & trang bị với các quái vật mang bảng rơi đồ (drops) chuẩn."
+    },
+    {
+      "id": "nghia_dia_mo_rong",
+      "name": "Nghĩa Địa Cổ Mộ (Mở rộng)",
+      "file": "nghia_dia_mo_rong.json",
+      "description": "Bố trí thêm Tinh Anh và Boss Vàng tại Nghĩa Trang với tỷ lệ rơi bí kíp cao."
+    },
+    {
+      "id": "graveyard_level_1",
+      "name": "Nghĩa Địa Tầng 1 (Map Maker)",
+      "file": "graveyard_level_1.json",
+      "description": "Bản đồ chuẩn Map Maker (10×10, tile 48px) với Boss Đỏ rơi Bí Kíp Giáng Long Thập Bát Chưởng và cổng về Tòa Thành."
+    }
+  ]
+}

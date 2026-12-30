@@ -7,6 +7,8 @@ export const BOSS_TOMB_X = 2420;
 export const BOSS_TOMB_Y = 290;
 export const BOSS_SPAWN_X = 2420;
 export const BOSS_SPAWN_Y = 470;
+export const SUB_BOSS_MAZE_X = 2320;
+export const SUB_BOSS_MAZE_Y = 1360;
 
 export const GRAVE_PROPS: GraveProp[] = [
   // Central & West quadrant (clear lane to left Citadel Gate around y = 860)
@@ -39,6 +41,794 @@ export const GRAVE_PROPS: GraveProp[] = [
   { id: 26, kind: 'boulder', x: 960, y: 1060, radius: 22, scale: 0.96, variant: 0 },
   { id: 27, kind: 'boulder', x: 960, y: 660, radius: 22, scale: 0.96, variant: 1 },
 ];
+
+// ==================== UNCONQUERED GRAVEYARD MAZE OBSTACLES ====================
+// Forms winding corridors, narrow chokepoints, exploration dead-ends, a separate
+// South-East Boss Vàng arena, and a North-East Grand Tomb Boss Đỏ arena.
+function buildGraveMazeProps(): GraveProp[] {
+  const list: GraveProp[] = [];
+  let id = 1001;
+  const pushWall = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    step: number,
+    kind: GraveProp['kind'],
+    radius: number,
+    scale: number
+  ) => {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const count = Math.max(1, Math.round(dist / step));
+    for (let i = 0; i <= count; i++) {
+      const t = count === 0 ? 0 : i / count;
+      const x = Math.round(x1 + (x2 - x1) * t);
+      const y = Math.round(y1 + (y2 - y1) * t);
+      // Mix slight visual variety while keeping tight barrier collision
+      const v = (id + i) % 3;
+      const propKind =
+        kind === 'fence'
+          ? 'fence'
+          : kind === 'tombstone' && i % 4 === 2
+            ? 'dead_tree'
+            : kind;
+      list.push({
+        id: id++,
+        kind: propKind,
+        x,
+        y,
+        radius: propKind === 'dead_tree' ? radius + 2 : radius,
+        scale: propKind === 'dead_tree' ? scale * 1.05 : scale,
+        variant: v,
+        hasWisp: i % 5 === 0 && propKind !== 'fence',
+        wispColor: i % 10 === 0 ? '#22d3ee' : '#a855f7',
+      });
+    }
+  };
+
+  // --- ZONE 1: West entry gate corridor (clear gate at x:0..290, y:740..980) ---
+  // Forces player to wind north/south or squeeze east through a central arch
+  pushWall(420, 140, 420, 690, 58, 'fence', 28, 1.15);
+  pushWall(420, 1030, 420, 1520, 58, 'fence', 28, 1.15);
+  // Dead-end tomb alcove at top-west & bottom-west (accessible around x=160..360)
+  pushWall(150, 510, 320, 510, 56, 'tombstone', 26, 1.15);
+  pushWall(150, 1210, 320, 1210, 56, 'tombstone', 26, 1.15);
+
+  // --- ZONE 2: Winding early maze (x: 420..1040) ---
+  // Corridor blocker right after central gate forcing a jog north or south
+  pushWall(710, 620, 710, 1110, 58, 'crypt', 34, 1.05);
+  // Upper-west dead end pocket
+  pushWall(510, 260, 880, 260, 62, 'tombstone', 27, 1.14);
+  pushWall(920, 130, 920, 460, 58, 'fence', 28, 1.15);
+  // Lower-west winding chicane
+  pushWall(520, 1390, 900, 1390, 62, 'boulder', 27, 1.12);
+  pushWall(940, 1180, 940, 1600, 58, 'fence', 28, 1.15);
+  // Middle narrow connectors
+  pushWall(820, 620, 1120, 620, 60, 'fence', 28, 1.15);
+  pushWall(820, 1110, 1100, 1110, 60, 'fence', 28, 1.15);
+
+  // --- ZONE 3: Central Labyrinth (x: 1120..1860) ---
+  // Vertical spine with narrow north, mid-lower, and south openings
+  pushWall(1260, 140, 1260, 540, 60, 'tombstone', 28, 1.16);
+  pushWall(1260, 720, 1260, 1260, 60, 'fence', 28, 1.15);
+  // Dead-end crypt vault hanging from north
+  pushWall(1360, 480, 1620, 480, 60, 'crypt', 34, 1.04);
+  pushWall(1640, 160, 1640, 470, 58, 'fence', 28, 1.15);
+  // Winding center S-curve walls
+  pushWall(1480, 680, 1840, 680, 60, 'boulder', 28, 1.14);
+  pushWall(1520, 980, 1520, 1420, 58, 'fence', 28, 1.15);
+  pushWall(1260, 1450, 1520, 1450, 60, 'tombstone', 27, 1.16);
+  // Dead-end bone garden alcove in south-center
+  pushWall(1740, 1020, 1740, 1440, 60, 'tombstone', 28, 1.16);
+
+  // --- ZONE 4: East Barrier separating Mid-Map, Boss Vàng (SE), and Boss Đỏ (NE) ---
+  // Huge horizontal mausoleum wall splitting NE (Red Boss) from SE (Gold Boss)
+  pushWall(1920, 840, 2500, 840, 58, 'fence', 29, 1.18);
+  // West wall of North-East Red Boss Arena (leaves a wide approach from south-east at x=2520..2740, y=720..940)
+  pushWall(1920, 140, 1920, 640, 58, 'fence', 29, 1.18);
+  // West wall of South-East Gold Boss Arena (leaves entrance from mid-south at x=1920, y=940..1180)
+  pushWall(1920, 1210, 1920, 1620, 58, 'crypt', 35, 1.06);
+  // Short dead-end pillar cluster just outside Boss Vàng entrance
+  pushWall(2100, 1040, 2320, 1040, 62, 'tombstone', 27, 1.14);
+
+  // Accent gnarled dead trees inside corners for atmosphere
+  const accents: [number, number, GraveProp['kind']][] = [
+    [220, 220, 'dead_tree'],
+    [220, 1520, 'dead_tree'],
+    [600, 420, 'dead_tree'],
+    [600, 1250, 'dead_tree'],
+    [1080, 260, 'crypt'],
+    [1080, 1520, 'dead_tree'],
+    [1420, 1180, 'dead_tree'],
+    [1820, 480, 'dead_tree'],
+    [2580, 1560, 'dead_tree'],
+  ];
+  for (const [ax, ay, ak] of accents) {
+    list.push({
+      id: id++,
+      kind: ak,
+      x: ax,
+      y: ay,
+      radius: ak === 'crypt' ? 35 : 27,
+      scale: 1.14,
+      variant: id % 2,
+      hasWisp: ak === 'crypt',
+      wispColor: '#c084fc',
+    });
+  }
+
+  return list;
+}
+
+export const GRAVE_MAZE_PROPS: GraveProp[] = buildGraveMazeProps();
+
+// ==================== FOG OF WAR (2-LAYER WALL-BLOCKED) ====================
+export const FOG_CELL_SIZE = 70;
+export const FOG_COLS = Math.ceil(2800 / FOG_CELL_SIZE); // 40
+export const FOG_ROWS = Math.ceil(1720 / FOG_CELL_SIZE); // 25
+export const FOG_TOTAL_CELLS = FOG_COLS * FOG_ROWS; // 1000
+export const FOG_VISION_RADIUS = 300;
+const FOG_RAY_COUNT = 72; // 5° angular resolution for crisp, fast wall shadows
+
+interface SightBlocker {
+  x: number;
+  y: number;
+  r: number;
+  rSq: number;
+}
+
+function getOpaqueBlockerRadius(prop: GraveProp): number {
+  const s = prop.scale || 1;
+  switch (prop.kind) {
+    case 'fence':
+      return prop.radius * s + 6; // seal adjacent iron wall segments tightly
+    case 'crypt':
+      return prop.radius * s + 3;
+    case 'tombstone':
+      return prop.radius * s + 5;
+    case 'boulder':
+      return prop.radius * s + 3;
+    case 'dead_tree':
+      return prop.radius * 0.48 * s; // trunk blocks narrowly
+    default:
+      return prop.radius * s;
+  }
+}
+
+function rayCircleHitDist(
+  ox: number,
+  oy: number,
+  dx: number,
+  dy: number,
+  maxDist: number,
+  cx: number,
+  cy: number,
+  rSq: number
+): number {
+  const fx = cx - ox;
+  const fy = cy - oy;
+  const proj = fx * dx + fy * dy;
+  if (proj <= 0 || proj - maxDist > Math.sqrt(rSq)) return maxDist;
+  const perpSq = fx * fx + fy * fy - proj * proj;
+  if (perpSq >= rSq) return maxDist;
+  const thc = Math.sqrt(rSq - perpSq);
+  const t0 = proj - thc;
+  if (t0 >= 0 && t0 < maxDist) return t0;
+  return maxDist;
+}
+
+function collectLocalBlockers(
+  ox: number,
+  oy: number,
+  maxRange: number,
+  props: GraveProp[]
+): SightBlocker[] {
+  const out: SightBlocker[] = [];
+  const lim = maxRange + 75;
+  const limSq = lim * lim;
+  for (let i = 0; i < props.length; i++) {
+    const p = props[i];
+    const dx = p.x - ox;
+    const dy = p.y - oy;
+    if (dx * dx + dy * dy > limSq) continue;
+    const r = getOpaqueBlockerRadius(p);
+    // Do not let a wall the player is literally overlapping blind them completely
+    if (dx * dx + dy * dy <= (r * 0.55) * (r * 0.55)) continue;
+    out.push({ x: p.x, y: p.y, r, rSq: r * r });
+  }
+  return out;
+}
+
+export class GraveyardFogOfWar {
+  private worldW: number;
+  private worldH: number;
+  private cols: number;
+  private rows: number;
+  private cellSize: number;
+  private revealed: Uint8Array;
+  private exploredCanvas: HTMLCanvasElement | null = null;
+  private exploredCtx: CanvasRenderingContext2D | null = null;
+  private overlayCanvas: HTMLCanvasElement | null = null;
+  private overlayCtx: CanvasRenderingContext2D | null = null;
+  private needsFullRebuild = true;
+
+  // Cached wall-blocked visibility polygon in world coords
+  private visPolyX = new Float32Array(FOG_RAY_COUNT);
+  private visPolyY = new Float32Array(FOG_RAY_COUNT);
+  private visRayDist = new Float32Array(FOG_RAY_COUNT);
+  private lastVisX = -99999;
+  private lastVisY = -99999;
+  private lastVisR = -1;
+  private lastVisPropCount = -1;
+  private localBlockers: SightBlocker[] = [];
+
+  constructor(worldW = 2800, worldH = 1720, cellSize = FOG_CELL_SIZE) {
+    this.worldW = worldW;
+    this.worldH = worldH;
+    this.cellSize = cellSize;
+    this.cols = Math.ceil(worldW / cellSize);
+    this.rows = Math.ceil(worldH / cellSize);
+    this.revealed = new Uint8Array(this.cols * this.rows);
+    this.initCanvases();
+  }
+
+  private initCanvases() {
+    if (typeof document === 'undefined') return;
+    const scale = 0.25;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(this.worldW * scale));
+    c.height = Math.max(1, Math.round(this.worldH * scale));
+    this.exploredCanvas = c;
+    this.exploredCtx = c.getContext('2d');
+    this.needsFullRebuild = true;
+
+    const ov = document.createElement('canvas');
+    ov.width = 640;
+    ov.height = 360;
+    this.overlayCanvas = ov;
+    this.overlayCtx = ov.getContext('2d');
+  }
+
+  public reset() {
+    this.revealed.fill(0);
+    this.needsFullRebuild = true;
+    this.lastVisX = -99999;
+    this.lastVisY = -99999;
+  }
+
+  public revealAll() {
+    this.revealed.fill(1);
+    this.needsFullRebuild = true;
+  }
+
+  public invalidateVision() {
+    this.lastVisX = -99999;
+    this.lastVisY = -99999;
+  }
+
+  private punchExploredCell(c: number, r: number) {
+    if (!this.exploredCanvas || !this.exploredCtx) return;
+    const fctx = this.exploredCtx;
+    const sx = this.exploredCanvas.width / this.worldW;
+    const sy = this.exploredCanvas.height / this.worldH;
+    const cx = (c * this.cellSize + this.cellSize * 0.5) * sx;
+    const cy = (r * this.cellSize + this.cellSize * 0.5) * sy;
+    const holeR = this.cellSize * 1.16 * sx;
+    fctx.globalCompositeOperation = 'destination-out';
+    const grad = fctx.createRadialGradient(cx, cy, holeR * 0.35, cx, cy, holeR);
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(0.68, 'rgba(0,0,0,0.94)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    fctx.fillStyle = grad;
+    fctx.beginPath();
+    fctx.arc(cx, cy, holeR, 0, Math.PI * 2);
+    fctx.fill();
+    fctx.globalCompositeOperation = 'source-over';
+  }
+
+  private rebuildExploredCanvas() {
+    if (!this.exploredCanvas || !this.exploredCtx) return;
+    const fctx = this.exploredCtx;
+    const cw = this.exploredCanvas.width;
+    const ch = this.exploredCanvas.height;
+    fctx.globalCompositeOperation = 'source-over';
+    fctx.clearRect(0, 0, cw, ch);
+    // Layer 1: completely black unexplored shroud
+    fctx.fillStyle = 'rgba(4, 6, 11, 0.99)';
+    fctx.fillRect(0, 0, cw, ch);
+
+    fctx.globalCompositeOperation = 'destination-out';
+    const sx = cw / this.worldW;
+    const sy = ch / this.worldH;
+    const holeR = this.cellSize * 1.16 * sx;
+    for (let r = 0; r < this.rows; r++) {
+      const cy = (r * this.cellSize + this.cellSize * 0.5) * sy;
+      for (let c = 0; c < this.cols; c++) {
+        if (this.revealed[r * this.cols + c] !== 1) continue;
+        const cx = (c * this.cellSize + this.cellSize * 0.5) * sx;
+        const grad = fctx.createRadialGradient(cx, cy, holeR * 0.35, cx, cy, holeR);
+        grad.addColorStop(0, 'rgba(0,0,0,1)');
+        grad.addColorStop(0.68, 'rgba(0,0,0,0.94)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        fctx.fillStyle = grad;
+        fctx.beginPath();
+        fctx.arc(cx, cy, holeR, 0, Math.PI * 2);
+        fctx.fill();
+      }
+    }
+    fctx.globalCompositeOperation = 'source-over';
+    this.needsFullRebuild = false;
+  }
+
+  public revealCircle(wx: number, wy: number, radius = FOG_VISION_RADIUS): boolean {
+    const rCells = Math.ceil(radius / this.cellSize) + 1;
+    const cc = Math.floor(wx / this.cellSize);
+    const rr = Math.floor(wy / this.cellSize);
+    const rSq = radius * radius;
+    let changed = false;
+
+    const minR = Math.max(0, rr - rCells);
+    const maxR = Math.min(this.rows - 1, rr + rCells);
+    const minC = Math.max(0, cc - rCells);
+    const maxC = Math.min(this.cols - 1, cc + rCells);
+
+    if (this.needsFullRebuild) {
+      for (let r = minR; r <= maxR; r++) {
+        const cy = r * this.cellSize + this.cellSize * 0.5;
+        for (let c = minC; c <= maxC; c++) {
+          const idx = r * this.cols + c;
+          if (this.revealed[idx] === 1) continue;
+          const cx = c * this.cellSize + this.cellSize * 0.5;
+          const dx = cx - wx;
+          const dy = cy - wy;
+          if (dx * dx + dy * dy <= rSq) {
+            this.revealed[idx] = 1;
+            changed = true;
+          }
+        }
+      }
+      return changed;
+    }
+
+    for (let r = minR; r <= maxR; r++) {
+      const cy = r * this.cellSize + this.cellSize * 0.5;
+      for (let c = minC; c <= maxC; c++) {
+        const idx = r * this.cols + c;
+        if (this.revealed[idx] === 1) continue;
+        const cx = c * this.cellSize + this.cellSize * 0.5;
+        const dx = cx - wx;
+        const dy = cy - wy;
+        if (dx * dx + dy * dy <= rSq) {
+          this.revealed[idx] = 1;
+          this.punchExploredCell(c, r);
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  public updateVisibility(
+    playerX: number,
+    playerY: number,
+    visionRadius = FOG_VISION_RADIUS,
+    props: GraveProp[] = []
+  ) {
+    const movedSq =
+      (playerX - this.lastVisX) * (playerX - this.lastVisX) +
+      (playerY - this.lastVisY) * (playerY - this.lastVisY);
+    if (
+      movedSq < 4 &&
+      this.lastVisR === visionRadius &&
+      this.lastVisPropCount === props.length
+    ) {
+      return;
+    }
+    this.lastVisX = playerX;
+    this.lastVisY = playerY;
+    this.lastVisR = visionRadius;
+    this.lastVisPropCount = props.length;
+
+    const blockers = collectLocalBlockers(playerX, playerY, visionRadius, props);
+    this.localBlockers = blockers;
+
+    for (let i = 0; i < FOG_RAY_COUNT; i++) {
+      const ang = (i / FOG_RAY_COUNT) * Math.PI * 2;
+      const dx = Math.cos(ang);
+      const dy = Math.sin(ang);
+      let best = visionRadius;
+      for (let b = 0; b < blockers.length; b++) {
+        const blk = blockers[b];
+        const hit = rayCircleHitDist(playerX, playerY, dx, dy, best, blk.x, blk.y, blk.rSq);
+        if (hit < best) best = hit;
+      }
+      // Slight wall-face bleed so the facing edge of a stone barrier stays clearly readable
+      const drawDist = Math.min(visionRadius, best < visionRadius - 1 ? best + 32 : best);
+      this.visRayDist[i] = drawDist;
+      this.visPolyX[i] = playerX + dx * drawDist;
+      this.visPolyY[i] = playerY + dy * drawDist;
+    }
+
+    // Permanently reveal explored tiles along visible rays (never past thick walls)
+    if (this.needsFullRebuild) {
+      this.rebuildExploredCanvas();
+    }
+    const rCells = Math.ceil(visionRadius / this.cellSize) + 1;
+    const cc = Math.floor(playerX / this.cellSize);
+    const rr = Math.floor(playerY / this.cellSize);
+    const minR = Math.max(0, rr - rCells);
+    const maxR = Math.min(this.rows - 1, rr + rCells);
+    const minC = Math.max(0, cc - rCells);
+    const maxC = Math.min(this.cols - 1, cc + rCells);
+    const twoPi = Math.PI * 2;
+
+    for (let r = minR; r <= maxR; r++) {
+      const cy = r * this.cellSize + this.cellSize * 0.5;
+      for (let c = minC; c <= maxC; c++) {
+        const idx = r * this.cols + c;
+        if (this.revealed[idx] === 1) continue;
+        const cx = c * this.cellSize + this.cellSize * 0.5;
+        const dx = cx - playerX;
+        const dy = cy - playerY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > visionRadius * 0.98) continue;
+        let ang = Math.atan2(dy, dx);
+        if (ang < 0) ang += twoPi;
+        const rayIdx = Math.round((ang / twoPi) * FOG_RAY_COUNT) % FOG_RAY_COUNT;
+        if (dist <= this.visRayDist[rayIdx] + 22) {
+          this.revealed[idx] = 1;
+          this.punchExploredCell(c, r);
+        }
+      }
+    }
+  }
+
+  public hasLineOfSight(
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    maxDist = FOG_VISION_RADIUS,
+    props?: GraveProp[],
+    targetSlack = 24
+  ): boolean {
+    const vx = bx - ax;
+    const vy = by - ay;
+    const dist = Math.hypot(vx, vy);
+    if (dist > maxDist) return false;
+    if (dist < 16) return true;
+    const dx = vx / dist;
+    const dy = vy / dist;
+    const blockers = props
+      ? collectLocalBlockers(ax, ay, dist + 20, props)
+      : this.localBlockers;
+    const limit = Math.max(0, dist - targetSlack);
+    for (let i = 0; i < blockers.length; i++) {
+      const blk = blockers[i];
+      const hit = rayCircleHitDist(ax, ay, dx, dy, limit, blk.x, blk.y, blk.rSq);
+      if (hit < limit - 0.5) return false;
+    }
+    return true;
+  }
+
+  public isPointRevealed(wx: number, wy: number): boolean {
+    const c = Math.max(0, Math.min(this.cols - 1, Math.floor(wx / this.cellSize)));
+    const r = Math.max(0, Math.min(this.rows - 1, Math.floor(wy / this.cellSize)));
+    return this.revealed[r * this.cols + c] === 1;
+  }
+
+  public isPointVisible(
+    wx: number,
+    wy: number,
+    playerX: number,
+    playerY: number,
+    visionRadius = FOG_VISION_RADIUS,
+    extraSlack = 22
+  ): boolean {
+    const dx = wx - playerX;
+    const dy = wy - playerY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > visionRadius + extraSlack) return false;
+    if (dist < 22) return true;
+    let ang = Math.atan2(dy, dx);
+    if (ang < 0) ang += Math.PI * 2;
+    const rayIdx = Math.round((ang / (Math.PI * 2)) * FOG_RAY_COUNT) % FOG_RAY_COUNT;
+    return dist <= this.visRayDist[rayIdx] + extraSlack;
+  }
+
+  public getRevealedRatio(): number {
+    let count = 0;
+    for (let i = 0; i < this.revealed.length; i++) {
+      if (this.revealed[i] === 1) count++;
+    }
+    return count / Math.max(1, this.revealed.length);
+  }
+
+  public serializeHex(): string {
+    const total = this.revealed.length;
+    const hexChars: string[] = [];
+    for (let i = 0; i < total; i += 4) {
+      let nibble = 0;
+      if (this.revealed[i]) nibble |= 8;
+      if (i + 1 < total && this.revealed[i + 1]) nibble |= 4;
+      if (i + 2 < total && this.revealed[i + 2]) nibble |= 2;
+      if (i + 3 < total && this.revealed[i + 3]) nibble |= 1;
+      hexChars.push(nibble.toString(16));
+    }
+    return hexChars.join('');
+  }
+
+  public loadHex(hex: string | undefined | null) {
+    this.revealed.fill(0);
+    if (!hex || typeof hex !== 'string') {
+      this.needsFullRebuild = true;
+      this.invalidateVision();
+      return;
+    }
+    const clean = hex.trim();
+    const total = this.revealed.length;
+    for (let hi = 0; hi < clean.length; hi++) {
+      const val = parseInt(clean[hi], 16);
+      if (Number.isNaN(val)) continue;
+      const base = hi * 4;
+      if (base < total && (val & 8)) this.revealed[base] = 1;
+      if (base + 1 < total && (val & 4)) this.revealed[base + 1] = 1;
+      if (base + 2 < total && (val & 2)) this.revealed[base + 2] = 1;
+      if (base + 3 < total && (val & 1)) this.revealed[base + 3] = 1;
+    }
+    this.needsFullRebuild = true;
+    this.invalidateVision();
+  }
+
+  public render(
+    ctx: CanvasRenderingContext2D,
+    playerX: number,
+    playerY: number,
+    visionRadius = FOG_VISION_RADIUS,
+    alpha = 1,
+    props: GraveProp[] = [],
+    viewLeft = 0,
+    viewTop = 0,
+    viewW = this.worldW,
+    viewH = this.worldH
+  ) {
+    if (alpha <= 0.01) return;
+    if (!this.exploredCanvas || !this.exploredCtx || !this.overlayCanvas || !this.overlayCtx) {
+      this.initCanvases();
+    }
+    if (!this.exploredCanvas || !this.exploredCtx || !this.overlayCanvas || !this.overlayCtx) return;
+
+    this.updateVisibility(playerX, playerY, visionRadius, props);
+    if (this.needsFullRebuild) {
+      this.rebuildExploredCanvas();
+    }
+
+    // Half-resolution screen-space fog buffer for soft edges & minimal fill-rate cost
+    const bufScale = 0.45;
+    const bw = Math.max(64, Math.min(960, Math.round(viewW * bufScale)));
+    const bh = Math.max(64, Math.min(540, Math.round(viewH * bufScale)));
+    if (this.overlayCanvas.width !== bw || this.overlayCanvas.height !== bh) {
+      this.overlayCanvas.width = bw;
+      this.overlayCanvas.height = bh;
+    }
+
+    const octx = this.overlayCtx;
+    const sx = bw / viewW;
+    const sy = bh / viewH;
+
+    // Layer 2: Dimmed dark shroud for explored areas outside live sight
+    octx.globalCompositeOperation = 'source-over';
+    octx.clearRect(0, 0, bw, bh);
+    octx.fillStyle = 'rgba(6, 10, 16, 0.72)';
+    octx.fillRect(0, 0, bw, bh);
+
+    // Punch wall-blocked live visibility polygon with soft feathered outer rim
+    const px = (playerX - viewLeft) * sx;
+    const py = (playerY - viewTop) * sy;
+    const pr = visionRadius * sx;
+
+    octx.save();
+    octx.beginPath();
+    for (let i = 0; i < FOG_RAY_COUNT; i++) {
+      const vx = (this.visPolyX[i] - viewLeft) * sx;
+      const vy = (this.visPolyY[i] - viewTop) * sy;
+      if (i === 0) octx.moveTo(vx, vy);
+      else octx.lineTo(vx, vy);
+    }
+    octx.closePath();
+    octx.clip();
+
+    octx.globalCompositeOperation = 'destination-out';
+    const holeGrad = octx.createRadialGradient(px, py, pr * 0.48, px, py, pr);
+    holeGrad.addColorStop(0, 'rgba(0,0,0,1)');
+    holeGrad.addColorStop(0.68, 'rgba(0,0,0,0.96)');
+    holeGrad.addColorStop(0.88, 'rgba(0,0,0,0.52)');
+    holeGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    octx.fillStyle = holeGrad;
+    octx.fillRect(0, 0, bw, bh);
+    octx.restore();
+
+    // Layer 1: Pitch-black unexplored mask cropped strictly to camera rect
+    octx.globalCompositeOperation = 'source-over';
+    const exScaleX = this.exploredCanvas.width / this.worldW;
+    const exScaleY = this.exploredCanvas.height / this.worldH;
+    const srcX = Math.max(0, viewLeft) * exScaleX;
+    const srcY = Math.max(0, viewTop) * exScaleY;
+    const clampedRight = Math.min(this.worldW, viewLeft + viewW);
+    const clampedBottom = Math.min(this.worldH, viewTop + viewH);
+    const srcW = Math.max(1, (clampedRight - Math.max(0, viewLeft)) * exScaleX);
+    const srcH = Math.max(1, (clampedBottom - Math.max(0, viewTop)) * exScaleY);
+    const dstX = (Math.max(0, viewLeft) - viewLeft) * sx;
+    const dstY = (Math.max(0, viewTop) - viewTop) * sy;
+    const dstW = (clampedRight - Math.max(0, viewLeft)) * sx;
+    const dstH = (clampedBottom - Math.max(0, viewTop)) * sy;
+    octx.drawImage(this.exploredCanvas, srcX, srcY, srcW, srcH, dstX, dstY, dstW, dstH);
+
+    // Fill outside world bounds strictly black
+    octx.fillStyle = 'rgba(4, 6, 11, 0.99)';
+    if (viewLeft < 0) octx.fillRect(0, 0, -viewLeft * sx + 1, bh);
+    if (viewTop < 0) octx.fillRect(0, 0, bw, -viewTop * sy + 1);
+    if (viewLeft + viewW > this.worldW) {
+      octx.fillRect((this.worldW - viewLeft) * sx - 1, 0, bw, bh);
+    }
+    if (viewTop + viewH > this.worldH) {
+      octx.fillRect(0, (this.worldH - viewTop) * sy - 1, bw, bh);
+    }
+
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, Math.max(0, alpha));
+    ctx.drawImage(this.overlayCanvas, viewLeft, viewTop, viewW, viewH);
+
+    // Subtle soft lantern warmth inside player's live sight circle
+    const rim = ctx.createRadialGradient(
+      playerX,
+      playerY,
+      visionRadius * 0.25,
+      playerX,
+      playerY,
+      visionRadius
+    );
+    rim.addColorStop(0, 'rgba(186, 230, 253, 0.045)');
+    rim.addColorStop(0.72, 'rgba(34, 211, 238, 0.025)');
+    rim.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rim;
+    ctx.beginPath();
+    ctx.arc(playerX, playerY, visionRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  public renderMinimap(
+    mctx: CanvasRenderingContext2D,
+    size: number,
+    playerX: number,
+    playerY: number,
+    visionRadius: number,
+    props: GraveProp[],
+    visibleEnemies: { x: number; y: number; tier: MonsterState['tier'] }[]
+  ) {
+    if (!this.exploredCanvas) this.initCanvases();
+    if (this.needsFullRebuild) this.rebuildExploredCanvas();
+
+    mctx.clearRect(0, 0, size, size);
+    // Pure black background (Layer 1 unexplored)
+    mctx.fillStyle = '#05070c';
+    mctx.fillRect(0, 0, size, size);
+
+    // Fit full graveyard rectangle cleanly centered inside the square radar
+    const pad = 4;
+    const avail = size - pad * 2;
+    const scale = Math.min(avail / this.worldW, avail / this.worldH);
+    const mapW = this.worldW * scale;
+    const mapH = this.worldH * scale;
+    const ox = (size - mapW) * 0.5;
+    const oy = (size - mapH) * 0.5;
+
+    // 1. Base explored terrain ground (visible dimly in Layer 2)
+    mctx.fillStyle = '#1f2c33';
+    mctx.fillRect(ox, oy, mapW, mapH);
+
+    // 2. Subtle border showing maze perimeter
+    mctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    mctx.lineWidth = 1;
+    mctx.strokeRect(ox, oy, mapW, mapH);
+
+    // 3. Explored maze obstacles & walls (clearly readable in both Layer 2 and live vision)
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
+      if (!this.isPointRevealed(p.x, p.y)) continue;
+      const px = ox + p.x * scale;
+      const py = oy + p.y * scale;
+      const pr = Math.max(1.7, p.radius * scale * 1.15);
+      if (p.kind === 'fence') mctx.fillStyle = '#94a3b8';
+      else if (p.kind === 'crypt') mctx.fillStyle = '#cbd5e1';
+      else if (p.kind === 'tombstone') mctx.fillStyle = '#a3b3c4';
+      else if (p.kind === 'boulder') mctx.fillStyle = '#7c8b99';
+      else mctx.fillStyle = '#52616e';
+      mctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+    }
+
+    // 4. Exit gate landmark on West side (always revealed once player enters)
+    const gx = ox + 28 * scale;
+    const gy = oy + 860 * scale;
+    mctx.fillStyle = '#f59e0b';
+    mctx.fillRect(gx - 2, gy - 6, 4, 12);
+
+    // 5. Layer 2 dimmed shroud outside live wall-blocked sight polygon
+    mctx.save();
+    mctx.beginPath();
+    mctx.rect(ox, oy, mapW, mapH);
+    for (let i = 0; i < FOG_RAY_COUNT; i++) {
+      const vx = ox + this.visPolyX[i] * scale;
+      const vy = oy + this.visPolyY[i] * scale;
+      if (i === 0) mctx.moveTo(vx, vy);
+      else mctx.lineTo(vx, vy);
+    }
+    mctx.closePath();
+    mctx.fillStyle = 'rgba(5, 8, 14, 0.56)';
+    mctx.fill('evenodd');
+    mctx.restore();
+
+    // 6. Soft circular sight hint around player inside visible polygon
+    const mx = ox + playerX * scale;
+    const my = oy + playerY * scale;
+    mctx.save();
+    mctx.beginPath();
+    for (let i = 0; i < FOG_RAY_COUNT; i++) {
+      const vx = ox + this.visPolyX[i] * scale;
+      const vy = oy + this.visPolyY[i] * scale;
+      if (i === 0) mctx.moveTo(vx, vy);
+      else mctx.lineTo(vx, vy);
+    }
+    mctx.closePath();
+    mctx.clip();
+    const lg = mctx.createRadialGradient(mx, my, 1, mx, my, visionRadius * scale);
+    lg.addColorStop(0, 'rgba(56, 189, 248, 0.34)');
+    lg.addColorStop(1, 'rgba(56, 189, 248, 0.03)');
+    mctx.fillStyle = lg;
+    mctx.fillRect(ox, oy, mapW, mapH);
+    mctx.restore();
+
+    // 7. Monsters ONLY if currently inside live wall-blocked vision (hidden in both black & dimmed fog!)
+    for (let i = 0; i < visibleEnemies.length; i++) {
+      const e = visibleEnemies[i];
+      const ex = ox + e.x * scale;
+      const ey = oy + e.y * scale;
+      mctx.fillStyle =
+        e.tier === 'boss'
+          ? '#ef4444'
+          : e.tier === 'sub_boss'
+            ? '#facc15'
+            : e.tier === 'elite'
+              ? '#c084fc'
+              : '#fb7185';
+      const er = e.tier === 'boss' ? 3.2 : e.tier === 'sub_boss' ? 2.6 : 1.9;
+      mctx.beginPath();
+      mctx.arc(ex, ey, er, 0, Math.PI * 2);
+      mctx.fill();
+    }
+
+    // 8. Layer 1 pitch-black mask covering unexplored regions identically to main screen
+    if (this.exploredCanvas) {
+      mctx.drawImage(this.exploredCanvas, ox, oy, mapW, mapH);
+    }
+
+    // 9. Prominent glowing player dot
+    mctx.save();
+    mctx.fillStyle = 'rgba(56, 189, 248, 0.38)';
+    mctx.beginPath();
+    mctx.arc(mx, my, 6.2, 0, Math.PI * 2);
+    mctx.fill();
+    mctx.fillStyle = '#ffffff';
+    mctx.strokeStyle = '#0284c7';
+    mctx.lineWidth = 1.6;
+    mctx.beginPath();
+    mctx.arc(mx, my, 3.2, 0, Math.PI * 2);
+    mctx.fill();
+    mctx.stroke();
+    mctx.restore();
+  }
+}
 
 export interface TileDeco {
   col: number;
@@ -444,133 +1234,206 @@ export function drawGraveyardFloor2D(
   worldW: number,
   worldH: number,
   tiles: TileDeco[],
-  elapsed: number
+  elapsed: number,
+  viewLeft?: number,
+  viewTop?: number,
+  viewRight?: number,
+  viewBottom?: number
 ) {
   const backdrop = getGraveyardBackdropCanvas(worldW, worldH, tiles);
   if (backdrop) {
-    ctx.drawImage(backdrop, 0, 0);
+    if (
+      viewLeft !== undefined &&
+      viewTop !== undefined &&
+      viewRight !== undefined &&
+      viewBottom !== undefined
+    ) {
+      const sx = Math.max(0, Math.floor(viewLeft));
+      const sy = Math.max(0, Math.floor(viewTop));
+      const sw = Math.min(worldW, Math.ceil(viewRight)) - sx;
+      const sh = Math.min(worldH, Math.ceil(viewBottom)) - sy;
+      if (sw > 0 && sh > 0) {
+        ctx.drawImage(backdrop, sx, sy, sw, sh, sx, sy, sw, sh);
+      }
+    } else {
+      ctx.drawImage(backdrop, 0, 0);
+    }
   }
 
-  // Animated Central Haunted Seal + Drifting Cemetery Ground Mist
+  const culled =
+    viewLeft !== undefined &&
+    viewTop !== undefined &&
+    viewRight !== undefined &&
+    viewBottom !== undefined;
+
+  // Animated Central Haunted Seal (only render if inside camera)
   const cx = worldW / 2;
   const cy = worldH / 2;
-  const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, 210);
-  grad.addColorStop(0, 'rgba(34, 211, 238, 0.11)');
-  grad.addColorStop(0.55, 'rgba(168, 85, 247, 0.08)');
-  grad.addColorStop(1, 'rgba(15, 23, 28, 0)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 210, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(elapsed * 0.05);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-  ctx.lineWidth = 2.4;
-  ctx.setLineDash([18, 14]);
-  ctx.beginPath();
-  ctx.arc(0, 0, 128, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-
-  // Subtle drifting mist clouds near edges
-  ctx.save();
-  for (let m = 0; m < 6; m++) {
-    const mx = ((elapsed * 18 + m * 290) % (worldW + 260)) - 130;
-    const my = m % 2 === 0 ? 110 + (m * 43) % 120 : worldH - 120 - (m * 37) % 110;
-    const mg = ctx.createRadialGradient(mx, my, 10, mx, my, 165);
-    mg.addColorStop(0, 'rgba(148, 178, 186, 0.09)');
-    mg.addColorStop(1, 'rgba(148, 178, 186, 0)');
-    ctx.fillStyle = mg;
+  if (
+    !culled ||
+    (cx + 220 >= viewLeft && cx - 220 <= viewRight && cy + 220 >= viewTop && cy - 220 <= viewBottom)
+  ) {
+    const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, 210);
+    grad.addColorStop(0, 'rgba(34, 211, 238, 0.11)');
+    grad.addColorStop(0.55, 'rgba(168, 85, 247, 0.08)');
+    grad.addColorStop(1, 'rgba(15, 23, 28, 0)');
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.ellipse(mx, my, 165, 65, 0, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 210, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(elapsed * 0.05);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([18, 14]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 128, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Subtle drifting mist clouds near edges (culled to camera)
+  ctx.save();
+  for (let m = 0; m < 4; m++) {
+    const mx = ((elapsed * 16 + m * 680) % (worldW + 300)) - 150;
+    const my = m % 2 === 0 ? 115 + (m * 43) % 120 : worldH - 125 - (m * 37) % 110;
+    if (
+      culled &&
+      (mx + 180 < viewLeft || mx - 180 > viewRight || my + 80 < viewTop || my - 80 > viewBottom)
+    ) {
+      continue;
+    }
+    ctx.fillStyle = 'rgba(148, 178, 186, 0.055)';
+    ctx.beginPath();
+    ctx.ellipse(mx, my, 165, 58, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
 }
 
-export function drawGraveProp2D(ctx: CanvasRenderingContext2D, prop: GraveProp, elapsed: number) {
+export function drawGraveProp2D(
+  ctx: CanvasRenderingContext2D,
+  prop: GraveProp,
+  elapsed: number,
+  dismantleProgress = 0
+) {
+  if (dismantleProgress >= 1) return;
   ctx.save();
-  ctx.translate(prop.x, prop.y);
-  ctx.scale(prop.scale, prop.scale);
+  const shake =
+    dismantleProgress > 0 && dismantleProgress < 0.95
+      ? Math.sin(elapsed * 42 + prop.id) * 3.5 * (1 - dismantleProgress * 0.4)
+      : 0;
+  const shrink = 1 - dismantleProgress * 0.65;
+  ctx.translate(prop.x + shake, prop.y + dismantleProgress * 12);
+  ctx.scale(prop.scale * shrink, prop.scale * Math.max(0.15, 1 - dismantleProgress * 0.85));
+  if (dismantleProgress > 0) {
+    ctx.globalAlpha = Math.max(0, 1 - dismantleProgress * 1.15);
+  }
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(6, 9, 13, 0.6)';
+  // Ground contact shadow (deep & solid to anchor thick walls clearly off the earth)
+  ctx.fillStyle = 'rgba(3, 5, 10, 0.72)';
   ctx.beginPath();
-  ctx.ellipse(4, 10, prop.radius * 1.18, prop.radius * 0.56, 0, 0, Math.PI * 2);
+  ctx.ellipse(4, 12, prop.radius * 1.24, prop.radius * 0.6, 0, 0, Math.PI * 2);
   ctx.fill();
 
   if (prop.kind === 'tombstone') {
-    // Dirt mound & moss base
-    ctx.fillStyle = '#26201c';
+    // Raised stone plinth separating gravestone cleanly from soil
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#070a0f';
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.ellipse(0, 10, 22, 9, 0, 0, Math.PI * 2);
+    ctx.roundRect(-24, 1, 48, 13, 3);
     ctx.fill();
+    ctx.stroke();
 
-    // Thick 3D beveled gravestone slab
-    ctx.fillStyle = '#38414a';
-    ctx.strokeStyle = '#0e1318';
-    ctx.lineWidth = 2.4;
+    // Thick beveled gravestone slab (high-contrast stone vs dark ground)
+    ctx.fillStyle = '#4f5d6c';
+    ctx.strokeStyle = '#070a0f';
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
-    ctx.moveTo(-18, 6);
-    ctx.lineTo(-18, -32);
-    if (prop.variant === 0) ctx.quadraticCurveTo(0, -49, 18, -32);
+    ctx.moveTo(-21, 5);
+    ctx.lineTo(-21, -34);
+    if (prop.variant === 0) ctx.quadraticCurveTo(0, -54, 21, -34);
     else if (prop.variant === 1) {
-      ctx.lineTo(0, -47);
-      ctx.lineTo(18, -32);
+      ctx.lineTo(0, -52);
+      ctx.lineTo(21, -34);
     } else {
-      ctx.lineTo(-11, -42);
-      ctx.lineTo(11, -42);
-      ctx.lineTo(18, -32);
+      ctx.lineTo(-13, -46);
+      ctx.lineTo(13, -46);
+      ctx.lineTo(21, -34);
     }
-    ctx.lineTo(18, 6);
+    ctx.lineTo(21, 5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Front weathered stone face
-    ctx.fillStyle = '#53606d';
-    ctx.beginPath();
-    ctx.moveTo(-14, 4);
-    ctx.lineTo(-14, -29);
-    ctx.quadraticCurveTo(0, -43, 14, -29);
-    ctx.lineTo(14, 4);
-    ctx.closePath();
-    ctx.fill();
-
-    // Etched cross & cracks
-    ctx.strokeStyle = '#1f2830';
+    // Crisp moonlit top rim highlight for unmistakable wall edge
+    ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(0, -30);
-    ctx.lineTo(0, -10);
-    ctx.moveTo(-7, -23);
-    ctx.lineTo(7, -23);
+    ctx.moveTo(-18, -33);
+    if (prop.variant === 0) ctx.quadraticCurveTo(0, -51, 18, -33);
+    else if (prop.variant === 1) {
+      ctx.lineTo(0, -49);
+      ctx.lineTo(18, -33);
+    } else {
+      ctx.lineTo(-12, -43);
+      ctx.lineTo(12, -43);
+      ctx.lineTo(18, -33);
+    }
     ctx.stroke();
 
-    // Moss & thorny vine wrapping stone
-    ctx.fillStyle = 'rgba(72, 112, 70, 0.72)';
+    // Front chiseled stone face
+    ctx.fillStyle = '#6c7c8d';
     ctx.beginPath();
-    ctx.ellipse(-9, 2, 7.5, 3.8, 0.25, 0, Math.PI * 2);
-    ctx.ellipse(10, -18, 5, 3, -0.4, 0, Math.PI * 2);
+    ctx.moveTo(-15, 2);
+    ctx.lineTo(-15, -30);
+    ctx.quadraticCurveTo(0, -45, 15, -30);
+    ctx.lineTo(15, 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Etched dark cross
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -32);
+    ctx.lineTo(0, -10);
+    ctx.moveTo(-8, -24);
+    ctx.lineTo(8, -24);
+    ctx.stroke();
+
+    // Moss edge
+    ctx.fillStyle = 'rgba(74, 124, 76, 0.8)';
+    ctx.beginPath();
+    ctx.ellipse(-11, 2, 8, 3.8, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(12, -19, 5.2, 3, -0.4, 0, Math.PI * 2);
     ctx.fill();
   } else if (prop.kind === 'dead_tree') {
-    // Gnarled twisted tree trunk & leafless branches (matching screenshot trees!)
-    ctx.strokeStyle = '#090c0f';
-    ctx.fillStyle = '#25262a';
-    ctx.lineWidth = 2.4;
+    // Gnarled twisted tree trunk & leafless branches with bold dark silhouette
+    ctx.strokeStyle = '#070a0f';
+    ctx.fillStyle = '#332f2e';
+    ctx.lineWidth = 3;
 
     ctx.beginPath();
-    ctx.moveTo(-15, 10);
-    ctx.quadraticCurveTo(-8, -18, -6, -46);
-    ctx.lineTo(6, -46);
-    ctx.quadraticCurveTo(8, -18, 16, 10);
+    ctx.moveTo(-16, 10);
+    ctx.quadraticCurveTo(-9, -18, -7, -46);
+    ctx.lineTo(7, -46);
+    ctx.quadraticCurveTo(9, -18, 17, 10);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Twisted branches with dark bark outline
+    // Moonlit bark edge
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-6, -44);
+    ctx.quadraticCurveTo(-7, -18, -13, 8);
+    ctx.stroke();
+
     const branches =
       prop.variant === 0
         ? [
@@ -585,100 +1448,214 @@ export function drawGraveProp2D(ctx: CanvasRenderingContext2D, prop: GraveProp, 
           ];
     ctx.lineCap = 'round';
     for (const [x0, y0, cx1, cy1, x1, y1] of branches) {
-      ctx.strokeStyle = '#0b0e12';
-      ctx.lineWidth = 7.5;
+      ctx.strokeStyle = '#070a0f';
+      ctx.lineWidth = 8.5;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.quadraticCurveTo(cx1, cy1, x1, y1);
       ctx.stroke();
 
-      ctx.strokeStyle = '#2a2d33';
-      ctx.lineWidth = 4.2;
+      ctx.strokeStyle = '#3e3a38';
+      ctx.lineWidth = 4.6;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.quadraticCurveTo(cx1, cy1, x1, y1);
       ctx.stroke();
 
-      ctx.strokeStyle = '#0b0e12';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = '#070a0f';
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
       ctx.moveTo((cx1 + x1) * 0.5, (cy1 + y1) * 0.5);
       ctx.lineTo(x1 + (x1 > 0 ? 12 : -12), y1 - 10);
       ctx.stroke();
     }
   } else if (prop.kind === 'crypt') {
-    // Stone mausoleum crypt with mossy roof & steps
-    ctx.fillStyle = '#3b444f';
-    ctx.strokeStyle = '#0e1318';
-    ctx.lineWidth = 2.5;
-    ctx.fillRect(-28, -36, 56, 44);
-    ctx.strokeRect(-28, -36, 56, 44);
+    // Heavy stone mausoleum wall block with crisp architectural depth
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = '#06090e';
+    ctx.lineWidth = 3.4;
+    ctx.fillRect(-31, -38, 62, 48);
+    ctx.strokeRect(-31, -38, 62, 48);
 
-    // Side pillars
-    ctx.fillStyle = '#53606e';
-    ctx.fillRect(-26, -34, 8, 40);
-    ctx.fillRect(18, -34, 8, 40);
+    // Side highlight pilasters
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(-29, -36, 9, 44);
+    ctx.fillRect(20, -36, 9, 44);
 
-    // Gabled pediment roof
-    ctx.fillStyle = '#4c5763';
+    // Horizontal stone masonry seams
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(-34, -36);
-    ctx.lineTo(0, -60);
-    ctx.lineTo(34, -36);
+    ctx.moveTo(-30, -22);
+    ctx.lineTo(30, -22);
+    ctx.moveTo(-30, -8);
+    ctx.lineTo(30, -8);
+    ctx.stroke();
+
+    // Thick gabled pediment roof with bright moonlit cap
+    ctx.fillStyle = '#5a697b';
+    ctx.strokeStyle = '#06090e';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-37, -37);
+    ctx.lineTo(0, -64);
+    ctx.lineTo(37, -37);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Dark doorway
-    ctx.fillStyle = '#070a0e';
-    ctx.beginPath();
-    ctx.moveTo(-10, 8);
-    ctx.lineTo(-10, -14);
-    ctx.arc(0, -14, 10, Math.PI, 0);
-    ctx.lineTo(10, 8);
-    ctx.closePath();
-    ctx.fill();
-
-    // Moss patches on roof
-    ctx.fillStyle = 'rgba(74, 114, 72, 0.65)';
-    ctx.beginPath();
-    ctx.ellipse(-10, -43, 12, 4.5, -0.38, 0, Math.PI * 2);
-    ctx.ellipse(12, -39, 8, 3.5, 0.35, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.fillStyle = '#434d57';
-    ctx.strokeStyle = '#0f1419';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(-19, 6);
-    ctx.lineTo(-15, -14);
-    ctx.lineTo(2, -19);
-    ctx.lineTo(18, -9);
-    ctx.lineTo(20, 6);
+    ctx.moveTo(-34, -39);
+    ctx.lineTo(0, -61);
+    ctx.lineTo(34, -39);
+    ctx.stroke();
+
+    // Deep dark archway
+    ctx.fillStyle = '#05070b';
+    ctx.beginPath();
+    ctx.moveTo(-11, 10);
+    ctx.lineTo(-11, -15);
+    ctx.arc(0, -15, 11, Math.PI, 0);
+    ctx.lineTo(11, 10);
+    ctx.closePath();
+    ctx.fill();
+
+    // Moss accents
+    ctx.fillStyle = 'rgba(74, 124, 76, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(-11, -45, 13, 4.8, -0.38, 0, Math.PI * 2);
+    ctx.ellipse(13, -40, 8.5, 3.6, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (prop.kind === 'fence') {
+    // Solid thick stone-and-iron maze barrier wall (clearly separates lanes & blocks light!)
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = '#06090e';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.roundRect(-29, -20, 58, 32, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Brighter beveled stone wall top coping for instant maze clarity
+    ctx.fillStyle = '#738294';
+    ctx.fillRect(-26, -18, 52, 7);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-26, -18);
+    ctx.lineTo(26, -18);
+    ctx.stroke();
+
+    // Brick seams on lower wall block
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-28, -5);
+    ctx.lineTo(28, -5);
+    ctx.moveTo(-10, -11);
+    ctx.lineTo(-10, 10);
+    ctx.moveTo(10, -11);
+    ctx.lineTo(10, 10);
+    ctx.stroke();
+
+    // Heavy horizontal iron rail above stone wall
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#06090e';
+    ctx.lineWidth = 2;
+    ctx.fillRect(-29, -39, 58, 6);
+    ctx.strokeRect(-29, -39, 58, 6);
+
+    // Thick wrought-iron spikes
+    for (const px of [-21, -10.5, 0, 10.5, 21]) {
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#06090e';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(px - 3.2, -19);
+      ctx.lineTo(px - 3.2, -43);
+      ctx.lineTo(px, -53);
+      ctx.lineTo(px + 3.2, -43);
+      ctx.lineTo(px + 3.2, -19);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Center fortified stone pillar cap
+    ctx.fillStyle = '#5c6b7c';
+    ctx.strokeStyle = '#06090e';
+    ctx.lineWidth = 2.8;
+    ctx.fillRect(-9, -42, 18, 52);
+    ctx.strokeRect(-9, -42, 18, 52);
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.roundRect(-11, -48, 22, 8, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Moss patches on wall base
+    ctx.fillStyle = 'rgba(74, 124, 76, 0.78)';
+    ctx.beginPath();
+    ctx.ellipse(-16, 8, 8, 3.6, 0.15, 0, Math.PI * 2);
+    ctx.ellipse(17, -14, 5.5, 2.8, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Chunky high-contrast faceted boulder
+    ctx.fillStyle = '#556372';
+    ctx.strokeStyle = '#06090e';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-23, 8);
+    ctx.lineTo(-19, -17);
+    ctx.lineTo(2, -24);
+    ctx.lineTo(22, -12);
+    ctx.lineTo(24, 8);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(72, 112, 70, 0.55)';
+    // Upper moonlit stone facet
+    ctx.fillStyle = '#7b8c9d';
     ctx.beginPath();
-    ctx.ellipse(-4, -8, 8, 4, 0.2, 0, Math.PI * 2);
+    ctx.moveTo(-16, -15);
+    ctx.lineTo(2, -21);
+    ctx.lineTo(19, -11);
+    ctx.lineTo(5, -4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp rim highlight
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-17, -15);
+    ctx.lineTo(2, -21);
+    ctx.lineTo(19, -11);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(74, 124, 76, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(-6, -4, 9, 4.2, 0.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Eerie cyan / purple soul wisp floating near graves
+  // Lightweight soul wisp near graves (avoids expensive per-prop radial gradient creation)
   if (prop.hasWisp) {
     const col = prop.wispColor || '#22d3ee';
     const wx = Math.sin(elapsed * 2.2 + prop.id) * 9;
     const wy = -28 - Math.abs(Math.cos(elapsed * 1.7 + prop.id)) * 12;
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(wx, wy, 1, wx, wy, 22);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.35, col);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
+    ctx.globalAlpha = 0.26;
+    ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.arc(wx, wy, 22, 0, Math.PI * 2);
+    ctx.arc(wx, wy, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(wx, wy, 3.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -928,7 +1905,8 @@ export function drawBossTombLandmark(
   subBossAlive: boolean,
   subBossCountdown: number,
   bossAlive: boolean,
-  bossCountdown: number
+  bossCountdown: number,
+  unconqueredMode?: { subBossDefeated: boolean; bossDefeated: boolean }
 ) {
   ctx.save();
   ctx.translate(BOSS_TOMB_X, BOSS_TOMB_Y);
@@ -1055,19 +2033,38 @@ export function drawBossTombLandmark(
   ctx.fillText('NGÔI MỘ LỚN', 0, -221);
 
   ctx.font = '700 12px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillStyle = '#facc15';
-  ctx.fillText(
-    subBossAlive ? 'Boss Vàng: ĐANG SỐNG' : `Boss Vàng: ${fmtTombTimer(subBossCountdown)}`,
-    0,
-    -200
-  );
+  if (unconqueredMode) {
+    ctx.fillStyle = '#facc15';
+    ctx.fillText(
+      unconqueredMode.subBossDefeated ? 'Boss Vàng: ĐÃ HẠ' : 'Boss Vàng: Phía Đông Nam',
+      0,
+      -200
+    );
+    ctx.fillStyle = '#f87171';
+    ctx.fillText(
+      unconqueredMode.bossDefeated
+        ? 'Boss Đỏ: ĐÃ HẠ'
+        : unconqueredMode.subBossDefeated
+          ? 'Boss Đỏ: ĐANG CHỜ TẠI ĐÂY'
+          : 'Boss Đỏ: Hạ Boss Vàng trước',
+      0,
+      -182
+    );
+  } else {
+    ctx.fillStyle = '#facc15';
+    ctx.fillText(
+      subBossAlive ? 'Boss Vàng: ĐANG SỐNG' : `Boss Vàng: ${fmtTombTimer(subBossCountdown)}`,
+      0,
+      -200
+    );
 
-  ctx.fillStyle = '#f87171';
-  ctx.fillText(
-    bossAlive ? 'Boss Đỏ: ĐANG SỐNG' : `Boss Đỏ: ${fmtTombTimer(bossCountdown)}`,
-    0,
-    -182
-  );
+    ctx.fillStyle = '#f87171';
+    ctx.fillText(
+      bossAlive ? 'Boss Đỏ: ĐANG SỐNG' : `Boss Đỏ: ${fmtTombTimer(bossCountdown)}`,
+      0,
+      -182
+    );
+  }
 
   ctx.restore();
 }

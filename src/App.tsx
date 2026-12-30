@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Axe,
   BookOpen,
@@ -9,9 +9,12 @@ import {
   Eye,
   Flame,
   Gem,
+  LogIn,
+  Map as MapIcon,
   Orbit,
   Play,
   Plus,
+  RotateCcw,
   Shield,
   Shirt,
   Skull,
@@ -34,21 +37,31 @@ import {
 import {
   computeSkillCooldown,
   computeSkillDamage,
+  getSkillTemplate,
   RARITY_INFO,
-  SKILL_TEMPLATES,
 } from './chibi/skills.ts';
+import { loadItemsCatalog } from './chibi/itemsCatalog.ts';
+import { DEFAULT_APPEARANCE_MALE } from './chibi/types.ts';
 import type {
   BoneMaterialType,
+  CharacterAppearance,
+  CharacterGender,
+  CharacterProfession,
+  EditorBrush,
+  EditorMode,
   EquipSlotKey,
   EquipmentItem,
   GamePhase,
   HudSnapshot,
+  OnlinePlayerSummary,
   OwnedSkill,
   SkillId,
   SkillRarity,
   SkillTemplate,
   StatKey,
+  WorldChatMessage,
 } from './chibi/types.ts';
+import type { CoopConnectionStatus } from './chibi/coopClient.ts';
 import {
   canInscribeSkillInBook,
   createInitialForgeResources,
@@ -59,10 +72,15 @@ import {
 } from './chibi/forge.ts';
 import { isDragAimSkill } from './chibi/vfxAssets.ts';
 import { CloudAccountBar } from './components/CloudAccountBar.tsx';
+import { CharacterCreatorModal } from './components/CharacterCreatorModal.tsx';
+import { CoopOverlay } from './components/CoopOverlay.tsx';
 import { useFirebase } from './contexts/FirebaseContext.tsx';
-import { computeSaveSignature } from './services/cloudSave.ts';
+import { computeSaveSignature, DEV_DISABLE_CLOUD_SAVE } from './services/cloudSave.ts';
 import { SkillPreviewCanvas } from './components/SkillPreviewCanvas.tsx';
 import { SkillTypeBadge } from './components/SkillTypeBadge.tsx';
+import { AngelWingsIcon, TeleportMapModal } from './components/TeleportMapModal.tsx';
+import { MinimapHud } from './components/MinimapHud.tsx';
+import { MapEditorHud } from './components/MapEditorHud.tsx';
 import { MultiColorBoneEquipSvg } from './components/BlacksmithIcons.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
@@ -70,10 +88,17 @@ import {
   attachAndroidAppStateListener,
   attachAndroidBackButton,
 } from './utils/androidBridge.ts';
+import {
+  clearCachesAndUnregisterSw,
+  clearLocalGameCacheOnly,
+  consumeBootStorageAuditNotice,
+  reloadGameClean,
+} from './utils/localStorageGuard.ts';
 
-const BlacksmithModal = lazy(() =>
-  import('./components/BlacksmithModal.tsx').then((m) => ({ default: m.BlacksmithModal }))
-);
+import { BlacksmithModal } from './components/BlacksmithModal.tsx';
+
+const getRarityInfo = (rarity: unknown) =>
+  RARITY_INFO[rarity as SkillRarity] ?? RARITY_INFO.common;
 
 function SkillIcon({ icon, className }: { icon: SkillTemplate['icon']; className?: string }) {
   switch (icon) {
@@ -159,6 +184,28 @@ function EquipIcon({
     case 'ring':
       return <Gem className={className} />;
   }
+}
+
+function ItemVisualIcon({
+  item,
+  className,
+}: {
+  item: EquipmentItem;
+  className?: string;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  if (item.image && !imgFailed) {
+    return (
+      <img
+        src={item.image}
+        alt={item.name}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        className={`object-contain ${className ?? 'w-6 h-6'}`}
+      />
+    );
+  }
+  return <EquipIcon icon={item.icon} boneColors={item.boneColors} className={className} />;
 }
 
 function SimpleHeadIcon({ className = 'w-6 h-6' }: { className?: string }) {
@@ -260,10 +307,14 @@ const BONE_META: {
 
 function HeroPortrait({
   equippedGear,
+  gender = 'male',
+  appearance,
   size = 52,
   className = '',
 }: {
   equippedGear: Record<EquipSlotKey, EquipmentItem | null>;
+  gender?: CharacterGender;
+  appearance?: CharacterAppearance;
   size?: number;
   className?: string;
 }) {
@@ -271,12 +322,12 @@ function HeroPortrait({
   useEffect(() => {
     const redraw = () => {
       if (canvasRef.current) {
-        drawHeroPortraitCanvas(canvasRef.current, equippedGear, 0);
+        drawHeroPortraitCanvas(canvasRef.current, equippedGear, 0, gender, appearance);
       }
     };
     redraw();
     return subscribeHeroSpritesLoaded(redraw);
-  }, [equippedGear]);
+  }, [equippedGear, gender, appearance]);
   return (
     <canvas
       ref={canvasRef}
@@ -386,16 +437,44 @@ const INITIAL_HUD: HudSnapshot = {
   boneMaterials: { white: 10, blue: 10, gold: 10, red: 10 },
   nearBlacksmith: false,
   forgeOpenSeq: 0,
+  graveyardConquered: false,
+  graveyardKilledCount: 0,
+  graveyardTotalTargets: 100,
+  graveyardSubBossDefeated: false,
+  graveyardBossDefeated: false,
+  graveyardFogPct: 0,
+  cutscenePhase: 'none',
+  cutsceneBanner: '',
+  profession: 'adventurer',
+  farmGateNotice: null,
 };
-
-const ALL_SKILL_IDS = Object.keys(SKILL_TEMPLATES) as SkillId[];
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<ChibiGameEngine | null>(null);
-  const { authReady, profileReady, user, fetchSave, pushSave, removeSave } = useFirebase();
+  const {
+    authReady,
+    profileReady,
+    user,
+    characterProfile,
+    signInWithGoogle: signIn,
+    signOutAccount: signOut,
+    cloudError: authError,
+    quotaLimited,
+    reportQuotaExceeded,
+    updateCharacterProfile,
+    fetchSave,
+    pushSave,
+    removeSave,
+  } = useFirebase();
   const [phase, setPhase] = useState<GamePhase>('title');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [coopState, setCoopState] = useState<{
+    status: CoopConnectionStatus;
+    players: OnlinePlayerSummary[];
+    chat: WorldChatMessage[];
+  }>({ status: 'disconnected', players: [], chat: [] });
+  const [signingIn, setSigningIn] = useState(false);
   const equippedGearRef = useRef(hud.equippedGear);
   equippedGearRef.current = hud.equippedGear;
   const loadedUidRef = useRef<string | null>(null);
@@ -435,6 +514,32 @@ export default function App() {
     return ok;
   }, [user, removeSave]);
 
+  useEffect(() => {
+    void loadItemsCatalog();
+  }, []);
+
+  const [bootRepairNotice, setBootRepairNotice] = useState<string | null>(null);
+  const [resetCacheConfirmOpen, setResetCacheConfirmOpen] = useState(false);
+  const [resettingCache, setResettingCache] = useState(false);
+
+  useEffect(() => {
+    const notice = consumeBootStorageAuditNotice();
+    if (!notice) return;
+    setBootRepairNotice(notice);
+    const timer = window.setTimeout(() => {
+      setBootRepairNotice((prev) => (prev === notice ? null : prev));
+    }, 5500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const handleConfirmResetLocalCache = useCallback(async () => {
+    if (resettingCache) return;
+    setResettingCache(true);
+    clearLocalGameCacheOnly();
+    await clearCachesAndUnregisterSw();
+    await reloadGameClean();
+  }, [resettingCache]);
+
   // Auto-load cloud save once per sign-in session
   useEffect(() => {
     if (!authReady) return;
@@ -469,9 +574,36 @@ export default function App() {
     };
   }, [authReady, profileReady, user, fetchSave]);
 
+  // Connect/disconnect real-time Co-op shared world channel based on verified Google profile
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (user && user.emailVerified && profileReady && characterProfile && !quotaLimited && !DEV_DISABLE_CLOUD_SAVE) {
+      engine.connectCoop(
+        user.uid,
+        characterProfile.characterName,
+        characterProfile.gender,
+        characterProfile.appearance
+      );
+    } else {
+      engine.disconnectCoop();
+    }
+  }, [user, profileReady, characterProfile, quotaLimited, phase]);
+
+  // Keep conquest-completion save callback bound to latest authenticated pushSave
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setOnConquestComplete(() => {
+      if (user && user.emailVerified && profileReady && !DEV_DISABLE_CLOUD_SAVE) {
+        void pushSave(engine.exportCloudSave());
+      }
+    });
+  }, [user, profileReady, pushSave]);
+
   // Debounced quota-efficient cloud save on meaningful gameplay progression (never per frame/drag)
   useEffect(() => {
-    if (phase !== 'playing' || !user || !user.emailVerified || !profileReady || !engineRef.current) return;
+    if (DEV_DISABLE_CLOUD_SAVE || phase !== 'playing' || !user || !user.emailVerified || !profileReady || !engineRef.current) return;
     if (loadedUidRef.current !== user.uid) return;
 
     const snapshot = engineRef.current.exportCloudSave();
@@ -527,7 +659,7 @@ export default function App() {
   const [zoneBanner, setZoneBanner] = useState<{
     title: string;
     subtitle: string;
-    isCitadel: boolean;
+    zone: 'citadel' | 'farm' | 'smithy' | 'graveyard' | 'custom';
     fading: boolean;
   } | null>(null);
 
@@ -537,11 +669,29 @@ export default function App() {
       return;
     }
 
-    const isCitadel = hud.zone === 'citadel';
+    const currentZone = hud.zone;
     setZoneBanner({
-      title: isCitadel ? 'Tòa Thành' : 'Nghĩa Trang',
-      subtitle: isCitadel ? 'Khu vực an toàn' : 'Khu vực chiến đấu',
-      isCitadel,
+      title:
+        currentZone === 'citadel'
+          ? 'Tòa Thành'
+          : currentZone === 'farm'
+            ? 'Farm (Nông Trại)'
+            : currentZone === 'smithy'
+              ? 'Thợ Rèn'
+              : currentZone === 'custom'
+                ? 'Map Trống'
+                : 'Nghĩa Trang',
+      subtitle:
+        currentZone === 'citadel'
+          ? 'Khu vực an toàn'
+          : currentZone === 'farm'
+            ? 'Khu vực canh tác & chăn nuôi'
+            : currentZone === 'smithy'
+              ? 'Hang động cửa ngõ khai thác'
+              : currentZone === 'custom'
+                ? 'Bản đồ tự thiết kế'
+                : 'Khu vực chiến đấu',
+      zone: currentZone,
       fading: false,
     });
 
@@ -576,6 +726,19 @@ export default function App() {
   const [bookTargetSlot, setBookTargetSlot] = useState<0 | 1 | null>(null);
   const [bookMsg, setBookMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [forgeOpen, setForgeOpen] = useState(false);
+  const [appearanceModalOpen, setAppearanceModalOpen] = useState(false);
+  const [teleportModalOpen, setTeleportModalOpen] = useState(false);
+  const [mapEditorOpen, setMapEditorOpen] = useState(false);
+  const [editorTouchMode, setEditorTouchMode] = useState<'draw' | 'pan'>('draw');
+  const [editorBrush, setEditorBrush] = useState<EditorBrush>({
+    tool: 'tree',
+    variant: 'green_tree',
+    portalTarget: 'citadel',
+  });
+  const mapEditorOpenRef = useRef(mapEditorOpen);
+  mapEditorOpenRef.current = mapEditorOpen;
+  const editorTouchModeRef = useRef(editorTouchMode);
+  editorTouchModeRef.current = editorTouchMode;
   const lastForgeSeqRef = useRef(0);
   const [previewSkillId, setPreviewSkillId] = useState<SkillId | null>(null);
   const [offerPreviewUid, setOfferPreviewUid] = useState<string | null>(null);
@@ -588,7 +751,21 @@ export default function App() {
 
   // Multi-touch Pinch-to-Zoom & 1-Finger Free-Pan camera state (canvas only)
   const touchPointsRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const tapCheckRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const pinchDistRef = useRef<number | null>(null);
+  const editorPinchMidRef = useRef<{ x: number; y: number } | null>(null);
+  const editorHadMultiTouchRef = useRef(false);
+  const editorPendingTouchRef = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    committed: boolean;
+  } | null>(null);
+  const editorPaintingRef = useRef<{ active: boolean; id: number | null }>({
+    active: false,
+    id: null,
+  });
   const middlePanRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
     active: false,
     lastX: 0,
@@ -667,6 +844,12 @@ export default function App() {
     const engine = new ChibiGameEngine(canvas, (snapshot) => {
       setHud(snapshot);
     });
+    engine.setOnOnlineStateChange((state) => {
+      setCoopState(state);
+    });
+    engine.setOnQuotaExceeded(() => {
+      reportQuotaExceeded();
+    });
     engineRef.current = engine;
     engine.startLoop();
 
@@ -674,14 +857,31 @@ export default function App() {
     window.addEventListener('resize', handleResize);
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
+      }
+      if (mapEditorOpenRef.current) {
+        if (e.code === 'Escape') {
+          setMapEditorOpen(false);
+        }
+        return;
       }
       if ((e.code === 'KeyB' || e.code === 'KeyK') && !e.repeat) {
         setSkillsOpen((prev) => !prev);
         setStatsOpen(false);
         setEquipOpen(false);
         setSummonManagerOpen(false);
+        setTeleportModalOpen(false);
         return;
       }
       if (e.code === 'KeyC' && !e.repeat) {
@@ -689,6 +889,7 @@ export default function App() {
         setSkillsOpen(false);
         setEquipOpen(false);
         setSummonManagerOpen(false);
+        setTeleportModalOpen(false);
         return;
       }
       if (e.code === 'KeyI' && !e.repeat) {
@@ -696,6 +897,7 @@ export default function App() {
         setSkillsOpen(false);
         setStatsOpen(false);
         setSummonManagerOpen(false);
+        setTeleportModalOpen(false);
         return;
       }
       if (e.code === 'KeyV' && !e.repeat) {
@@ -723,6 +925,7 @@ export default function App() {
         setStatsOpen(false);
         setEquipOpen(false);
         setSummonManagerOpen(false);
+        setTeleportModalOpen(false);
         setForgeOpen((prev) => {
           if (prev) engine.markBlacksmithClosed();
           return false;
@@ -749,6 +952,8 @@ export default function App() {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
+      engine.setOnOnlineStateChange(undefined);
+      engine.disconnectCoop();
       engine.stopLoop();
       engineRef.current = null;
     };
@@ -763,6 +968,7 @@ export default function App() {
       setEquipOpen(false);
       setSummonManagerOpen(false);
       setForgeOpen(true);
+      setAppearanceModalOpen(false);
     }
   }, [hud.forgeOpenSeq]);
 
@@ -771,9 +977,221 @@ export default function App() {
     statsOpen ||
     equipOpen ||
     forgeOpen ||
+    appearanceModalOpen ||
+    teleportModalOpen ||
     summonManagerOpen ||
     bookModalOpen ||
     forgetConfirm !== null;
+
+  // Auto-close teleport mini-map if Thánh Kiếm Thiên Thần is unequipped
+  useEffect(() => {
+    if (!hud.angelSwordEquipped && teleportModalOpen) {
+      setTeleportModalOpen(false);
+    }
+  }, [hud.angelSwordEquipped, teleportModalOpen]);
+
+  // Sync Map Editor active mode to game engine
+  useEffect(() => {
+    engineRef.current?.setMapEditorActive(mapEditorOpen);
+    if (mapEditorOpen) {
+      editorPaintingRef.current = { active: false, id: null };
+      editorPendingTouchRef.current = null;
+      editorHadMultiTouchRef.current = false;
+      editorPinchMidRef.current = null;
+      touchPointsRef.current.clear();
+      pinchDistRef.current = null;
+      engineRef.current?.setEditorBrush(editorBrush);
+    } else {
+      editorPendingTouchRef.current = null;
+      editorHadMultiTouchRef.current = false;
+      setEditorTouchMode('draw');
+    }
+  }, [mapEditorOpen]);
+
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const anyModalOpenRef = useRef(anyModalOpen);
+  anyModalOpenRef.current = anyModalOpen;
+
+  // Non-passive native touch & gesture guard on the map canvas:
+  // Blocks default browser pinch-zoom/scroll and cleanly separates 1-finger vs 2-finger gestures in Map Editor.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const getLocal = (t: Touch) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (phaseRef.current !== 'playing' || anyModalOpenRef.current) return;
+      if (e.touches.length >= 2 || mapEditorOpenRef.current) {
+        if (e.cancelable) e.preventDefault();
+      }
+      if (!mapEditorOpenRef.current) return;
+
+      if (e.touches.length >= 2) {
+        editorHadMultiTouchRef.current = true;
+        editorPendingTouchRef.current = null;
+        editorPaintingRef.current = { active: false, id: null };
+        const p0 = getLocal(e.touches[0]);
+        const p1 = getLocal(e.touches[1]);
+        pinchDistRef.current = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+        editorPinchMidRef.current = {
+          x: (p0.x + p1.x) * 0.5,
+          y: (p0.y + p1.y) * 0.5,
+        };
+        return;
+      }
+
+      if (e.touches.length === 1 && !editorHadMultiTouchRef.current) {
+        const p0 = getLocal(e.touches[0]);
+        pinchDistRef.current = null;
+        editorPinchMidRef.current = null;
+        editorPendingTouchRef.current = {
+          startX: p0.x,
+          startY: p0.y,
+          lastX: p0.x,
+          lastY: p0.y,
+          committed: false,
+        };
+        engineRef.current?.updateEditorHoverAtScreen(p0.x, p0.y);
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (phaseRef.current !== 'playing' || anyModalOpenRef.current) return;
+      if (e.touches.length >= 2 || mapEditorOpenRef.current) {
+        if (e.cancelable) e.preventDefault();
+      }
+      if (!mapEditorOpenRef.current) return;
+
+      if (e.touches.length >= 2) {
+        editorHadMultiTouchRef.current = true;
+        editorPendingTouchRef.current = null;
+        editorPaintingRef.current = { active: false, id: null };
+        const p0 = getLocal(e.touches[0]);
+        const p1 = getLocal(e.touches[1]);
+        const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+        const midX = (p0.x + p1.x) * 0.5;
+        const midY = (p0.y + p1.y) * 0.5;
+        if (editorPinchMidRef.current) {
+          const mdx = midX - editorPinchMidRef.current.x;
+          const mdy = midY - editorPinchMidRef.current.y;
+          if (Math.hypot(mdx, mdy) > 0.1) {
+            engineRef.current?.panCameraBy(mdx, mdy);
+          }
+        }
+        if (pinchDistRef.current !== null && pinchDistRef.current > 8 && dist > 8) {
+          engineRef.current?.zoomBy(dist / pinchDistRef.current, midX, midY);
+        }
+        editorPinchMidRef.current = { x: midX, y: midY };
+        pinchDistRef.current = dist;
+        return;
+      }
+
+      if (e.touches.length === 1 && !editorHadMultiTouchRef.current) {
+        const p = getLocal(e.touches[0]);
+        const pending = editorPendingTouchRef.current;
+        if (!pending) {
+          editorPendingTouchRef.current = {
+            startX: p.x,
+            startY: p.y,
+            lastX: p.x,
+            lastY: p.y,
+            committed: false,
+          };
+          return;
+        }
+        if (editorTouchModeRef.current === 'pan') {
+          const dx = p.x - pending.lastX;
+          const dy = p.y - pending.lastY;
+          pending.lastX = p.x;
+          pending.lastY = p.y;
+          pending.committed = true;
+          if (Math.hypot(dx, dy) > 0.1) {
+            engineRef.current?.panCameraBy(dx, dy);
+          }
+          return;
+        }
+
+        if (!pending.committed && Math.hypot(p.x - pending.startX, p.y - pending.startY) > 7) {
+          pending.committed = true;
+        }
+        pending.lastX = p.x;
+        pending.lastY = p.y;
+        engineRef.current?.updateEditorHoverAtScreen(p.x, p.y);
+        if (pending.committed) {
+          engineRef.current?.applyEditorBrushAtScreen(p.x, p.y);
+        }
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (!mapEditorOpenRef.current) return;
+      if (e.cancelable) e.preventDefault();
+
+      if (
+        e.type === 'touchend' &&
+        e.touches.length === 0 &&
+        editorTouchModeRef.current === 'draw' &&
+        !editorHadMultiTouchRef.current &&
+        editorPendingTouchRef.current &&
+        !editorPendingTouchRef.current.committed &&
+        phaseRef.current === 'playing' &&
+        !anyModalOpenRef.current
+      ) {
+        engineRef.current?.applyEditorBrushAtScreen(
+          editorPendingTouchRef.current.lastX,
+          editorPendingTouchRef.current.lastY
+        );
+      }
+
+      if (e.touches.length >= 2) {
+        const p0 = getLocal(e.touches[0]);
+        const p1 = getLocal(e.touches[1]);
+        pinchDistRef.current = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+        editorPinchMidRef.current = {
+          x: (p0.x + p1.x) * 0.5,
+          y: (p0.y + p1.y) * 0.5,
+        };
+      } else {
+        pinchDistRef.current = null;
+        editorPinchMidRef.current = null;
+      }
+
+      if (e.touches.length === 0) {
+        editorHadMultiTouchRef.current = false;
+        editorPendingTouchRef.current = null;
+        editorPaintingRef.current = { active: false, id: null };
+      }
+    };
+
+    const preventGesture = (e: Event) => {
+      if (phaseRef.current === 'playing') {
+        e.preventDefault();
+      }
+    };
+
+    canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+    canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
+    canvas.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+    canvas.addEventListener('gesturestart', preventGesture, { passive: false });
+    canvas.addEventListener('gesturechange', preventGesture, { passive: false });
+    canvas.addEventListener('gestureend', preventGesture, { passive: false });
+
+    return () => {
+      canvas.removeEventListener('touchstart', handleTouchStart);
+      canvas.removeEventListener('touchmove', handleTouchMove);
+      canvas.removeEventListener('touchend', handleTouchEnd);
+      canvas.removeEventListener('touchcancel', handleTouchEnd);
+      canvas.removeEventListener('gesturestart', preventGesture);
+      canvas.removeEventListener('gesturechange', preventGesture);
+      canvas.removeEventListener('gestureend', preventGesture);
+    };
+  }, []);
 
   // Pause game safely when any modal is open
   useEffect(() => {
@@ -805,6 +1223,7 @@ export default function App() {
     equipOpen,
     statsOpen,
     forgeOpen,
+    teleportModalOpen,
     anyModalOpen,
   });
   modalStateRef.current = {
@@ -815,6 +1234,7 @@ export default function App() {
     equipOpen,
     statsOpen,
     forgeOpen,
+    teleportModalOpen,
     anyModalOpen,
   };
 
@@ -845,6 +1265,10 @@ export default function App() {
       }
       if (m.statsOpen) {
         setStatsOpen(false);
+        return true;
+      }
+      if (m.teleportModalOpen) {
+        setTeleportModalOpen(false);
         return true;
       }
       if (m.forgeOpen) {
@@ -1103,17 +1527,93 @@ export default function App() {
     }
   }, [hud.pendingOffers, replaceOfferUid]);
 
-  const handleStart = useCallback(() => {
+  const handleStartGuest = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const name = characterProfile?.characterName || 'Hiệp Sĩ';
+    const gender: CharacterGender = characterProfile?.gender || 'male';
+    const appearance = characterProfile?.appearance || DEFAULT_APPEARANCE_MALE;
+    const profession: CharacterProfession = characterProfile?.profession || 'adventurer';
+    engine.setCharacterIdentity(name, gender, appearance, false, profession);
     setPhase('playing');
-    engineRef.current?.startPlay();
-  }, []);
+    engine.startPlay();
+  }, [characterProfile]);
+
+  const handleStart = useCallback(() => {
+    if (user && user.emailVerified && characterProfile) {
+      engineRef.current?.setCharacterIdentity(
+        characterProfile.characterName,
+        characterProfile.gender,
+        characterProfile.appearance,
+        false,
+        characterProfile.profession || 'adventurer'
+      );
+      if (!DEV_DISABLE_CLOUD_SAVE) {
+        engineRef.current?.connectCoop(
+          user.uid,
+          characterProfile.characterName,
+          characterProfile.gender,
+          characterProfile.appearance
+        );
+      }
+      setPhase('playing');
+      engineRef.current?.startPlay();
+      return;
+    }
+    handleStartGuest();
+  }, [user, characterProfile, handleStartGuest]);
+
+  const handleMandatorySignIn = useCallback(async () => {
+    if (signingIn) return;
+    setSigningIn(true);
+    try {
+      await signIn();
+    } finally {
+      setSigningIn(false);
+    }
+  }, [signIn, signingIn]);
+
+  const handleCreateCharacter = useCallback(
+    async (
+      name: string,
+      gender: CharacterGender,
+      appearance: CharacterAppearance,
+      profession: CharacterProfession = 'adventurer'
+    ) => {
+      const ok = await updateCharacterProfile(name, gender, appearance, profession);
+      if (!ok) {
+        throw new Error('Không thể lưu hồ sơ nhân vật. Vui lòng thử lại.');
+      }
+      if (engineRef.current) {
+        engineRef.current.setCharacterIdentity(name, gender, appearance, true, profession);
+        if (user && !DEV_DISABLE_CLOUD_SAVE) {
+          engineRef.current.connectCoop(user.uid, name, gender, appearance);
+        }
+      }
+    },
+    [updateCharacterProfile, user]
+  );
+
+  const handleEditAppearance = useCallback(
+    async (
+      name: string,
+      gender: CharacterGender,
+      appearance: CharacterAppearance,
+      profession: CharacterProfession = 'adventurer'
+    ) => {
+      await handleCreateCharacter(name, gender, appearance, profession);
+      setAppearanceModalOpen(false);
+    },
+    [handleCreateCharacter]
+  );
 
   const handleRevive = useCallback(() => {
     engineRef.current?.startPlay();
   }, []);
 
   const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    if (phase !== 'playing' || anyModalOpen || hud.viewMode === 'firstperson') return;
+    if (phase !== 'playing' || anyModalOpen) return;
+    if (!mapEditorOpen && hud.viewMode === 'firstperson') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
     engineRef.current?.zoomBy(factor, e.clientX - rect.left, e.clientY - rect.top);
@@ -1123,6 +1623,32 @@ export default function App() {
     const rect = e.currentTarget.getBoundingClientRect();
     const lx = e.clientX - rect.left;
     const ly = e.clientY - rect.top;
+
+    // Map Editor interaction mode: touch handled via non-passive TouchEvents; mouse supports brush or pan mode
+    if (mapEditorOpen && phase === 'playing' && !anyModalOpen) {
+      if (e.pointerType === 'touch') {
+        return;
+      }
+
+      if (e.pointerType === 'mouse' && middlePanRef.current.active) {
+        const dx = lx - middlePanRef.current.lastX;
+        const dy = ly - middlePanRef.current.lastY;
+        middlePanRef.current.lastX = lx;
+        middlePanRef.current.lastY = ly;
+        engineRef.current?.panCameraBy(dx, dy);
+        return;
+      }
+
+      engineRef.current?.updateEditorHoverAtScreen(lx, ly);
+      if (
+        editorTouchModeRef.current === 'draw' &&
+        editorPaintingRef.current.active &&
+        (e.buttons & 1) !== 0
+      ) {
+        engineRef.current?.applyEditorBrushAtScreen(lx, ly);
+      }
+      return;
+    }
 
     if (e.pointerType === 'touch' && phase === 'playing' && !anyModalOpen) {
       if (hud.viewMode === 'topdown' && touchPointsRef.current.has(e.pointerId)) {
@@ -1169,7 +1695,30 @@ export default function App() {
     const lx = e.clientX - rect.left;
     const ly = e.clientY - rect.top;
 
+    // Map Editor pointer down
+    if (mapEditorOpen) {
+      if (e.pointerType === 'touch') {
+        return;
+      }
+
+      if (
+        e.button === 1 ||
+        e.button === 2 ||
+        (e.button === 0 && editorTouchModeRef.current === 'pan')
+      ) {
+        e.preventDefault();
+        middlePanRef.current = { active: true, lastX: lx, lastY: ly };
+        return;
+      }
+      if (e.button === 0) {
+        editorPaintingRef.current = { active: true, id: e.pointerId };
+        engineRef.current?.applyEditorBrushAtScreen(lx, ly);
+      }
+      return;
+    }
+
     if (e.pointerType === 'touch') {
+      tapCheckRef.current = { id: e.pointerId, x: lx, y: ly };
       if (hud.viewMode === 'firstperson') {
         lookDragRef.current = { active: true, id: e.pointerId };
         engineRef.current?.resetPointerDelta();
@@ -1200,18 +1749,42 @@ export default function App() {
     if (e.button === 2) {
       engineRef.current?.triggerDash();
     } else if (e.button === 0) {
+      if (engineRef.current?.tryInteractNpcAtScreen(lx, ly)) {
+        return;
+      }
       engineRef.current?.setAttackHold(true);
     }
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (editorPaintingRef.current.id === e.pointerId) {
+      editorPaintingRef.current = { active: false, id: null };
+    }
     if (e.pointerType === 'touch') {
+      if (mapEditorOpen) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const lx = e.clientX - rect.left;
+      const ly = e.clientY - rect.top;
+      if (
+        tapCheckRef.current &&
+        tapCheckRef.current.id === e.pointerId &&
+        touchPointsRef.current.size <= 1 &&
+        Math.hypot(lx - tapCheckRef.current.x, ly - tapCheckRef.current.y) < 12 &&
+        phase === 'playing' &&
+        !anyModalOpen
+      ) {
+        engineRef.current?.tryInteractNpcAtScreen(lx, ly);
+      }
+      if (tapCheckRef.current?.id === e.pointerId) {
+        tapCheckRef.current = null;
+      }
       touchPointsRef.current.delete(e.pointerId);
       if (touchPointsRef.current.size < 2) {
         pinchDistRef.current = null;
+        editorPinchMidRef.current = null;
       }
     }
-    if (e.button === 1) {
+    if (e.button === 0 || e.button === 1 || e.button === 2) {
       middlePanRef.current.active = false;
     }
     if (lookDragRef.current.id === e.pointerId) {
@@ -1222,8 +1795,11 @@ export default function App() {
   };
 
   const handleCanvasPointerLeave = () => {
+    editorPaintingRef.current = { active: false, id: null };
+    editorPinchMidRef.current = null;
     middlePanRef.current.active = false;
     lookDragRef.current = { active: false, id: null };
+    engineRef.current?.clearEditorHover();
     engineRef.current?.resetPointerDelta();
     engineRef.current?.setAttackHold(false);
   };
@@ -1315,19 +1891,25 @@ export default function App() {
 
   return (
     <div
-      className="relative h-screen h-dvh w-screen overflow-hidden bg-[#1b222a] select-none"
+      className="relative h-screen h-dvh w-screen overflow-hidden bg-[#1b222a] select-none touch-none"
+      style={{ touchAction: 'none' }}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Full-Viewport Live 2D / 2.5D First-Person Canvas */}
       <canvas
         ref={canvasRef}
+        style={{ touchAction: 'none' }}
         onWheel={handleCanvasWheel}
         onPointerMove={handleCanvasPointerMove}
         onPointerDown={handleCanvasPointerDown}
         onPointerUp={handleCanvasPointerUp}
         onPointerCancel={handleCanvasPointerUp}
         onPointerLeave={handleCanvasPointerLeave}
-        className={`block h-full w-full touch-none ${isFirstPerson ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
+        className={`block h-full w-full touch-none ${
+          isFirstPerson || (mapEditorOpen && editorTouchMode === 'pan')
+            ? 'cursor-grab active:cursor-grabbing'
+            : 'cursor-crosshair'
+        }`}
       />
 
       {/* Live Title Overlay */}
@@ -1368,36 +1950,150 @@ export default function App() {
                 <span>I: Balo</span>
               </div>
 
-              <div className="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleStart}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-rose-600 px-7 text-sm font-semibold text-white hover:bg-rose-500 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Swords className="w-4 h-4 shrink-0" />
-                  <span>Vào Tòa Thành</span>
-                </button>
-                <PWAInstallButton />
-                <CloudAccountBar
-                  variant="title"
-                  onManualSave={handleManualCloudSave}
-                  onManualLoad={handleManualCloudLoad}
-                  onDeleteSave={handleManualCloudDelete}
-                />
+              <div className="mt-2 flex flex-col items-center sm:items-start gap-2.5 w-full">
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleStart}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-600 via-rose-600 to-amber-600 px-7 text-sm font-semibold text-white hover:brightness-110 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 shadow-lg shadow-rose-950/40 cursor-pointer"
+                  >
+                    <Swords className="w-4 h-4 shrink-0" />
+                    <span>{user && characterProfile ? 'Vào Tòa Thành' : 'Chơi Thử Nghiệm Ngay'}</span>
+                  </button>
+
+                  {user && characterProfile ? (
+                    <span className="text-xs text-slate-300 px-1">
+                      <strong className={characterProfile.gender === 'female' ? 'text-pink-200' : 'text-sky-200'}>
+                        {characterProfile.characterName}
+                      </strong>{' '}
+                      ({characterProfile.gender === 'female' ? 'Nữ' : 'Nam'})
+                    </span>
+                  ) : !user || !user.emailVerified ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleMandatorySignIn()}
+                      disabled={signingIn}
+                      className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#1b242d]/90 px-4 text-sm font-medium text-slate-200 hover:bg-[#24303c] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      <LogIn className="w-4 h-4 text-sky-300 shrink-0" />
+                      <span>{signingIn ? 'Đang đăng nhập...' : 'Đăng nhập Google (Tùy chọn)'}</span>
+                    </button>
+                  ) : null}
+
+                  <PWAInstallButton />
+                  {user && (
+                    <CloudAccountBar
+                      variant="title"
+                      onManualSave={handleManualCloudSave}
+                      onManualLoad={handleManualCloudLoad}
+                      onDeleteSave={handleManualCloudDelete}
+                    />
+                  )}
+                </div>
+
+                <div className="w-full pt-1 flex flex-col items-center sm:items-start gap-1">
+                  <div className="inline-flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+                    <span className="inline-block h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                    <span>Chế độ thử nghiệm: Đã tắt lưu đám mây Firestore (Dữ liệu tạm trong phiên chơi)</span>
+                  </div>
+                  {authError && (
+                    <p className="text-xs text-rose-400">{authError}</p>
+                  )}
+                </div>
               </div>
+              {quotaLimited && (
+                <p className="text-xs font-medium text-amber-300/95">
+                  Đang chơi Offline (Hết hạn mức máy chủ) — tiến trình tự động lưu trên máy.
+                </p>
+              )}
             </div>
+          </div>
+
+          {bootRepairNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed top-[max(12px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 max-w-[min(92vw,460px)] rounded-xl border border-amber-400/35 bg-[#161e26]/95 px-3.5 py-2.5 text-xs text-amber-100 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-md"
+            >
+              <RotateCcw className="w-4 h-4 text-amber-300 shrink-0" />
+              <span className="leading-snug">{bootRepairNotice}</span>
+              <button
+                type="button"
+                onClick={() => setBootRepairNotice(null)}
+                aria-label="Đóng thông báo"
+                className="ml-1 inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <div className="fixed bottom-[max(12px,env(safe-area-inset-bottom))] right-[max(12px,env(safe-area-inset-right))] z-40 flex flex-col items-end gap-2">
+            {resetCacheConfirmOpen && (
+              <div
+                role="dialog"
+                aria-label="Xác nhận làm mới dữ liệu"
+                className="w-[264px] rounded-xl border border-white/15 bg-[#141c22]/96 p-3.5 text-left shadow-[0_18px_42px_rgba(0,0,0,0.65)] backdrop-blur-md space-y-2.5"
+              >
+                <p className="text-xs font-semibold text-[#f8f5ee]">
+                  Làm mới bộ nhớ tạm trên máy?
+                </p>
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  Chỉ xóa dữ liệu tạm của game trên trình duyệt này. Tiến trình đã lưu trên Cloud vẫn được giữ nguyên.
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={resettingCache}
+                    onClick={() => setResetCacheConfirmOpen(false)}
+                    className="min-h-[34px] rounded-lg border border-white/14 bg-white/5 px-3 text-xs font-medium text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resettingCache}
+                    onClick={() => void handleConfirmResetLocalCache()}
+                    className="min-h-[34px] rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-500 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    {resettingCache ? 'Đang làm mới...' : 'Xóa & tải lại'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setResetCacheConfirmOpen((prev) => !prev)}
+              disabled={resettingCache}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#141c22]/88 px-3 text-xs font-medium text-slate-300 hover:border-amber-400/45 hover:text-[#f8f5ee] hover:bg-[#1a242c]/95 active:scale-[0.98] transition-all backdrop-blur-md shadow-[0_8px_22px_rgba(0,0,0,0.45)] cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 text-amber-300 shrink-0 ${resettingCache ? 'animate-spin' : ''}`} />
+              <span>{resettingCache ? 'Đang làm mới...' : 'Làm mới dữ liệu'}</span>
+            </button>
           </div>
         </div>
       )}
 
+      {/* Mandatory Character Creation Screen after Google Sign-In */}
+      {user && user.emailVerified && profileReady && !characterProfile && (
+        <CharacterCreatorModal
+          defaultName={user.displayName ?? ''}
+          onConfirm={handleCreateCharacter}
+          onSignOut={() => void signOut()}
+        />
+      )}
+
       {/* Active Play Minimal HUD */}
-      {phase === 'playing' && (
+      {phase === 'playing' && !mapEditorOpen && (
         <>
           {/* TOP-LEFT: Compact Hero Status Frame (Avatar, Level, HP, MP, EXP, Monsters/Kills) */}
           <div className="fixed top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 flex flex-col items-start">
             <div className="flex items-center gap-2 rounded-lg border border-white/12 bg-[#121820]/88 p-1.5 sm:px-2 sm:py-1.5 backdrop-blur-md">
               <HeroPortrait
                 equippedGear={hud.equippedGear}
+                gender={characterProfile?.gender ?? 'male'}
+                appearance={characterProfile?.appearance}
                 size={40}
                 className="h-9 w-9 sm:h-10 sm:w-10 rounded-md border border-white/12 shrink-0"
               />
@@ -1438,74 +2134,139 @@ export default function App() {
             </div>
           </div>
 
-          {/* TOP-CENTER: Boss Vàng (3p) & Boss Đỏ (5p) Countdown + Quick Summon Test Bar */}
-          <div className="fixed top-3 left-1/2 -translate-x-1/2 z-20 hidden lg:flex items-center gap-2 rounded-xl border border-white/10 bg-[#121820]/88 px-3 py-1.5 text-xs backdrop-blur-md tabular-nums whitespace-nowrap">
-            <div className="flex items-center gap-1.5">
-              <span className="text-amber-300 font-medium">
-                {hud.subBossAlive
-                  ? 'Boss Vàng đang sống'
-                  : `Boss Vàng ${formatCountdown(hud.subBossCountdown)}`}
+          {/* TOP-CENTER: Conquest Progress (unconquered Graveyard) OR Boss Respawn Countdown Bar */}
+          {hud.zone === 'graveyard' && !hud.graveyardConquered ? (
+            <div className="fixed top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 rounded-xl border border-emerald-400/25 bg-[#121820]/90 px-3.5 py-1.5 text-xs backdrop-blur-md tabular-nums whitespace-nowrap">
+              <span className="font-semibold text-emerald-300">
+                Chinh phục: {hud.graveyardKilledCount ?? 0}/{hud.graveyardTotalTargets ?? 100}
               </span>
-              {!hud.subBossAlive && (
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.summonSubBossNow()}
-                  className="rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
-                >
-                  Triệu hồi
-                </button>
+              <span className="text-slate-600">|</span>
+              <span className="text-sky-200">
+                Khám phá {hud.graveyardFogPct ?? 0}%
+              </span>
+              <span className="text-slate-600">|</span>
+              <span className={hud.graveyardSubBossDefeated ? 'text-emerald-300 font-medium' : 'text-amber-300 font-medium'}>
+                {hud.graveyardSubBossDefeated
+                  ? hud.graveyardBossDefeated
+                    ? 'Đã hạ Boss Đỏ'
+                    : 'Boss Đỏ đã xuất hiện!'
+                  : 'Boss Vàng: Đông Nam'}
+              </span>
+            </div>
+          ) : (
+            <div className="fixed top-3 left-1/2 -translate-x-1/2 z-20 hidden lg:flex items-center gap-2 rounded-xl border border-white/10 bg-[#121820]/88 px-3 py-1.5 text-xs backdrop-blur-md tabular-nums whitespace-nowrap">
+              <div className="flex items-center gap-1.5">
+                <span className="text-amber-300 font-medium">
+                  {hud.subBossAlive
+                    ? 'Boss Vàng đang sống'
+                    : `Boss Vàng ${formatCountdown(hud.subBossCountdown)}`}
+                </span>
+                {!hud.subBossAlive && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.summonSubBossNow()}
+                    className="rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+                  >
+                    Triệu hồi
+                  </button>
+                )}
+              </div>
+
+              <span className="text-slate-600">|</span>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-red-300 font-medium">
+                  {hud.bossAlive
+                    ? 'Boss Đỏ đang sống'
+                    : `Boss Đỏ ${formatCountdown(hud.bossCountdown)}`}
+                </span>
+                {!hud.bossAlive && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.summonBossNow()}
+                    className="rounded border border-red-400/45 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-red-500/30 cursor-pointer"
+                  >
+                    Triệu hồi
+                  </button>
+                )}
+              </div>
+
+              {hud.boneAuraActive && (
+                <>
+                  <span className="text-slate-600">|</span>
+                  <span className="font-semibold text-emerald-300">Aura +30% TĐ</span>
+                </>
               )}
             </div>
+          )}
 
-            <span className="text-slate-600">|</span>
 
-            <div className="flex items-center gap-1.5">
-              <span className="text-red-300 font-medium">
-                {hud.bossAlive
-                  ? 'Boss Đỏ đang sống'
-                  : `Boss Đỏ ${formatCountdown(hud.bossCountdown)}`}
-              </span>
-              {!hud.bossAlive && (
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.summonBossNow()}
-                  className="rounded border border-red-400/45 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-red-500/30 cursor-pointer"
-                >
-                  Triệu hồi
-                </button>
-              )}
+
+          {/* TOP-RIGHT: Co-op Players & Chat, Cloud Account & 1P Camera Toggle */}
+          <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex flex-col items-end gap-1.5">
+            <div className="flex items-center gap-2">
+              <CoopOverlay
+                status={coopState.status}
+                players={coopState.players}
+                chat={coopState.chat}
+                selfUid={user?.uid ?? ''}
+                quotaLimited={quotaLimited}
+                onSendChat={(text) => engineRef.current?.sendWorldChat(text)}
+              />
+              <CloudAccountBar
+                variant="hud"
+                onManualSave={handleManualCloudSave}
+                onManualLoad={handleManualCloudLoad}
+                onDeleteSave={handleManualCloudDelete}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSkillsOpen(false);
+                  setStatsOpen(false);
+                  setEquipOpen(false);
+                  setSummonManagerOpen(false);
+                  setTeleportModalOpen(false);
+                  setMapEditorOpen(true);
+                }}
+                aria-label="Map Editor"
+                title="Mở Chế độ Thiết kế Bản đồ (Map Editor)"
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-[#121820]/90 px-2.5 text-xs font-semibold text-emerald-200 backdrop-blur-md transition-colors hover:bg-[#1b2c25] hover:border-emerald-300/60 shrink-0 whitespace-nowrap cursor-pointer"
+              >
+                <MapIcon className="w-4 h-4 shrink-0" />
+                <span className="sm:hidden">Editor</span>
+                <span className="hidden sm:inline">Map Editor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.toggleViewMode()}
+                aria-label={isFirstPerson ? 'Về góc nhìn 2D' : 'Chuyển góc nhìn thứ 1'}
+                title={isFirstPerson ? 'Về góc nhìn 2D (V)' : 'Chuyển góc nhìn thứ 1 (V)'}
+                aria-pressed={isFirstPerson}
+                className={`inline-flex h-10 w-10 items-center justify-center rounded-lg border backdrop-blur-md transition-colors shrink-0 cursor-pointer ${
+                  isFirstPerson
+                    ? 'border-rose-400 bg-rose-600/90 text-white shadow-[0_0_16px_rgba(244,63,94,0.45)]'
+                    : 'border-white/14 bg-[#121820]/88 text-slate-100 hover:bg-[#1e2733]'
+                }`}
+              >
+                <Eye className="w-4 h-4" />
+              </button>
             </div>
-
-            {hud.boneAuraActive && (
-              <>
-                <span className="text-slate-600">|</span>
-                <span className="font-semibold text-emerald-300">Aura +30% TĐ</span>
-              </>
-            )}
-          </div>
-
-          {/* TOP-RIGHT: Compact Cloud Account & 1P Camera Toggle */}
-          <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex items-center gap-2">
-            <CloudAccountBar
-              variant="hud"
-              onManualSave={handleManualCloudSave}
-              onManualLoad={handleManualCloudLoad}
-              onDeleteSave={handleManualCloudDelete}
+            {DEV_DISABLE_CLOUD_SAVE ? (
+              <div className="rounded-md border border-amber-500/35 bg-[#121820]/90 px-2 py-0.5 text-[10px] font-medium text-amber-300/90 backdrop-blur-md whitespace-nowrap">
+                DEV MODE · TẮT LƯU CLOUD
+              </div>
+            ) : quotaLimited ? (
+              <div className="rounded-md border border-amber-500/35 bg-[#121820]/90 px-2.5 py-1 text-[11px] font-medium text-amber-300 backdrop-blur-md whitespace-nowrap">
+                Đang chơi Offline (Hết hạn mức máy chủ)
+              </div>
+            ) : null}
+            <MinimapHud
+              engineRef={engineRef}
+              showMinimap={hud.zone === 'graveyard' && !hud.graveyardConquered}
+              angelSwordEquipped={Boolean(hud.angelSwordEquipped)}
+              onOpenTeleport={() => setTeleportModalOpen(true)}
             />
-            <button
-              type="button"
-              onClick={() => engineRef.current?.toggleViewMode()}
-              aria-label={isFirstPerson ? 'Về góc nhìn 2D' : 'Chuyển góc nhìn thứ 1'}
-              title={isFirstPerson ? 'Về góc nhìn 2D (V)' : 'Chuyển góc nhìn thứ 1 (V)'}
-              aria-pressed={isFirstPerson}
-              className={`inline-flex h-10 w-10 items-center justify-center rounded-lg border backdrop-blur-md transition-colors shrink-0 cursor-pointer ${
-                isFirstPerson
-                  ? 'border-rose-400 bg-rose-600/90 text-white shadow-[0_0_16px_rgba(244,63,94,0.45)]'
-                  : 'border-white/14 bg-[#121820]/88 text-slate-100 hover:bg-[#1e2733]'
-              }`}
-            >
-              <Eye className="w-4 h-4" />
-            </button>
           </div>
 
           {/* Auto-Hiding Area Banner (displays for 3s then fades away smoothly to keep top screen clear) */}
@@ -1516,9 +2277,15 @@ export default function App() {
                   ? 'opacity-0 -translate-y-2'
                   : 'opacity-100 translate-y-0'
               } ${
-                zoneBanner.isCitadel
+                zoneBanner.zone === 'citadel'
                   ? 'border-amber-400/40 bg-[#1e1710]/92 text-amber-200 shadow-amber-950/40'
-                  : 'border-rose-500/40 bg-[#181116]/92 text-rose-200 shadow-rose-950/40'
+                  : zoneBanner.zone === 'farm'
+                    ? 'border-emerald-400/40 bg-[#101e14]/92 text-emerald-200 shadow-emerald-950/40'
+                    : zoneBanner.zone === 'smithy'
+                      ? 'border-orange-400/40 bg-[#1e1511]/92 text-orange-200 shadow-orange-950/40'
+                      : zoneBanner.zone === 'custom'
+                        ? 'border-cyan-400/40 bg-[#101c22]/92 text-cyan-200 shadow-cyan-950/40'
+                        : 'border-rose-500/40 bg-[#181116]/92 text-rose-200 shadow-rose-950/40'
               }`}
             >
               <span className="font-bold tracking-wide">{zoneBanner.title}</span>
@@ -1669,7 +2436,7 @@ export default function App() {
               <span aria-hidden="true" className="mx-1.5 text-slate-500">·</span>
               <span className="text-slate-300">
                 {hud.recentNotice.action === 'equipped'
-                  ? `Đã học (${RARITY_INFO[hud.recentNotice.rarity].label})`
+                  ? `Đã học (${getRarityInfo(hud.recentNotice.rarity).label})`
                   : hud.recentNotice.action === 'upgraded'
                   ? `Tăng lên Lv.${hud.recentNotice.level}`
                   : hud.recentNotice.action === 'equip_item'
@@ -1750,8 +2517,8 @@ export default function App() {
                       </div>
                     );
                   }
-                  const tpl = SKILL_TEMPLATES[slot.skill.skillId];
-                  const rInfo = RARITY_INFO[slot.skill.rarity];
+                  const tpl = getSkillTemplate(slot.skill.skillId);
+                  const rInfo = getRarityInfo(slot.skill.rarity);
                   const cdPct = Math.max(
                     0,
                     Math.min(100, (slot.cooldownLeft / Math.max(0.01, slot.maxCooldown)) * 100)
@@ -1842,8 +2609,8 @@ export default function App() {
                           </button>
                         );
                       }
-                      const tpl = SKILL_TEMPLATES[bSlot.skill.skillId];
-                      const rInfo = RARITY_INFO[bSlot.skill.rarity];
+                      const tpl = getSkillTemplate(bSlot.skill.skillId);
+                      const rInfo = getRarityInfo(bSlot.skill.rarity);
                       const cdPct = Math.max(
                         0,
                         Math.min(100, (bSlot.cooldownLeft / Math.max(0.01, bSlot.maxCooldown)) * 100)
@@ -1893,6 +2660,48 @@ export default function App() {
                 )}
               </div>
             </div>
+
+            {/* Standalone Đôi Cánh Teleport Button — ONLY shown when Thánh Kiếm Thiên Thần is equipped */}
+            {hud.angelSwordEquipped && (() => {
+              const cdLeft = hud.angelWingsCooldownLeft ?? 0;
+              const cdMax = Math.max(0.1, hud.angelWingsMaxCooldown ?? 1);
+              const cdPct = Math.max(0, Math.min(100, (cdLeft / cdMax) * 100));
+              const ready = cdLeft <= 0.01;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (ready) {
+                      setSkillsOpen(false);
+                      setStatsOpen(false);
+                      setEquipOpen(false);
+                      setSummonManagerOpen(false);
+                      setTeleportModalOpen(true);
+                    }
+                  }}
+                  title="Đôi Cánh Thiên Thần — Mở bản đồ nhỏ để dịch chuyển tức thì (Hồi chiêu 1s)"
+                  className={`relative flex h-[74px] w-[70px] flex-col items-center justify-center overflow-hidden rounded-2xl border backdrop-blur-md shadow-[0_14px_38px_rgba(251,191,36,0.28)] transition-transform ${
+                    ready
+                      ? 'border-amber-300/75 bg-gradient-to-b from-amber-500/25 via-[#182230]/92 to-sky-950/88 text-amber-100 hover:brightness-115 active:scale-95 cursor-pointer'
+                      : 'border-amber-300/35 bg-[#141a22]/85 text-amber-200/70 cursor-wait'
+                  }`}
+                >
+                  {cdPct > 0 && (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/68"
+                      style={{ height: `${cdPct}%` }}
+                    />
+                  )}
+                  <AngelWingsIcon className="relative w-7 h-7 text-sky-200 drop-shadow-[0_0_8px_rgba(254,240,138,0.85)]" />
+                  <span className="relative mt-0.5 text-[10px] font-bold tracking-tight whitespace-nowrap text-amber-200">
+                    Đôi Cánh
+                  </span>
+                  <span className="relative text-[9.5px] font-mono tabular-nums text-sky-100/90">
+                    {ready ? 'Dịch chuyển' : `${cdLeft.toFixed(1)}s`}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
 
           {/* MOBILE / TOUCH Virtual Joystick + Separate 5-Slot Skills */}
@@ -1925,8 +2734,8 @@ export default function App() {
                       </div>
                     );
                   }
-                  const tpl = SKILL_TEMPLATES[slot.skill.skillId];
-                  const rInfo = RARITY_INFO[slot.skill.rarity];
+                  const tpl = getSkillTemplate(slot.skill.skillId);
+                  const rInfo = getRarityInfo(slot.skill.rarity);
                   const ready = slot.cooldownLeft <= 0.01;
                   const canDragAim = !hud.isSafeZone && isDragAimSkill(slot.skill.skillId);
                   const isDraggingThis = dragUi?.slotIndex === idx;
@@ -1990,8 +2799,8 @@ export default function App() {
                         </button>
                       );
                     }
-                    const tpl = SKILL_TEMPLATES[bSlot.skill.skillId];
-                    const rInfo = RARITY_INFO[bSlot.skill.rarity];
+                    const tpl = getSkillTemplate(bSlot.skill.skillId);
+                    const rInfo = getRarityInfo(bSlot.skill.rarity);
                     const ready = bSlot.cooldownLeft <= 0.01;
                     return (
                       <button
@@ -2031,6 +2840,38 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2.5">
+                {hud.angelSwordEquipped && (() => {
+                  const cdLeft = hud.angelWingsCooldownLeft ?? 0;
+                  const ready = cdLeft <= 0.01;
+                  return (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (ready) {
+                          setSkillsOpen(false);
+                          setStatsOpen(false);
+                          setEquipOpen(false);
+                          setSummonManagerOpen(false);
+                          setTeleportModalOpen(true);
+                        }
+                      }}
+                      aria-label="Đôi Cánh dịch chuyển"
+                      className={`relative flex h-14 w-14 flex-col items-center justify-center overflow-hidden rounded-full border shadow-[0_0_18px_rgba(251,191,36,0.32)] ${
+                        ready
+                          ? 'border-amber-300/80 bg-gradient-to-b from-amber-500/30 to-sky-950/90 text-sky-100 active:scale-95'
+                          : 'border-amber-300/35 bg-[#141a22]/80 text-amber-200/70'
+                      }`}
+                    >
+                      <AngelWingsIcon className="w-6 h-6" />
+                      {!ready && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/60 text-[11px] font-mono font-bold tabular-nums text-amber-100">
+                          {cdLeft.toFixed(1)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
                 <button
                   type="button"
                   onPointerDown={(e) => {
@@ -2122,7 +2963,7 @@ export default function App() {
                     ownedSkillsList[0]?.skill.skillId ||
                     null;
                   const selectedSkillItem = activeSelectedId ? ownedSkillsMap.get(activeSelectedId) : null;
-                  const selectedTpl = activeSelectedId ? SKILL_TEMPLATES[activeSelectedId] : null;
+                  const selectedTpl = activeSelectedId ? getSkillTemplate(activeSelectedId) : null;
 
                   return (
                     <div className="flex-1 overflow-y-auto space-y-3 pr-1">
@@ -2142,9 +2983,9 @@ export default function App() {
                         ) : (
                           <div className="grid grid-cols-3 gap-2.5">
                             {ownedSkillsList.map(({ skill, slotIndex }) => {
-                              const tpl = SKILL_TEMPLATES[skill.skillId];
+                              const tpl = getSkillTemplate(skill.skillId);
                               const isSelected = activeSelectedId === skill.skillId;
-                              const rInfo = RARITY_INFO[skill.rarity];
+                              const rInfo = getRarityInfo(skill.rarity);
                               return (
                                 <button
                                   key={skill.uid || skill.skillId}
@@ -2214,11 +3055,11 @@ export default function App() {
                                 <span
                                   className="text-[10px] font-semibold px-1.5 py-0.2 rounded border"
                                   style={{
-                                    borderColor: RARITY_INFO[selectedSkillItem.skill.rarity].border,
-                                    color: RARITY_INFO[selectedSkillItem.skill.rarity].color,
+                                    borderColor: getRarityInfo(selectedSkillItem.skill.rarity).border,
+                                    color: getRarityInfo(selectedSkillItem.skill.rarity).color,
                                   }}
                                 >
-                                  {RARITY_INFO[selectedSkillItem.skill.rarity].label}
+                                  {getRarityInfo(selectedSkillItem.skill.rarity).label}
                                 </span>
                               </div>
                               <p className="text-xs text-slate-300 mt-1 leading-relaxed">
@@ -2282,7 +3123,7 @@ export default function App() {
                                       {isThisSkill
                                         ? 'Đang gán'
                                         : slot
-                                        ? SKILL_TEMPLATES[slot.skill.skillId].name
+                                        ? getSkillTemplate(slot.skill.skillId).name
                                         : 'Trống'}
                                     </span>
                                   </button>
@@ -2616,6 +3457,62 @@ export default function App() {
                   </button>
                 </div>
 
+                <div className="rounded-xl border border-white/10 bg-[#12171f] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-400">Nghề nghiệp hiện tại</div>
+                    <div
+                      className={`text-xs font-bold ${
+                        hud.profession === 'farmer'
+                          ? 'text-emerald-300'
+                          : hud.profession === 'blacksmith'
+                            ? 'text-orange-300'
+                            : 'text-amber-300'
+                      }`}
+                    >
+                      {hud.profession === 'farmer'
+                        ? 'Nông Dân (Được phép vào Farm)'
+                        : hud.profession === 'blacksmith'
+                          ? 'Thợ Rèn (Được phép vào Hang Thợ Rèn)'
+                          : 'Mạo Hiểm Giả'}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.setProfession('adventurer')}
+                      className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        hud.profession === 'adventurer'
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-white/12 bg-[#1a222d] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Mạo Hiểm Giả
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.setProfession('farmer')}
+                      className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        hud.profession === 'farmer'
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                          : 'border-white/12 bg-[#1a222d] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Nông Dân
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.setProfession('blacksmith')}
+                      className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        hud.profession === 'blacksmith'
+                          ? 'border-orange-400 bg-orange-500/20 text-orange-200'
+                          : 'border-white/12 bg-[#1a222d] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Thợ Rèn
+                    </button>
+                  </div>
+                </div>
+
                 {hud.heavyShieldActive && (
                   <div className="rounded-xl border border-amber-400/35 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200 leading-snug">
                     Đang cầm <span className="font-semibold">Khiên to</span>: giảm{' '}
@@ -2730,6 +3627,8 @@ export default function App() {
                     <div className="flex flex-col items-center gap-1 shrink-0 w-full">
                       <HeroPortrait
                         equippedGear={hud.equippedGear}
+                        gender={characterProfile?.gender ?? 'male'}
+                        appearance={characterProfile?.appearance}
                         size={80}
                         className="h-16 w-16 sm:h-20 sm:w-20 rounded-xl border border-white/12 shrink-0"
                       />
@@ -2750,7 +3649,7 @@ export default function App() {
                       {EQUIP_SLOTS_ORDER.map((slotKey) => {
                         const eq = hud.equippedGear[slotKey];
                         const lockedBy2H = slotKey === 'leftHand' && rightIs2H;
-                        const rInfo = eq ? RARITY_INFO[eq.rarity] : null;
+                        const rInfo = eq ? getRarityInfo(eq.rarity) : null;
                         const dragIsHand =
                           gearDrag?.item.slot === 'leftHand' || gearDrag?.item.slot === 'rightHand';
                         const isValidTarget =
@@ -2924,7 +3823,7 @@ export default function App() {
                                 />
                               );
                             }
-                            const rInfo = RARITY_INFO[item.rarity];
+                            const rInfo = getRarityInfo(item.rarity);
                             const isDraggingThis =
                               gearDrag?.source === 'bag' && gearDrag.item.uid === item.uid;
                             const isSelected =
@@ -2949,9 +3848,8 @@ export default function App() {
                                   isDraggingThis ? 'opacity-35 scale-95' : ''
                                 } ${isSelected ? 'ring-2 ring-white/85' : ''}`}
                               >
-                                <EquipIcon
-                                  icon={item.icon}
-                                  boneColors={item.boneColors}
+                                <ItemVisualIcon
+                                  item={item}
                                   className="w-6 h-6 sm:w-7 sm:h-7 pointer-events-none"
                                 />
                                 {(item.enhanceLevel ?? 0) > 0 && (
@@ -3008,81 +3906,103 @@ export default function App() {
                                         backgroundColor: 'rgba(127, 29, 29, 0.42)',
                                       }
                                     : {
-                                        borderColor: RARITY_INFO[selectedGear.item.rarity].border,
-                                        backgroundColor: RARITY_INFO[selectedGear.item.rarity].bg,
+                                        borderColor: getRarityInfo(selectedGear.item.rarity).border,
+                                        backgroundColor: getRarityInfo(selectedGear.item.rarity).bg,
                                       }
                                 }
-                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-white"
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-white overflow-hidden"
                               >
-                                <EquipIcon
-                                  icon={selectedGear.item.icon}
-                                  boneColors={selectedGear.item.boneColors}
-                                  className="w-5 h-5"
-                                />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className="text-xs sm:text-sm font-bold truncate"
-                                  style={{ color: RARITY_INFO[selectedGear.item.rarity].color }}
-                                >
-                                  {selectedGear.item.name}
+                                  <ItemVisualIcon
+                                    item={selectedGear.item}
+                                    className="w-6 h-6"
+                                  />
                                 </div>
-                                <div className="text-[10px] sm:text-[11px] text-slate-300 leading-snug line-clamp-2">
-                                  {EQUIP_SLOT_LABELS[selectedGear.item.slot]}
-                                  {isTwoHandedItem(selectedGear.item) ? ' (2 tay)' : ''} ·{' '}
-                                  {selectedGear.item.statLabel}
-                                  {isHeavyShieldItem(selectedGear.item) && (
-                                    <span className="block text-amber-300">
-                                      -25% SPD · -25% tốc đánh · -30% ATK
-                                    </span>
-                                  )}
-                                  {isSpellbookItem(selectedGear.item) && (
-                                    <span className="block text-sky-300">
-                                      Ghi tối đa 2 kỹ năng ({getBookAllowedRarityLabel(selectedGear.item.bookTier ?? 'white')})
-                                    </span>
-                                  )}
+                                <div className="min-w-0 flex-1">
+                                  <div
+                                    className="text-xs sm:text-sm font-bold truncate"
+                                    style={{ color: getRarityInfo(selectedGear.item.rarity).color }}
+                                  >
+                                    {selectedGear.item.name}
+                                  </div>
+                                  <div className="text-[10px] sm:text-[11px] text-slate-300 leading-snug line-clamp-2">
+                                    {selectedGear.item.isSkillBook
+                                      ? 'Bí kíp võ công'
+                                      : selectedGear.item.isConsumable
+                                        ? 'Vật phẩm tiêu hao'
+                                        : `${EQUIP_SLOT_LABELS[selectedGear.item.slot]}${isTwoHandedItem(selectedGear.item) ? ' (2 tay)' : ''}`}
+                                    {' · '}
+                                    {selectedGear.item.statLabel}
+                                    {selectedGear.item.description && (
+                                      <span className="block text-slate-400">
+                                        {selectedGear.item.description}
+                                      </span>
+                                    )}
+                                    {isHeavyShieldItem(selectedGear.item) && (
+                                      <span className="block text-amber-300">
+                                        -25% SPD · -25% tốc đánh · -30% ATK
+                                      </span>
+                                    )}
+                                    {isSpellbookItem(selectedGear.item) && (
+                                      <span className="block text-sky-300">
+                                        Ghi tối đa 2 kỹ năng ({getBookAllowedRarityLabel(selectedGear.item.bookTier ?? 'white')})
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
-                            </div>
 
-                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 shrink-0">
-                              {isSpellbookItem(selectedGear.item) && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setBookMsg(null);
-                                    setBookTargetSlot(0);
-                                    setBookModalOpen(true);
-                                  }}
-                                  className="min-h-[34px] rounded-lg bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-500 cursor-pointer whitespace-nowrap"
-                                >
-                                  Khảm phép
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (selectedGear.source === 'bag') {
-                                    engineRef.current?.equipGearItem(selectedGear.item.uid);
-                                  } else {
-                                    const placedSlot =
-                                      (EQUIP_SLOTS_ORDER.find(
-                                        (k) => hud.equippedGear[k]?.uid === selectedGear.item.uid
-                                      ) as EquipSlotKey | undefined) ?? selectedGear.item.slot;
-                                    engineRef.current?.unequipGearSlot(placedSlot);
-                                  }
-                                  setSelectedGear(null);
-                                }}
-                                className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold text-white cursor-pointer whitespace-nowrap ${
-                                  selectedGear.source === 'bag'
-                                    ? 'bg-cyan-600 hover:bg-cyan-500'
-                                    : 'bg-rose-600 hover:bg-rose-500'
-                                }`}
-                              >
-                                {selectedGear.source === 'bag' ? 'Mặc' : 'Tháo'}
-                              </button>
-                            </div>
-                          </>
+                              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 shrink-0">
+                                {isSpellbookItem(selectedGear.item) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBookMsg(null);
+                                      setBookTargetSlot(0);
+                                      setBookModalOpen(true);
+                                    }}
+                                    className="min-h-[40px] rounded-lg bg-sky-600 px-3 text-xs font-semibold text-white hover:bg-sky-500 cursor-pointer whitespace-nowrap"
+                                  >
+                                    Khảm phép
+                                  </button>
+                                )}
+                                {selectedGear.source === 'bag' &&
+                                (selectedGear.item.isSkillBook || selectedGear.item.isConsumable) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      engineRef.current?.useInventoryItem(selectedGear.item.uid);
+                                      setSelectedGear(null);
+                                    }}
+                                    className="min-h-[40px] rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                                  >
+                                    Sử dụng
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (selectedGear.source === 'bag') {
+                                        engineRef.current?.equipGearItem(selectedGear.item.uid);
+                                      } else {
+                                        const placedSlot =
+                                          (EQUIP_SLOTS_ORDER.find(
+                                            (k) => hud.equippedGear[k]?.uid === selectedGear.item.uid
+                                          ) as EquipSlotKey | undefined) ?? selectedGear.item.slot;
+                                        engineRef.current?.unequipGearSlot(placedSlot);
+                                      }
+                                      setSelectedGear(null);
+                                    }}
+                                    className={`min-h-[40px] rounded-lg px-3.5 text-xs font-semibold text-white cursor-pointer whitespace-nowrap ${
+                                      selectedGear.source === 'bag'
+                                        ? 'bg-cyan-600 hover:bg-cyan-500'
+                                        : 'bg-rose-600 hover:bg-rose-500'
+                                    }`}
+                                  >
+                                    {selectedGear.source === 'bag' ? 'Mặc' : 'Tháo'}
+                                  </button>
+                                )}
+                              </div>
+                            </>
                         ) : (
                           <div className="text-[11px] text-slate-400 leading-snug">
                             {gearDrag?.source === 'equip'
@@ -3171,8 +4091,8 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-2.5">
                   {([0, 1] as const).map((sIdx) => {
                     const sk = liveSelectedBook.item.inscribedSkills?.[sIdx] ?? null;
-                    const tpl = sk ? SKILL_TEMPLATES[sk.skillId] : null;
-                    const rInfo = sk ? RARITY_INFO[sk.rarity] : null;
+                    const tpl = sk ? getSkillTemplate(sk.skillId) : null;
+                    const rInfo = sk ? getRarityInfo(sk.rarity) : null;
                     const activeTarget = bookTargetSlot === sIdx;
                     return (
                       <div
@@ -3257,8 +4177,8 @@ export default function App() {
                   ) : (
                     <div className="grid grid-cols-1 gap-1.5">
                       {allLearnedSkills.map((sk) => {
-                        const tpl = SKILL_TEMPLATES[sk.skillId];
-                        const rInfo = RARITY_INFO[sk.rarity];
+                        const tpl = getSkillTemplate(sk.skillId);
+                        const rInfo = getRarityInfo(sk.rarity);
                         const allowed = canInscribeSkillInBook(
                           liveSelectedBook.item.bookTier ?? 'white',
                           sk.rarity
@@ -3320,8 +4240,8 @@ export default function App() {
               style={{
                 left: gearDrag.x,
                 top: gearDrag.y,
-                borderColor: RARITY_INFO[gearDrag.item.rarity].color,
-                backgroundColor: RARITY_INFO[gearDrag.item.rarity].bg,
+                borderColor: getRarityInfo(gearDrag.item.rarity).color,
+                backgroundColor: getRarityInfo(gearDrag.item.rarity).bg,
               }}
             >
               <EquipIcon
@@ -3346,54 +4266,127 @@ export default function App() {
             </div>
           )}
 
-          {/* Full-screen Blacksmith Forge Modal (lazy-loaded to speed up mobile initial boot) */}
+          {/* Quick Action Buttons near Goddess Statue / Angel Sword in Citadel */}
+          {hud.zone === 'citadel' &&
+            (hud.nearGoddessStatue || hud.nearAngelSword) &&
+            !anyModalOpen && (
+              <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2.5">
+                {hud.nearAngelSword && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.pickupAngelSword()}
+                    className="flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl border border-amber-300 bg-gradient-to-b from-amber-600/95 via-amber-800/95 to-[#2b1a07]/95 text-amber-100 text-sm font-bold shadow-[0_0_26px_rgba(254,240,138,0.52)] hover:brightness-110 cursor-pointer whitespace-nowrap"
+                  >
+                    <Sword className="w-4 h-4 text-amber-200" />
+                    <span>Nhặt Thánh Kiếm Thiên Thần [E]</span>
+                  </button>
+                )}
+                {hud.nearGoddessStatue && (
+                  <button
+                    type="button"
+                    onClick={() => setAppearanceModalOpen(true)}
+                    className="flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl border border-amber-400/80 bg-gradient-to-b from-[#1e293b]/95 to-[#0f172a]/95 text-amber-200 text-sm font-bold shadow-[0_0_24px_rgba(251,191,36,0.35)] hover:brightness-110 cursor-pointer whitespace-nowrap"
+                  >
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <span>Đổi Ngoại Hình</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+          {/* Angel Wings Teleport Mini-Map Modal */}
+          {teleportModalOpen && hud.angelSwordEquipped && engineRef.current && (
+            <TeleportMapModal
+              data={engineRef.current.getTeleportMapData()}
+              onSelectPoint={(wx, wy) =>
+                engineRef.current?.teleportToWorldPoint(wx, wy) ?? false
+              }
+              onClose={() => setTeleportModalOpen(false)}
+            />
+          )}
+
+          {/* Gatekeeper / Miner / Mine Portal Compact Bottom Dialogue Box */}
+          {hud.farmGateNotice && !anyModalOpen && (
+            <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 w-[min(92vw,440px)] rounded-2xl border border-amber-400/50 bg-[#141c24]/96 p-4 shadow-[0_18px_48px_rgba(0,0,0,0.72)] backdrop-blur-md">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="text-xs font-bold uppercase tracking-wide text-amber-300">
+                    {hud.farmGateNotice.npcName}
+                  </div>
+                  <p className="text-sm text-slate-100 leading-relaxed">
+                    “{hud.farmGateNotice.message}”
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.dismissFarmGateNotice()}
+                  className="shrink-0 min-h-[36px] rounded-lg border border-white/15 bg-white/8 px-3 text-xs font-semibold text-slate-200 hover:bg-white/15 cursor-pointer whitespace-nowrap"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Goddess Statue Character Customization Modal */}
+          {appearanceModalOpen && user && characterProfile && (
+            <CharacterCreatorModal
+              mode="edit"
+              defaultName={characterProfile.characterName}
+              defaultGender={characterProfile.gender}
+              defaultAppearance={characterProfile.appearance}
+              defaultProfession={characterProfile.profession ?? 'adventurer'}
+              onConfirm={handleEditAppearance}
+              onClose={() => setAppearanceModalOpen(false)}
+            />
+          )}
+
+          {/* Full-screen Blacksmith Forge Modal */}
           {forgeOpen && (
-            <Suspense fallback={null}>
-              <BlacksmithModal
-                open={forgeOpen}
-                onClose={() => {
-                  setForgeOpen(false);
-                  engineRef.current?.markBlacksmithClosed();
-                }}
-                resources={hud.forgeResources}
-                boneMaterials={hud.boneMaterials ?? EMPTY_BONE_MATERIALS}
-                equippedGear={hud.equippedGear}
-                equipBag={hud.equipBag}
-                onCraftBoneGrid={(grid) =>
-                  engineRef.current?.craftBoneGrid(grid) ?? {
-                    ok: false,
-                    kind: 'craft',
-                    success: false,
-                    message: 'Chưa sẵn sàng.',
-                  }
+            <BlacksmithModal
+              open={forgeOpen}
+              onClose={() => {
+                setForgeOpen(false);
+                engineRef.current?.markBlacksmithClosed();
+              }}
+              resources={hud.forgeResources}
+              boneMaterials={hud.boneMaterials ?? EMPTY_BONE_MATERIALS}
+              equippedGear={hud.equippedGear}
+              equipBag={hud.equipBag}
+              onCraftBoneGrid={(grid) =>
+                engineRef.current?.craftBoneGrid(grid) ?? {
+                  ok: false,
+                  kind: 'craft',
+                  success: false,
+                  message: 'Chưa sẵn sàng.',
                 }
-                onEnhance={(uid, source) =>
-                  engineRef.current?.enhanceEquipmentItem(uid, source) ?? {
-                    ok: false,
-                    kind: 'enhance',
-                    success: false,
-                    message: 'Chưa sẵn sàng.',
-                  }
+              }
+              onEnhance={(uid, source) =>
+                engineRef.current?.enhanceEquipmentItem(uid, source) ?? {
+                  ok: false,
+                  kind: 'enhance',
+                  success: false,
+                  message: 'Chưa sẵn sàng.',
                 }
-                onSocketGem={(uid, source, idx, gem) =>
-                  engineRef.current?.socketGemIntoItem(uid, source, idx, gem) ?? {
-                    ok: false,
-                    kind: 'socket',
-                    success: false,
-                    message: 'Chưa sẵn sàng.',
-                  }
+              }
+              onSocketGem={(uid, source, idx, gem) =>
+                engineRef.current?.socketGemIntoItem(uid, source, idx, gem) ?? {
+                  ok: false,
+                  kind: 'socket',
+                  success: false,
+                  message: 'Chưa sẵn sàng.',
                 }
-                onUnsocketGem={(uid, source, idx) =>
-                  engineRef.current?.unsocketGemFromItem(uid, source, idx) ?? {
-                    ok: false,
-                    kind: 'unsocket',
-                    success: false,
-                    message: 'Chưa sẵn sàng.',
-                  }
+              }
+              onUnsocketGem={(uid, source, idx) =>
+                engineRef.current?.unsocketGemFromItem(uid, source, idx) ?? {
+                  ok: false,
+                  kind: 'unsocket',
+                  success: false,
+                  message: 'Chưa sẵn sàng.',
                 }
-                onAddTestResource={(kind) => engineRef.current?.addTestForgeResource(kind)}
-              />
-            </Suspense>
+              }
+              onAddTestResource={(kind) => engineRef.current?.addTestForgeResource(kind)}
+            />
           )}
 
           {/* Defeated Overlay */}
@@ -3415,6 +4408,42 @@ export default function App() {
             </div>
           )}
         </>
+      )}
+      {/* Map Editor Overlay */}
+      {phase === 'playing' && mapEditorOpen && (
+        <MapEditorHud
+          editorMode={(hud.editorMode ?? (hud.zone === 'custom' ? 'blank' : 'overlay')) as EditorMode}
+          currentZone={hud.zone}
+          itemCount={hud.editorItemCount ?? 0}
+          brush={editorBrush}
+          touchMode={editorTouchMode}
+          onChangeTouchMode={setEditorTouchMode}
+          onZoomIn={() => engineRef.current?.zoomBy(1.22)}
+          onZoomOut={() => engineRef.current?.zoomBy(0.82)}
+          onResetView={() => engineRef.current?.resetEditorView()}
+          onChangeBrush={(next) => {
+            setEditorBrush(next);
+            engineRef.current?.setEditorBrush(next);
+          }}
+          onChangeMode={(mode) => {
+            engineRef.current?.setEditorMapMode(mode);
+          }}
+          onClearGrid={() => {
+            engineRef.current?.clearCurrentEditorMap();
+          }}
+          onExportJson={() => engineRef.current?.exportEditorMapJson() ?? '{"v":1,"m":"overlay","z":"citadel","cs":80,"w":1600,"h":1200,"items":[]}'}
+          onImportJson={(rawText) =>
+            engineRef.current?.importEditorMapJson(rawText) ?? {
+              ok: false,
+              message: 'Bộ máy game chưa sẵn sàng.',
+            }
+          }
+          onLoadPublicMap={(file) =>
+            engineRef.current?.loadPublicMapByFile(file) ??
+            Promise.resolve({ ok: false, message: 'Bộ máy game chưa sẵn sàng.' })
+          }
+          onExit={() => setMapEditorOpen(false)}
+        />
       )}
       <OfflineIndicator />
     </div>

@@ -158,6 +158,7 @@ export interface CombatForecast {
 }
 
 export interface PlayerSave {
+  schemaVersion?: number;
   playerId: string;
   playerName: string;
   gold: number;

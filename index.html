@@ -167,18 +167,38 @@
           }
         }
 
-        function unregisterSwInNativeOnly() {
-          if (!isCapacitorNative()) return;
+        function clearBrowserCachesAndSw() {
+          var tasks = [];
           try {
             if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
-              navigator.serviceWorker.getRegistrations().then(function (regs) {
-                if (!regs || regs.length === 0) return;
-                for (var i = 0; i < regs.length; i++) {
-                  regs[i].unregister().catch(function () {});
-                }
-              }).catch(function () {});
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  if (!regs || regs.length === 0) return;
+                  return Promise.all(regs.map(function (r) {
+                    return r.unregister().catch(function () {});
+                  }));
+                }).catch(function () {})
+              );
             }
           } catch (e) {}
+          try {
+            if (typeof caches !== 'undefined' && caches.keys) {
+              tasks.push(
+                caches.keys().then(function (keys) {
+                  if (!keys || keys.length === 0) return;
+                  return Promise.all(keys.map(function (k) {
+                    return caches.delete(k).catch(function () {});
+                  }));
+                }).catch(function () {})
+              );
+            }
+          } catch (e) {}
+          return Promise.all(tasks).catch(function () {});
+        }
+
+        function unregisterSwInNativeOnly() {
+          if (!isCapacitorNative()) return;
+          clearBrowserCachesAndSw();
         }
 
         unregisterSwInNativeOnly();
@@ -187,6 +207,17 @@
           busy: false,
           timer: null,
         };
+
+        function getCleanReloadUrl() {
+          try {
+            var url = new URL(window.location.href);
+            if (url.searchParams.has('_r')) {
+              url.searchParams.delete('_r');
+              return url.toString();
+            }
+          } catch (e) {}
+          return null;
+        }
 
         window.__safeReloadGame = function (opts) {
           opts = opts || {};
@@ -201,7 +232,7 @@
           if (secondaryBtn) secondaryBtn.disabled = true;
           if (statusEl) {
             statusEl.style.display = 'block';
-            statusEl.textContent = 'Đang kiểm tra kết nối máy chủ...';
+            statusEl.textContent = 'Đang làm mới bộ nhớ đệm và tải lại...';
           }
 
           if (reloadState.timer) {
@@ -233,30 +264,83 @@
             }, 1000);
           };
 
-          if (isCapacitorNative() || typeof fetch !== 'function') {
-            reloadState.busy = false;
-            window.location.reload();
-            return;
-          }
+          var performFreshReload = function () {
+            var cleanUrl = getCleanReloadUrl();
+            var targetFetch = (window.location.pathname || '/') + (window.location.search || '');
+            var doReload = function () {
+              if (cleanUrl) {
+                window.location.replace(cleanUrl);
+              } else {
+                window.location.reload();
+              }
+            };
+            if (isCapacitorNative() || typeof fetch !== 'function') {
+              doReload();
+              return;
+            }
+            var c = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            var t = window.setTimeout(function () {
+              if (c) c.abort();
+            }, 2500);
+            fetch(targetFetch, {
+              method: 'GET',
+              cache: 'reload',
+              credentials: 'same-origin',
+              signal: c ? c.signal : undefined,
+            })
+              .then(function () {
+                window.clearTimeout(t);
+                doReload();
+              })
+              .catch(function () {
+                window.clearTimeout(t);
+                doReload();
+              });
+          };
 
-          fetch('/api/health', { method: 'GET', cache: 'no-store' })
-            .then(function (res) {
-              if (res.status === 429) {
-                startCooldown(12, 'Máy chủ tạm giới hạn lượt truy cập.');
+          clearBrowserCachesAndSw().then(function () {
+            window.setTimeout(function () {
+              if (isCapacitorNative() || typeof fetch !== 'function') {
+                reloadState.busy = false;
+                performFreshReload();
                 return;
               }
-              return res.text().then(function (body) {
-                if (!res.ok || (body && body.toLowerCase().indexOf('rate exceeded') !== -1)) {
-                  startCooldown(12, 'Máy chủ tạm giới hạn lượt truy cập.');
-                  return;
-                }
-                if (statusEl) statusEl.textContent = 'Kết nối ổn định, đang mở lại trò chơi...';
-                window.location.replace(window.location.pathname + window.location.search);
-              });
-            })
-            .catch(function () {
-              startCooldown(8, 'Kết nối tạm gián đoạn.');
-            });
+
+              var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+              var fetchTimeout = window.setTimeout(function () {
+                if (controller) controller.abort();
+              }, 3000);
+
+              fetch('/api/health', {
+                method: 'GET',
+                cache: 'no-store',
+                signal: controller ? controller.signal : undefined,
+              })
+                .then(function (res) {
+                  window.clearTimeout(fetchTimeout);
+                  if (res.status === 429) {
+                    startCooldown(10, 'Máy chủ tạm giới hạn lượt truy cập.');
+                    return;
+                  }
+                  return res.text().then(function (body) {
+                    if (res.status === 429 || (body && body.toLowerCase().indexOf('rate exceeded') !== -1)) {
+                      startCooldown(10, 'Máy chủ tạm giới hạn lượt truy cập.');
+                      return;
+                    }
+                    if (statusEl) statusEl.textContent = 'Đang mở lại trò chơi...';
+                    performFreshReload();
+                  });
+                })
+                .catch(function () {
+                  window.clearTimeout(fetchTimeout);
+                  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                    startCooldown(6, 'Thiết bị đang ngoại tuyến.');
+                    return;
+                  }
+                  performFreshReload();
+                });
+            }, 250);
+          });
         };
 
         window.__hardReloadGame = window.__safeReloadGame;
@@ -299,11 +383,20 @@
           clearBtn.textContent = 'Đặt lại dữ liệu lưu cục bộ';
           clearBtn.onclick = function () {
             try {
-              localStorage.clear();
-              sessionStorage.clear();
+              var toRemove = [];
+              for (var i = 0; i < localStorage.length; i += 1) {
+                var k = localStorage.key(i);
+                if (k && (k.indexOf('roe_') === 0 || k.indexOf('chien_ky_') === 0)) {
+                  toRemove.push(k);
+                }
+              }
+              for (var j = 0; j < toRemove.length; j += 1) {
+                localStorage.removeItem(toRemove[j]);
+              }
+              sessionStorage.removeItem('__roe_chunk_retry');
             } catch (e) {}
             status.style.display = 'block';
-            status.textContent = 'Đã đặt lại dữ liệu lưu cục bộ.';
+            status.textContent = 'Đã làm mới bộ nhớ tạm trên máy (giữ nguyên Cloud).';
             window.__safeReloadGame({
               statusEl: status,
               primaryBtn: btn,
@@ -319,6 +412,103 @@
           root.appendChild(shell);
         };
 
+        var entryRetryCount = 0;
+        var MAX_ENTRY_RETRIES = 3;
+        var ENTRY_RETRY_DELAYS = [800, 1800, 3200];
+        var entryRetrying = false;
+        var baseEntrySrc = '';
+
+        function setBootProgressMessage(text) {
+          if (window.__GAME_BOOTED__) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          var msgEl = root.querySelector('.boot-shell .boot-msg');
+          if (msgEl) msgEl.textContent = text;
+        }
+
+        window.__handleMainScriptError = function (el) {
+          if (window.__GAME_BOOTED__) return;
+          if (el) {
+            if (el.__roeHandled) return;
+            el.__roeHandled = true;
+            if (!baseEntrySrc) {
+              baseEntrySrc = el.getAttribute('src') || el.src || '/src/main.tsx';
+            }
+          }
+          if (!baseEntrySrc) baseEntrySrc = '/src/main.tsx';
+          if (entryRetrying) return;
+
+          if (entryRetryCount < MAX_ENTRY_RETRIES) {
+            entryRetryCount += 1;
+            entryRetrying = true;
+            var delay = ENTRY_RETRY_DELAYS[entryRetryCount - 1] || 2000;
+            setBootProgressMessage('Kết nối đang chập chờn, tự động thử lại (' + entryRetryCount + '/' + MAX_ENTRY_RETRIES + ')...');
+
+            var scheduleRetry = function () {
+              window.setTimeout(function () {
+                if (window.__GAME_BOOTED__) {
+                  entryRetrying = false;
+                  return;
+                }
+                if (el && el.parentNode) {
+                  try {
+                    el.parentNode.removeChild(el);
+                  } catch (e) {}
+                }
+                var nextScript = document.createElement('script');
+                nextScript.type = 'module';
+                nextScript.id = 'roe-main-entry';
+                var sep = baseEntrySrc.indexOf('?') !== -1 ? '&' : '?';
+                nextScript.src = baseEntrySrc + sep + '_try=' + entryRetryCount;
+                nextScript.onerror = function () {
+                  window.__handleMainScriptError(nextScript);
+                };
+                entryRetrying = false;
+                (document.body || document.head || document.documentElement).appendChild(nextScript);
+              }, delay);
+            };
+
+            if (entryRetryCount === 1) {
+              clearBrowserCachesAndSw().then(scheduleRetry);
+            } else {
+              scheduleRetry();
+            }
+            return;
+          }
+
+          window.__reportBootError('Không thể nạp mã khởi động sau nhiều lần thử lại. Vui lòng thử tải lại.');
+        };
+
+        function isIgnorableBootIssue(text) {
+          if (!text) return true;
+          var lower = String(text).toLowerCase();
+          return (
+            lower.indexOf('resizeobserver') !== -1 ||
+            lower === 'script error.' ||
+            lower.indexOf('abort') !== -1 ||
+            lower.indexOf('websocket') !== -1 ||
+            lower.indexOf('serviceworker') !== -1 ||
+            lower.indexOf('service worker') !== -1 ||
+            lower.indexOf('firebase') !== -1 ||
+            lower.indexOf('indexeddb') !== -1 ||
+            lower.indexOf('network') !== -1 ||
+            lower.indexOf('failed to fetch') !== -1 ||
+            lower.indexOf('load failed') !== -1 ||
+            lower.indexOf('sendbeforeconnecterror') !== -1 ||
+            lower.indexOf('send was called before connect') !== -1 ||
+            lower.indexOf('vite-plugin-pwa') !== -1 ||
+            lower.indexOf('@vite/client') !== -1 ||
+            lower.indexOf('dev-sw') !== -1
+          );
+        }
+
+        function isMainEntryScript(target) {
+          if (!target) return false;
+          if (target.id === 'roe-main-entry') return true;
+          var src = target.src || '';
+          return src.indexOf('/src/main.tsx') !== -1 || src.indexOf('/assets/index-') !== -1;
+        }
+
         window.addEventListener('error', function (ev) {
           if (window.__GAME_BOOTED__) return;
           var target = ev && ev.target;
@@ -327,12 +517,13 @@
             if (tag !== 'SCRIPT') {
               return;
             }
-            var src = target.src || '';
-            window.__reportBootError('Không tải được mã khởi động' + (src ? ': ' + src : '.'));
+            if (isMainEntryScript(target)) {
+              window.__handleMainScriptError(target);
+            }
             return;
           }
           var detail = (ev && ev.error && ev.error.message) || (ev && ev.message) || '';
-          if (detail) {
+          if (detail && !isIgnorableBootIssue(detail)) {
             window.__reportBootError(detail);
           }
         }, true);
@@ -341,7 +532,9 @@
           if (window.__GAME_BOOTED__) return;
           var reason = ev && ev.reason;
           var msg = reason && reason.message ? reason.message : String(reason || '');
-          if (!msg || msg.toLowerCase().indexOf('abort') !== -1) return;
+          if (isIgnorableBootIssue(msg)) {
+            return;
+          }
           window.__reportBootError(msg);
         });
 
@@ -350,13 +543,14 @@
           var root = document.getElementById('root');
           if (root && !root.querySelector('.boot-shell')) return;
           window.__reportBootError('Tải trò chơi lâu hơn dự kiến. Vui lòng thử tải lại.');
-        }, 25000);
+        }, 45000);
       })();
     </script>
     <script
+      id="roe-main-entry"
       type="module"
       src="/src/main.tsx"
-      onerror="window.__reportBootError && window.__reportBootError('Không thể nạp script khởi động (/src/main.tsx).')"
+      onerror="window.__handleMainScriptError && window.__handleMainScriptError(this)"
     ></script>
   </body>
 </html>

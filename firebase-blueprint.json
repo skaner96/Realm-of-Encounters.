@@ -38,6 +38,29 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp of the latest sign-in."
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "description": "Player-chosen in-game character display name."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"],
+          "description": "Player-chosen character gender ('male' or 'female')."
+        },
+        "appearance": {
+          "type": "object",
+          "description": "Player-customized avatar appearance styles and colors.",
+          "properties": {
+            "hairStyle": { "type": "string", "enum": ["classic", "ponytail", "long", "spiky", "bun"] },
+            "hairColor": { "type": "string", "maxLength": 32 },
+            "faceStyle": { "type": "string", "enum": ["resolute", "calm", "sharp", "mystic", "fierce"] },
+            "outfitStyle": { "type": "string", "enum": ["novice", "wanderer", "ronin", "hunter", "noble"] },
+            "outfitColor": { "type": "string", "maxLength": 32 }
+          },
+          "required": ["hairStyle", "hairColor", "faceStyle", "outfitStyle", "outfitColor"]
         }
       },
       "required": ["uid", "displayName", "photoURL", "createdAt", "updatedAt", "lastLoginAt"]
@@ -131,6 +154,14 @@
           "type": "array",
           "description": "Permanent summoned undead minions (max 20, total soul cost <= 20)."
         },
+        "conqueredMaps": {
+          "type": "object",
+          "description": "Map conquest flags (e.g. graveyard boolean)."
+        },
+        "graveyardQuest": {
+          "type": "object",
+          "description": "Graveyard unconquered progress: killedIds (<=120), subBossDefeated, bossDefeated, cutscene flags, and fogBits hex string (<=300 chars)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -154,9 +185,148 @@
         "slots",
         "bag",
         "minions",
+        "conqueredMaps",
         "createdAt",
         "updatedAt"
       ]
+    },
+    "WorldPlayerPresence": {
+      "title": "WorldPlayerPresence",
+      "description": "Public real-time multiplayer presence, position, appearance, compact gear, and minions for an online player in world-main.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "worldId": {
+          "type": "string",
+          "enum": ["world-main"],
+          "description": "Shared world channel identifier."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "description": "In-game character name."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"],
+          "description": "Character gender."
+        },
+        "appearance": {
+          "type": "object",
+          "description": "Character appearance styles and colors."
+        },
+        "level": { "type": "number" },
+        "zone": { "type": "string", "enum": ["citadel", "graveyard"] },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "vx": { "type": "number" },
+        "vy": { "type": "number" },
+        "facing": { "type": "number", "enum": [1, -1] },
+        "pose": { "type": "string", "enum": ["idle", "run", "windup", "strike", "cast"] },
+        "walkPhase": { "type": "number" },
+        "hp": { "type": "number" },
+        "maxHp": { "type": "number" },
+        "isBusyPanel": { "type": "boolean" },
+        "castColor": { "type": "string", "maxLength": 24 },
+        "castTimer": { "type": "number" },
+        "equipped": { "type": "object", "description": "Compact visual equipment slots." },
+        "minions": { "type": "array", "description": "Active summoned minions (max 20)." },
+        "clientUpdatedMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "worldId", "name", "gender", "appearance", "level", "zone",
+        "x", "y", "vx", "vy", "facing", "pose", "walkPhase", "hp", "maxHp",
+        "isBusyPanel", "castColor", "castTimer", "equipped", "minions",
+        "clientUpdatedMs", "createdAt", "updatedAt"
+      ]
+    },
+    "WorldMonsterState": {
+      "title": "WorldMonsterState",
+      "description": "Shared monster and boss HP, position, AI state, and combat hit events in world-main.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "worldId": { "type": "string", "enum": ["world-main"] },
+        "id": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "tier": { "type": "string", "enum": ["normal", "elite", "sub_boss", "boss"] },
+        "kind": { "type": "string", "enum": ["raider", "guard", "captain", "boss"] },
+        "isBossSummon": { "type": "boolean" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "homeX": { "type": "number" },
+        "homeY": { "type": "number" },
+        "vx": { "type": "number" },
+        "vy": { "type": "number" },
+        "facing": { "type": "number", "enum": [1, -1] },
+        "hp": { "type": "number" },
+        "maxHp": { "type": "number" },
+        "radius": { "type": "number" },
+        "speed": { "type": "number" },
+        "damage": { "type": "number" },
+        "attackRange": { "type": "number" },
+        "scale": { "type": "number" },
+        "tint": { "type": "string", "maxLength": 40 },
+        "aiState": { "type": "string" },
+        "alive": { "type": "boolean" },
+        "respawnAtMs": { "type": "number" },
+        "lastHitByUid": { "type": "string", "maxLength": 128 },
+        "lastHitByName": { "type": "string", "maxLength": 20 },
+        "lastHitDmg": { "type": "number" },
+        "lastHitCrit": { "type": "boolean" },
+        "lastHitSeq": { "type": "number" },
+        "killerUid": { "type": "string", "maxLength": 128 },
+        "killerName": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "key", "worldId", "id", "name", "tier", "kind", "isBossSummon",
+        "x", "y", "homeX", "homeY", "vx", "vy", "facing", "hp", "maxHp",
+        "radius", "speed", "damage", "attackRange", "scale", "tint",
+        "aiState", "alive", "respawnAtMs", "lastHitByUid", "lastHitByName",
+        "lastHitDmg", "lastHitCrit", "lastHitSeq", "killerUid", "killerName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "WorldChannelState": {
+      "title": "WorldChannelState",
+      "description": "Shared Sub-Boss and Boss spawn schedule for world-main.",
+      "type": "object",
+      "properties": {
+        "worldId": { "type": "string", "enum": ["world-main"] },
+        "subBossNextAtMs": { "type": "number" },
+        "bossNextAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["worldId", "subBossNextAtMs", "bossNextAtMs", "createdAt", "updatedAt"]
+    },
+    "WorldChatMessageDoc": {
+      "title": "WorldChatMessageDoc",
+      "description": "World chat message authored by an authenticated player in world-main.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "worldId": { "type": "string", "enum": ["world-main"] },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "gender": { "type": "string", "enum": ["male", "female"] },
+        "zone": { "type": "string", "enum": ["citadel", "graveyard"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "worldId", "uid", "name", "gender", "zone", "text", "createdAtMs", "createdAt"]
     }
   },
   "firestore": {
@@ -171,6 +341,22 @@
     "/users/{userId}/saves/{saveId}": {
       "schema": { "$ref": "#/entities/PlayerSave" },
       "description": "Player cloud save document (saveId='main'). Owner-only get/create/update/delete, gated by parent profile existence."
+    },
+    "/world_players/{userId}": {
+      "schema": { "$ref": "#/entities/WorldPlayerPresence" },
+      "description": "Live multiplayer player presence in world-main. Owner-only write, verified-player read."
+    },
+    "/world_monsters/{monsterKey}": {
+      "schema": { "$ref": "#/entities/WorldMonsterState" },
+      "description": "Shared monster and boss combat state in world-main for verified players."
+    },
+    "/world_state/{channelId}": {
+      "schema": { "$ref": "#/entities/WorldChannelState" },
+      "description": "Shared boss timer state document (channelId='world-main') for verified players."
+    },
+    "/world_chat/{msgId}": {
+      "schema": { "$ref": "#/entities/WorldChatMessageDoc" },
+      "description": "Immutable world chat messages in world-main authored by verified players."
     }
   }
 }

@@ -1,0 +1,148 @@
+{
+  "items": [
+    {
+      "id": "mat_tich_hoa_long_chuong",
+      "name": "Bí Kíp: Hỏa Long Chưởng",
+      "type": "skill_book",
+      "rarity": "epic",
+      "image": "/sprites/vfx_fire_burst.png",
+      "stats": {
+        "mpCost": 42,
+        "cooldown": 5.5,
+        "baseDamage": 78,
+        "range": 340
+      },
+      "description": "Thi triển chưởng lực hóa thành rồng lửa lao thẳng về phía trước, thiêu đốt và đẩy lùi kẻ địch.",
+      "dropVfx": "Mặt đất rung lắc, luồng rồng bay đỏ rực hội tụ vào cuốn bí kíp rồi phát ánh sáng bùng nổ."
+    },
+    {
+      "id": "mat_tich_cuu_thien_loi_kiem",
+      "name": "Bí Kíp: Cửu Thiên Lôi Kiếm",
+      "type": "skill_book",
+      "rarity": "mythic",
+      "image": "/sprites/vfx_thunder_strike.png",
+      "stats": {
+        "mpCost": 48,
+        "cooldown": 6.5,
+        "baseDamage": 94,
+        "range": 360
+      },
+      "description": "Phóng ra kiếm khí sấm sét xuyên phá hàng ngũ kẻ địch và giáng thiên lôi nổ vang.",
+      "dropVfx": "Không gian rung chuyển mạnh, rồng bay vàng và đỏ hội tụ rồi lóe sáng thiên lôi rực rỡ chiếu xuống bí kíp."
+    },
+    {
+      "id": "mat_tich_han_bang_tinh_the",
+      "name": "Bí Kíp: Hàn Băng Tinh Thể",
+      "type": "skill_book",
+      "rarity": "rare",
+      "image": "/sprites/vfx_ice_crystal.png",
+      "stats": {
+        "mpCost": 35,
+        "cooldown": 6.0,
+        "baseDamage": 56,
+        "range": 260
+      },
+      "description": "Triệu gọi bão băng tuyết giá lạnh đóng băng mặt đất, làm chậm 40% tốc độ kẻ địch trong vùng."
+    },
+    {
+      "id": "mat_tich_doc_long_chuong_khi",
+      "name": "Bí Kíp: Độc Long Chướng Khí",
+      "type": "skill_book",
+      "rarity": "epic",
+      "image": "/sprites/vfx_shadow_lotus.png",
+      "stats": {
+        "mpCost": 38,
+        "cooldown": 7.0,
+        "baseDamage": 46,
+        "range": 280
+      },
+      "description": "Thả ra rồng độc phun sương độc mù mịt, gây sát thương độc rút máu liên tục mỗi giây."
+    },
+    {
+      "id": "mat_tich_thanh_lien_hoi_xuan",
+      "name": "Bí Kíp: Thanh Liên Hồi Xuân",
+      "type": "skill_book",
+      "rarity": "rare",
+      "image": "/sprites/vfx_water_surge.png",
+      "stats": {
+        "mpCost": 40,
+        "cooldown": 10.0,
+        "baseDamage": 0,
+        "healAmount": 110,
+        "range": 210
+      },
+      "description": "Vận nội công tụ thành hoa sen ngọc hồi máu sinh lực cho bản thân và đồng minh xung quanh."
+    },
+    {
+      "id": "kiem_huyet_long",
+      "name": "Huyết Long Thần Kiếm",
+      "type": "weapon",
+      "slot": "rightHand",
+      "weaponKind": "long_sword",
+      "handedness": "1h",
+      "rarity": "mythic",
+      "image": "/sprites/vfx_crimson_blade.png",
+      "stats": {
+        "atk": 38,
+        "int": 16,
+        "spd": 14
+      },
+      "description": "Thanh bảo kiếm rèn từ vảy rồng lửa cổ đại, gia tăng mạnh sát thương và tốc độ xuất chiêu.",
+      "dropVfx": "Đất trời rung chuyển, rồng đỏ bay hội tụ vào thanh thần kiếm rồi lóe sáng chói lòa."
+    },
+    {
+      "id": "giap_hac_long",
+      "name": "Chiến Giáp Hắc Long",
+      "type": "armor",
+      "slot": "armor",
+      "rarity": "epic",
+      "image": "",
+      "stats": {
+        "hp": 140,
+        "def": 18
+      },
+      "description": "Chiến giáp rèn từ tinh thiết và vảy rồng đen giúp tăng mạnh sinh lực và phòng thủ."
+    },
+    {
+      "id": "nhan_loi_quang",
+      "name": "Nhẫn Lôi Quang",
+      "type": "accessory",
+      "slot": "ring",
+      "rarity": "rare",
+      "image": "",
+      "stats": {
+        "int": 20,
+        "mp": 50,
+        "spd": 8
+      },
+      "description": "Chiếc nhẫn tích tụ tinh hoa sấm sét giúp khuếch đại nội công và lượng MP tối đa."
+    },
+    {
+      "id": "mat_tich_giang_long_thap_bat_chuong",
+      "name": "Bí Kíp: Giáng Long Thập Bát Chưởng",
+      "type": "skill_book",
+      "rarity": "mythic",
+      "image": "/sprites/vfx_fire_burst.png",
+      "stats": {
+        "mpCost": 45,
+        "cooldown": 6.0,
+        "baseDamage": 115,
+        "range": 350
+      },
+      "description": "Tuyệt kỹ chí cương phóng ra chưởng lực hóa rồng vàng cuồn cuộn lao thẳng về phía trước, đẩy lùi và nghiền nát kẻ địch.",
+      "dropVfx": "Màn hình rung chuyển dữ dội, 9 con rồng lửa cỡ lớn vàng cam bay lượn quanh bản đồ trong 10 giây rồi lao tụ lại một điểm lóe sáng rực rỡ, để lại cột ánh sáng dọc tỏa sáng khắp màn hình."
+    },
+    {
+      "id": "dan_hoi_huyet",
+      "name": "Hồi Huyết Đan",
+      "type": "consumable",
+      "rarity": "common",
+      "image": "",
+      "stats": {
+        "healHp": 120,
+        "healMp": 40
+      },
+      "description": "Đan dược luyện từ linh thảo giúp hồi máu tức thì 120 HP và 40 MP khi sử dụng."
+    }
+  ]
+}

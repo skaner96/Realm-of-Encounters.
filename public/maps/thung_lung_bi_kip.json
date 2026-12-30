@@ -1,0 +1,78 @@
+{
+  "v": 1,
+  "m": "blank",
+  "z": "custom",
+  "cs": 80,
+  "w": 2400,
+  "h": 1840,
+  "name": "Thung Lũng Bí Kíp",
+  "items": [
+    { "c": 15, "r": 8, "t": "portal", "k": "portal", "to": "citadel" },
+    { "c": 12, "r": 10, "t": "npc", "k": "guide" },
+    { "c": 10, "r": 9, "t": "tree", "k": "green_tree" },
+    { "c": 20, "r": 9, "t": "tree", "k": "green_tree" },
+    { "c": 10, "r": 14, "t": "tree", "k": "dead_tree" },
+    { "c": 20, "r": 14, "t": "tree", "k": "dead_tree" },
+    { "c": 9, "r": 11, "t": "wall", "k": "ore_rock" },
+    { "c": 21, "r": 11, "t": "wall", "k": "ore_rock" },
+    { "c": 11, "r": 7, "t": "wall", "k": "stone_wall" },
+    { "c": 12, "r": 7, "t": "wall", "k": "stone_wall" },
+    { "c": 18, "r": 7, "t": "wall", "k": "stone_wall" },
+    { "c": 19, "r": 7, "t": "wall", "k": "stone_wall" },
+    {
+      "c": 13,
+      "r": 13,
+      "t": "monster",
+      "k": "skeleton",
+      "drops": [
+        { "itemId": "dan_hoi_huyet", "chance": 0.65 },
+        { "itemId": "mat_tich_han_bang_tinh_the", "chance": 0.45 },
+        { "itemId": "mat_tich_thanh_lien_hoi_xuan", "chance": 0.35 }
+      ]
+    },
+    {
+      "c": 17,
+      "r": 13,
+      "t": "monster",
+      "k": "archer",
+      "drops": [
+        { "itemId": "dan_hoi_huyet", "chance": 0.6 },
+        { "itemId": "nhan_loi_quang", "chance": 0.35 },
+        { "itemId": "mat_tich_doc_long_chuong_khi", "chance": 0.4 }
+      ]
+    },
+    {
+      "c": 18,
+      "r": 10,
+      "t": "monster",
+      "k": "elite",
+      "drops": [
+        { "itemId": "mat_tich_hoa_long_chuong", "chance": 0.6 },
+        { "itemId": "giap_hac_long", "chance": 0.45 },
+        { "itemId": "dan_hoi_huyet", "chance": 0.8 }
+      ]
+    },
+    {
+      "c": 12,
+      "r": 15,
+      "t": "monster",
+      "k": "elite",
+      "drops": [
+        { "itemId": "mat_tich_doc_long_chuong_khi", "chance": 0.6 },
+        { "itemId": "mat_tich_han_bang_tinh_the", "chance": 0.5 },
+        { "itemId": "nhan_loi_quang", "chance": 0.45 }
+      ]
+    },
+    {
+      "c": 15,
+      "r": 15,
+      "t": "monster",
+      "k": "sub_boss",
+      "drops": [
+        { "itemId": "mat_tich_cuu_thien_loi_kiem", "chance": 0.85 },
+        { "itemId": "kiem_huyet_long", "chance": 0.5 },
+        { "itemId": "mat_tich_hoa_long_chuong", "chance": 0.5 }
+      ]
+    }
+  ]
+}

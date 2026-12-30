@@ -1,3 +1,13 @@
+import {
+  FARM_GATE_CITADEL_X,
+  FARM_GATE_HALF_W,
+} from './farmRenderer.ts';
+import {
+  drawSmithyGateArch2D,
+  SMITHY_GATE_CITADEL_X,
+  SMITHY_GATE_CITADEL_Y,
+  SMITHY_GATE_HALF_W,
+} from './smithyRenderer.ts';
 import type { GraveProp } from './types.ts';
 
 // World dimensions: Graveyard expanded ~3x area (2800×1720 = 4.82M vs old 1600×1000 = 1.6M)
@@ -20,14 +30,18 @@ export const BLACKSMITH_DOOR_Y = 296;
 export const BLACKSMITH_TRIGGER_RADIUS = 56;
 export const BLACKSMITH_EXIT_RESET_RADIUS = 86;
 
+export const GODDESS_STATUE_X = 760;
+export const GODDESS_STATUE_Y = 500;
+export const GODDESS_STATUE_RADIUS = 90;
+
 // Rustic courtyard props inside the safe wooden Citadel
 export const CITADEL_PROPS: GraveProp[] = [
   // Central Goddess Statue of Restoration (Bức tượng Nữ Thần Hồi Phục)
   { id: 501, kind: 'crypt', x: 760, y: 500, radius: 34, scale: 1.0, variant: 0 },
   // Wooden barrels & supply crates along perimeter (plenty of walking room)
-  { id: 502, kind: 'boulder', x: 240, y: 210, radius: 26, scale: 1.0, variant: 0 },
-  { id: 503, kind: 'boulder', x: 300, y: 195, radius: 22, scale: 0.92, variant: 1 },
-  { id: 504, kind: 'tombstone', x: 260, y: 780, radius: 24, scale: 1.0, variant: 0 },
+  { id: 502, kind: 'boulder', x: 375, y: 210, radius: 26, scale: 1.0, variant: 0 },
+  { id: 503, kind: 'boulder', x: 435, y: 195, radius: 22, scale: 0.92, variant: 1 },
+  { id: 504, kind: 'tombstone', x: 380, y: 815, radius: 24, scale: 1.0, variant: 0 },
   { id: 505, kind: 'boulder', x: 1442, y: 238, radius: 24, scale: 0.95, variant: 1 },
   { id: 506, kind: 'boulder', x: 1190, y: 775, radius: 26, scale: 1.0, variant: 0 },
   { id: 507, kind: 'tombstone', x: 540, y: 215, radius: 24, scale: 1.0, variant: 1 },
@@ -237,10 +251,58 @@ function getCitadelBackdrop(): HTMLCanvasElement | null {
   ctx.fill();
   ctx.stroke();
 
-  // 4. Perimeter rustic wooden palisade log walls (with exit gate opening on RIGHT edge)
+  // Rustic earthen farm path branching bottom-left toward the Farm Gate
+  ctx.save();
+  ctx.strokeStyle = '#6f5136';
+  ctx.lineWidth = 76;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 240, cy + 165);
+  ctx.quadraticCurveTo(330, 740, FARM_GATE_CITADEL_X, CITADEL_H - 36);
+  ctx.stroke();
+  ctx.strokeStyle = '#8b6847';
+  ctx.lineWidth = 48;
+  ctx.stroke();
+  ctx.restore();
+
+  // Stone forge path branching top-left toward the Thợ Rèn portal
+  ctx.save();
+  ctx.strokeStyle = '#4f463e';
+  ctx.lineWidth = 72;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 235, cy - 160);
+  ctx.quadraticCurveTo(320, 225, SMITHY_GATE_CITADEL_X, 42);
+  ctx.stroke();
+  ctx.strokeStyle = '#685c51';
+  ctx.lineWidth = 44;
+  ctx.stroke();
+  ctx.restore();
+
+  // 4. Perimeter rustic wooden palisade log walls (with exit gates on RIGHT edge, BOTTOM-LEFT Farm gate, and TOP-LEFT Thợ Rèn portal)
   const wt = 34;
-  drawWoodenLogWall(ctx, 22, 24, CITADEL_W - 22, 24, wt);
-  drawWoodenLogWall(ctx, 22, CITADEL_H - 24, CITADEL_W - 22, CITADEL_H - 24, wt);
+  // Top wall split around top-left Thợ Rèn portal opening
+  drawWoodenLogWall(ctx, 22, 24, SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W, 24, wt);
+  drawWoodenLogWall(
+    ctx,
+    SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W,
+    24,
+    CITADEL_W - 22,
+    24,
+    wt
+  );
+  // Bottom wall split around bottom-left Farm Gate opening
+  drawWoodenLogWall(ctx, 22, CITADEL_H - 24, FARM_GATE_CITADEL_X - FARM_GATE_HALF_W, CITADEL_H - 24, wt);
+  drawWoodenLogWall(
+    ctx,
+    FARM_GATE_CITADEL_X + FARM_GATE_HALF_W,
+    CITADEL_H - 24,
+    CITADEL_W - 22,
+    CITADEL_H - 24,
+    wt
+  );
   drawWoodenLogWall(ctx, 24, 24, 24, CITADEL_H - 24, wt);
   // Right wall split around gate opening
   drawWoodenLogWall(ctx, CITADEL_W - 24, 24, CITADEL_W - 24, CITADEL_GATE_Y - GATE_HALF_H, wt);
@@ -423,6 +485,17 @@ export function drawCitadelFloor2D(
     ctx.fill();
   }
   ctx.restore();
+
+  // Top-left Thợ Rèn stone cave portal arch inside Citadel
+  drawSmithyGateArch2D(
+    ctx,
+    SMITHY_GATE_CITADEL_X,
+    SMITHY_GATE_CITADEL_Y + 14,
+    'Thợ Rèn',
+    'citadel_entry',
+    0.55,
+    elapsed
+  );
 
   // Blacksmith entrance rug & warm glowing floor aura
   const forgePulse = 0.85 + Math.sin(elapsed * 3.4) * 0.15;

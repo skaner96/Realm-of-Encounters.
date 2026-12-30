@@ -1,16 +1,102 @@
 export type GamePhase = 'title' | 'playing';
+export type CharacterGender = 'male' | 'female';
+
+export type HairStyleId = 'classic' | 'ponytail' | 'long' | 'spiky' | 'bun';
+export type FaceStyleId = 'resolute' | 'calm' | 'sharp' | 'mystic' | 'fierce';
+export type OutfitStyleId = 'novice' | 'wanderer' | 'ronin' | 'hunter' | 'noble';
+
+export interface CharacterAppearance {
+  hairStyle: HairStyleId;
+  hairColor: string;
+  faceStyle: FaceStyleId;
+  outfitStyle: OutfitStyleId;
+  outfitColor: string;
+}
+
+export const DEFAULT_APPEARANCE_MALE: CharacterAppearance = {
+  hairStyle: 'classic',
+  hairColor: '#1f1726',
+  faceStyle: 'resolute',
+  outfitStyle: 'novice',
+  outfitColor: '#ffffff',
+};
+
+export const DEFAULT_APPEARANCE_FEMALE: CharacterAppearance = {
+  hairStyle: 'ponytail',
+  hairColor: '#1f1726',
+  faceStyle: 'resolute',
+  outfitStyle: 'novice',
+  outfitColor: '#ffffff',
+};
+
+export type CharacterProfession = 'adventurer' | 'farmer' | 'blacksmith';
+
+export interface CharacterProfile {
+  characterName: string;
+  gender: CharacterGender;
+  appearance?: CharacterAppearance;
+  profession?: CharacterProfession;
+}
 
 export type SkillRarity = 'common' | 'rare' | 'epic' | 'mythic';
 
-export type SkillId =
+export type CoreSkillId =
   | 'shadow_clone'
   | 'necromancy_summon'
   | 'condensed_wind';
+
+export type SkillId = CoreSkillId | (string & {});
+
+export type KeywordVfxTag =
+  | 'dragon'
+  | 'fire'
+  | 'ice'
+  | 'thunder'
+  | 'sword_qi'
+  | 'palm'
+  | 'heal'
+  | 'poison'
+  | 'wind';
+
+export type KeywordVfxDelivery =
+  | 'projectile'
+  | 'area_burst'
+  | 'area_dot'
+  | 'strike'
+  | 'heal_nova';
+
+export interface KeywordVfxProfile {
+  tags: KeywordVfxTag[];
+  delivery: KeywordVfxDelivery;
+  primaryColor: string;
+  secondaryColor: string;
+  glowColor: string;
+  appliesSlow: boolean;
+  appliesPoison: boolean;
+  appliesKnockback: boolean;
+  healsPlayer: boolean;
+}
+
+export interface MonsterDropEntry {
+  itemId: string;
+  chance: number;
+}
+
+export interface PublicMapSummary {
+  id: string;
+  name: string;
+  file: string;
+  description?: string;
+}
 
 export interface SkillTemplate {
   id: SkillId;
   name: string;
   shortDesc: string;
+  vfxDescription?: string;
+  fromItemId?: string;
+  healAmount?: number;
+  image?: string;
   color: string;
   glow: string;
   cooldown: number; // seconds
@@ -126,6 +212,7 @@ export interface PlayerState {
   squashX: number;
   squashY: number;
   tilt: number;
+  profession: CharacterProfession;
 }
 
 export type MonsterTier = 'normal' | 'elite' | 'sub_boss' | 'boss';
@@ -170,6 +257,9 @@ export interface MonsterState {
   tint: string;
   scale: number;
   hitsTakenSinceDrop: number;
+  isCustomPlaced?: boolean;
+  customCellKey?: string;
+  drops?: MonsterDropEntry[];
   // Sub-boss & Boss skill timers
   healCycleTimer: number;
   spinSwordTimer: number;
@@ -271,6 +361,21 @@ export interface BossTelegraph {
   payload: 'spin_sword' | 'blood_bone_drop';
 }
 
+export interface DropVfxProfile {
+  shake: boolean;
+  shakeDuration: number;
+  convergeDragons: boolean;
+  dragonColors: string[];
+  dragonCount: number;
+  dragonScale: number;
+  artStyle: 'ink_flame';
+  cameraZoomOut: boolean;
+  targetZoomFactor: number;
+  flash: boolean;
+  lightPillar: boolean;
+  pillarColor: string;
+}
+
 export interface DroppedSkillOrb {
   id: number;
   x: number;
@@ -282,6 +387,10 @@ export interface DroppedSkillOrb {
   skill?: OwnedSkill;
   equip?: EquipmentItem;
   boneType?: BoneMaterialType;
+  hasLightPillar?: boolean;
+  pillarActive?: boolean;
+  pillarColor?: string;
+  pillarBurstTimer?: number;
   age: number;
   life: number;
 }
@@ -337,7 +446,10 @@ export interface Projectile {
     | 'enemy_bone_shard'
     | 'ally_spin_sword'
     | 'arrow'
-    | 'magic_bolt';
+    | 'magic_bolt'
+    | 'angel_wave'
+    | 'keyword_vfx';
+  vfxProfile?: KeywordVfxProfile;
   hitIds: Set<number>;
   trail: { x: number; y: number }[];
 }
@@ -356,7 +468,9 @@ export interface AreaEffect {
     | 'cold_wind'
     | 'bone_aura_pulse'
     | 'blood_rain_burst'
-    | 'ally_bone_spikes';
+    | 'ally_bone_spikes'
+    | 'keyword_vfx';
+  vfxProfile?: KeywordVfxProfile;
   x: number;
   y: number;
   x2?: number;
@@ -376,8 +490,24 @@ export interface AreaEffect {
   seed?: number;
 }
 
-export type NpcKind = 'gate_guard' | 'resident' | 'patrol_soldier';
-export type NpcArchetype = 'elder' | 'child' | 'man' | 'woman' | 'thin' | 'fat' | 'soldier';
+export type NpcKind =
+  | 'gate_guard'
+  | 'resident'
+  | 'patrol_soldier'
+  | 'farm_gatekeeper'
+  | 'smithy_gatekeeper'
+  | 'smithy_worker';
+export type NpcArchetype =
+  | 'elder'
+  | 'child'
+  | 'man'
+  | 'woman'
+  | 'thin'
+  | 'fat'
+  | 'soldier'
+  | 'farmer'
+  | 'smithy_guard'
+  | 'miner';
 
 export interface WorldNpc {
   id: number;
@@ -526,6 +656,16 @@ export interface EquipmentItem {
   visualId: string;
   primaryColor: string;
   accentColor: string;
+  catalogItemId?: string;
+  image?: string;
+  description?: string;
+  dropVfx?: string;
+  itemType?: string;
+  isSkillBook?: boolean;
+  teachesSkillId?: SkillId;
+  isConsumable?: boolean;
+  healHp?: number;
+  healMp?: number;
   handedness?: Handedness;
   weaponKind?: WeaponKind;
   bookTier?: BoneMaterialType;
@@ -543,7 +683,42 @@ export interface EquipmentItem {
 }
 
 export type CameraViewMode = 'topdown' | 'firstperson';
-export type GameZone = 'graveyard' | 'citadel';
+export type GameZone = 'graveyard' | 'citadel' | 'farm' | 'smithy' | 'custom';
+
+export type EditorMode = 'overlay' | 'blank';
+export type EditorCategory = 'tree' | 'wall' | 'npc' | 'monster' | 'portal';
+export type EditorTool = 'erase' | EditorCategory;
+
+export interface EditorBrush {
+  tool: EditorTool;
+  variant: string;
+  portalTarget: GameZone;
+}
+
+export interface EditorPlacedItem {
+  c: number;
+  r: number;
+  t: EditorCategory;
+  k: string;
+  name?: string;
+  to?: GameZone;
+  targetMapRaw?: string;
+  targetX?: number;
+  targetY?: number;
+  drops?: MonsterDropEntry[];
+}
+
+export interface EditorMapJson {
+  v: 1;
+  m: EditorMode;
+  z: GameZone;
+  cs: number;
+  w: number;
+  h: number;
+  name?: string;
+  spawn?: { c: number; r: number };
+  items: EditorPlacedItem[];
+}
 
 export interface HudSnapshot {
   hp: number;
@@ -593,5 +768,160 @@ export interface HudSnapshot {
   forgeResources: ForgeResources;
   boneMaterials: BoneMaterials;
   nearBlacksmith: boolean;
+  nearGoddessStatue?: boolean;
   forgeOpenSeq: number;
+  onlineCount?: number;
+  coopConnected?: boolean;
+  coopStatus?: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+  graveyardConquered?: boolean;
+  graveyardKilledCount?: number;
+  graveyardTotalTargets?: number;
+  graveyardSubBossDefeated?: boolean;
+  graveyardBossDefeated?: boolean;
+  graveyardFogPct?: number;
+  cutscenePhase?: 'none' | 'boss_quake' | 'victory_soldiers' | 'victory_villagers' | 'construction';
+  cutsceneBanner?: string;
+  angelSwordEquipped?: boolean;
+  angelSwordAvailableOnGround?: boolean;
+  nearAngelSword?: boolean;
+  angelWingsCooldownLeft?: number;
+  angelWingsMaxCooldown?: number;
+  profession: CharacterProfession;
+  farmGateNotice?: { id: number; npcName: string; message: string } | null;
+  editorActive?: boolean;
+  editorMode?: EditorMode;
+  editorItemCount?: number;
 }
+
+export interface TeleportMapData {
+  zone: GameZone;
+  worldW: number;
+  worldH: number;
+  conquered: boolean;
+  fogCols: number;
+  fogRows: number;
+  fogCellSize: number;
+  fogBits: string;
+  playerX: number;
+  playerY: number;
+  gateX: number;
+  gateY: number;
+  obstacles: { x: number; y: number; r: number }[];
+  markers: {
+    x: number;
+    y: number;
+    kind: 'sub_boss' | 'boss' | 'statue' | 'forge';
+    label: string;
+  }[];
+}
+
+export interface CompactEquipVisual {
+  slot: EquipSlotKey;
+  visualId: string;
+  icon: EquipmentIcon;
+  primaryColor: string;
+  accentColor: string;
+  weaponKind?: WeaponKind;
+  handedness?: Handedness;
+  boneColors?: BoneMaterialType[];
+  redGlow?: boolean;
+}
+
+export interface RemoteMinionState {
+  id: number;
+  tier: MonsterTier;
+  kind: MonsterKind;
+  name: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  scale: number;
+  tint: string;
+}
+
+export interface RemotePlayerState {
+  uid: string;
+  name: string;
+  gender: CharacterGender;
+  appearance?: CharacterAppearance;
+  level: number;
+  zone: GameZone;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  pose: HeroPose;
+  walkPhase: number;
+  hp: number;
+  maxHp: number;
+  isBusyPanel?: boolean;
+  castColor?: string;
+  castTimer?: number;
+  equipped: Partial<Record<EquipSlotKey, CompactEquipVisual | null>>;
+  minions: RemoteMinionState[];
+  chatText?: string;
+  chatExpiresAt?: number;
+}
+
+export interface OnlinePlayerSummary {
+  uid: string;
+  name: string;
+  gender: CharacterGender;
+  level: number;
+  zone: GameZone;
+  hp: number;
+  maxHp: number;
+}
+
+export interface WorldChatMessage {
+  id: string;
+  uid: string;
+  name: string;
+  gender: CharacterGender;
+  zone: GameZone;
+  text: string;
+  timestamp: number;
+}
+
+export interface ServerMonsterSnapshot {
+  id: number;
+  name: string;
+  tier: MonsterTier;
+  kind: MonsterKind;
+  isBossSummon?: boolean;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  speed: number;
+  damage: number;
+  aiState: MonsterAIState;
+  attackAngle: number;
+  attackRange: number;
+  alive: boolean;
+  tint: string;
+  scale: number;
+}
+
+export interface CoopWorldSnapshot {
+  channel: string;
+  selfUid: string;
+  players: RemotePlayerState[];
+  monsters: ServerMonsterSnapshot[];
+  subBossCountdown: number;
+  bossCountdown: number;
+  chatHistory: WorldChatMessage[];
+}
+

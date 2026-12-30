@@ -7,16 +7,38 @@ import {
   GATE_HALF_H,
   GRAVEYARD_GATE_Y,
 } from './citadelRenderer.ts';
+import {
+  FARM_EXIT_GATE_X,
+  FARM_EXIT_GATE_Y,
+  FARM_GATE_CITADEL_X,
+  FARM_GATE_HALF_W,
+  FARM_PIER_X,
+  FARM_PIER_Y,
+  getFarmRiverCenterX,
+  getFarmRiverHalfWidth,
+} from './farmRenderer.ts';
+import {
+  MINE_PORTAL_X,
+  MINE_PORTAL_Y,
+  SMITHY_EXIT_GATE_X,
+  SMITHY_EXIT_GATE_Y,
+  SMITHY_GATE_CITADEL_X,
+  SMITHY_GATE_HALF_W,
+  SMITHY_LIGHTS,
+} from './smithyRenderer.ts';
 import { BONE_TIER_META } from './forge.ts';
-import { drawLayeredHero } from './gear.ts';
+import { ANGEL_SWORD_VISUAL_ID, drawLayeredHero } from './gear.ts';
 import { drawBonePile2D, drawSkeleton2D } from './graveyardRenderer.ts';
 import {
   drawCitadelResidentSprite,
+  drawFarmGatekeeperSprite,
   drawGateGuardSprite,
   drawPatrolSoldierSprite,
+  drawSmithyGatekeeperSprite,
+  drawSmithyMinerSprite,
   drawNpcSpeechBubble,
 } from './npcs.ts';
-import { RARITY_INFO, SKILL_TEMPLATES } from './skills.ts';
+import { getSkillTemplate, RARITY_INFO } from './skills.ts';
 import type {
   AreaEffect,
   BossTelegraph,
@@ -859,14 +881,26 @@ export function renderFirstPersonScene(
   ctx.translate(-cx, -viewH * 0.5);
 
   const inCitadel = state.zone === 'citadel';
+  const inFarm = state.zone === 'farm';
+  const inSmithy = state.zone === 'smithy';
 
-  // 1. Sky Gradient (Warm Amber Dusk inside Citadel, Misty Night in Graveyard)
+  // 1. Sky / Cavern Ceiling Gradient
   const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 12);
   if (inCitadel) {
     skyGrad.addColorStop(0, '#141016');
     skyGrad.addColorStop(0.48, '#281d18');
     skyGrad.addColorStop(0.84, '#47311f');
     skyGrad.addColorStop(1, '#5c3f26');
+  } else if (inFarm) {
+    skyGrad.addColorStop(0, '#0284c7');
+    skyGrad.addColorStop(0.55, '#38bdf8');
+    skyGrad.addColorStop(0.88, '#7dd3fc');
+    skyGrad.addColorStop(1, '#bae6fd');
+  } else if (inSmithy) {
+    skyGrad.addColorStop(0, '#070609');
+    skyGrad.addColorStop(0.48, '#120e12');
+    skyGrad.addColorStop(0.85, '#1d1614');
+    skyGrad.addColorStop(1, '#261b15');
   } else {
     skyGrad.addColorStop(0, '#090d14');
     skyGrad.addColorStop(0.54, '#111a22');
@@ -876,36 +910,90 @@ export function renderFirstPersonScene(
   ctx.fillStyle = skyGrad;
   ctx.fillRect(-60, -60, viewW + 120, Math.max(0, horizonY + 80));
 
-  // Pale Eerie Moon positioned in world space (rotates naturally with yaw)
-  const moonAngle = Math.atan2(-0.6, 0.8) - fpYaw;
-  const normMoon = Math.atan2(Math.sin(moonAngle), Math.cos(moonAngle));
-  if (Math.abs(normMoon) < 1.3) {
-    const moonX = cx + Math.tan(normMoon) * focal * 0.9;
-    const moonY = horizonY - viewH * 0.24;
-    const moonHalo = ctx.createRadialGradient(moonX, moonY, 16, moonX, moonY, 136);
-    if (inCitadel) {
-      moonHalo.addColorStop(0, 'rgba(254, 243, 199, 0.9)');
-      moonHalo.addColorStop(0.35, 'rgba(245, 158, 11, 0.28)');
-      moonHalo.addColorStop(1, 'rgba(245, 158, 11, 0)');
-    } else {
-      moonHalo.addColorStop(0, 'rgba(226, 232, 240, 0.85)');
-      moonHalo.addColorStop(0.32, 'rgba(34, 211, 238, 0.24)');
-      moonHalo.addColorStop(0.68, 'rgba(168, 85, 247, 0.14)');
-      moonHalo.addColorStop(1, 'rgba(34, 211, 238, 0)');
-    }
-    ctx.fillStyle = moonHalo;
-    ctx.beginPath();
-    ctx.arc(moonX, moonY, 136, 0, Math.PI * 2);
-    ctx.fill();
+  // Pale Eerie Moon (or bright daytime Sun in Farm; hidden underground in Smithy cave)
+  if (!inSmithy) {
+    const moonAngle = Math.atan2(-0.6, 0.8) - fpYaw;
+    const normMoon = Math.atan2(Math.sin(moonAngle), Math.cos(moonAngle));
+    if (Math.abs(normMoon) < 1.3) {
+      const moonX = cx + Math.tan(normMoon) * focal * 0.9;
+      const moonY = horizonY - viewH * 0.24;
+      const moonHalo = ctx.createRadialGradient(moonX, moonY, 16, moonX, moonY, 136);
+      if (inCitadel) {
+        moonHalo.addColorStop(0, 'rgba(254, 243, 199, 0.9)');
+        moonHalo.addColorStop(0.35, 'rgba(245, 158, 11, 0.28)');
+        moonHalo.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      } else if (inFarm) {
+        moonHalo.addColorStop(0, 'rgba(254, 249, 195, 0.95)');
+        moonHalo.addColorStop(0.35, 'rgba(253, 224, 71, 0.35)');
+        moonHalo.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      } else {
+        moonHalo.addColorStop(0, 'rgba(226, 232, 240, 0.85)');
+        moonHalo.addColorStop(0.32, 'rgba(34, 211, 238, 0.24)');
+        moonHalo.addColorStop(0.68, 'rgba(168, 85, 247, 0.14)');
+        moonHalo.addColorStop(1, 'rgba(34, 211, 238, 0)');
+      }
+      ctx.fillStyle = moonHalo;
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, 136, 0, Math.PI * 2);
+      ctx.fill();
 
-    ctx.fillStyle = inCitadel ? '#fef3c7' : '#e2e8f0';
-    ctx.beginPath();
-    ctx.arc(moonX, moonY, 32, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = inFarm ? '#fef08a' : inCitadel ? '#fef3c7' : '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, 32, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
-  // Distant parallax silhouettes along the horizon
-  if (!inCitadel) {
+  // Distant parallax silhouettes along the horizon / cavern stalactites
+  if (inFarm) {
+    // High alpine mountain range silhouette across the northern horizon
+    ctx.fillStyle = '#475569';
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 - fpYaw;
+      const na = Math.atan2(Math.sin(a), Math.cos(a));
+      if (Math.abs(na) > 1.35) continue;
+      const sx = cx + Math.tan(na) * focal * 0.95;
+      const peakH = 54 + ((i * 37) % 68);
+      ctx.beginPath();
+      ctx.moveTo(sx - 110, horizonY + 8);
+      ctx.lineTo(sx, horizonY - peakH);
+      ctx.lineTo(sx + 110, horizonY + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (inSmithy) {
+    // Hanging cavern ceiling stalactites & occasional small flying bats
+    ctx.fillStyle = '#0e0b10';
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 - fpYaw;
+      const na = Math.atan2(Math.sin(a), Math.cos(a));
+      if (Math.abs(na) > 1.35) continue;
+      const sx = cx + Math.tan(na) * focal * 0.95;
+      const dropH = 38 + ((i * 43) % 72);
+      ctx.beginPath();
+      ctx.moveTo(sx - 44, 0);
+      ctx.lineTo(sx, dropH);
+      ctx.lineTo(sx + 44, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const batCycle = elapsed % 11;
+    if (batCycle < 4.5) {
+      const prog = batCycle / 4.5;
+      for (let b = 0; b < 4; b++) {
+        const bx = -40 + prog * (viewW + 80) - b * 36;
+        const by = horizonY * 0.36 + Math.sin(elapsed * 4 + b * 1.4) * 16 + b * 12;
+        const wing = Math.sin(elapsed * 16 + b * 1.9) * 8;
+        ctx.strokeStyle = 'rgba(28, 22, 34, 0.9)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(bx - 10, by - wing);
+        ctx.quadraticCurveTo(bx - 4, by - 5, bx, by);
+        ctx.quadraticCurveTo(bx + 4, by - 5, bx + 10, by - wing);
+        ctx.stroke();
+      }
+    }
+  } else if (!inCitadel) {
     ctx.fillStyle = '#0e1419';
     ctx.strokeStyle = '#0e1419';
     const treeSilCount = 24;
@@ -927,23 +1015,33 @@ export function renderFirstPersonScene(
     }
   }
 
-  // Subtle stars rotating with yaw
-  for (let i = 0; i < 42; i++) {
-    const starA = ((i * 1.73) % (Math.PI * 2)) - fpYaw;
-    const na = Math.atan2(Math.sin(starA), Math.cos(starA));
-    if (Math.abs(na) > 1.25) continue;
-    const sx = cx + Math.tan(na) * focal;
-    const sy = (i * 71) % Math.max(80, Math.round(horizonY - 24));
-    ctx.fillStyle = `rgba(226, 232, 240, ${0.2 + 0.32 * Math.abs(Math.sin(elapsed * 1.4 + i))})`;
-    ctx.fillRect(sx, sy, 2, 2);
+  // Subtle stars rotating with yaw (hidden during bright daytime Farm and underground Smithy)
+  if (!inFarm && !inSmithy) {
+    for (let i = 0; i < 42; i++) {
+      const starA = ((i * 1.73) % (Math.PI * 2)) - fpYaw;
+      const na = Math.atan2(Math.sin(starA), Math.cos(starA));
+      if (Math.abs(na) > 1.25) continue;
+      const sx = cx + Math.tan(na) * focal;
+      const sy = (i * 71) % Math.max(80, Math.round(horizonY - 24));
+      ctx.fillStyle = `rgba(226, 232, 240, ${0.2 + 0.32 * Math.abs(Math.sin(elapsed * 1.4 + i))})`;
+      ctx.fillRect(sx, sy, 2, 2);
+    }
   }
 
-  // 2. Floor Base Gradient (Warm Wooden Citadel Courtyard vs Dark Mossy Graveyard)
+  // 2. Floor Base Gradient
   const floorGrad = ctx.createLinearGradient(0, horizonY, 0, viewH + 60);
   if (inCitadel) {
     floorGrad.addColorStop(0, '#2a1d14');
     floorGrad.addColorStop(0.32, '#3d2a1b');
     floorGrad.addColorStop(1, '#291b12');
+  } else if (inFarm) {
+    floorGrad.addColorStop(0, '#3f7634');
+    floorGrad.addColorStop(0.35, '#4b863c');
+    floorGrad.addColorStop(1, '#3b6e2f');
+  } else if (inSmithy) {
+    floorGrad.addColorStop(0, '#181416');
+    floorGrad.addColorStop(0.35, '#241d1c');
+    floorGrad.addColorStop(1, '#141013');
   } else {
     floorGrad.addColorStop(0, '#141b19');
     floorGrad.addColorStop(0.28, '#1f2822');
@@ -953,7 +1051,13 @@ export function renderFirstPersonScene(
   ctx.fillRect(-60, horizonY - 2, viewW + 120, viewH - horizonY + 80);
 
   // Perspective floor lines
-  ctx.strokeStyle = inCitadel ? 'rgba(24, 14, 8, 0.45)' : 'rgba(12, 18, 16, 0.52)';
+  ctx.strokeStyle = inCitadel
+    ? 'rgba(24, 14, 8, 0.45)'
+    : inFarm
+      ? 'rgba(34, 84, 34, 0.25)'
+      : inSmithy
+        ? 'rgba(251, 146, 60, 0.08)'
+        : 'rgba(12, 18, 16, 0.52)';
   ctx.lineWidth = 1.4;
   const gridStep = 100;
   for (let gx = 0; gx <= worldW; gx += gridStep) {
@@ -1015,50 +1119,6 @@ export function renderFirstPersonScene(
     }
   };
 
-  if (inCitadel) {
-    // Goddess Statue healing aura circles projected on the courtyard floor
-    const pulse = 0.85 + 0.15 * Math.sin(elapsed * 2.6);
-    drawFloorCircle(
-      760,
-      500,
-      135,
-      `rgba(74, 222, 128, ${0.55 * pulse})`,
-      2.6,
-      `rgba(250, 204, 21, ${0.12 * pulse})`,
-      40
-    );
-    drawFloorCircle(
-      760,
-      500,
-      82,
-      `rgba(253, 224, 71, ${0.5 * pulse})`,
-      1.8,
-      `rgba(74, 222, 128, ${0.14 * pulse})`,
-      28
-    );
-    // Crimson-gold Blacksmith entrance trigger rug
-    drawFloorCircle(
-      BLACKSMITH_DOOR_X,
-      BLACKSMITH_DOOR_Y,
-      56,
-      'rgba(251, 191, 36, 0.72)',
-      2.2,
-      'rgba(185, 28, 28, 0.34)',
-      24
-    );
-  } else {
-    drawFloorCircle(
-      worldW / 2,
-      worldH / 2,
-      142,
-      'rgba(168, 85, 247, 0.34)',
-      2.5,
-      'rgba(34, 211, 238, 0.08)',
-      36
-    );
-    drawFloorCircle(worldW / 2, worldH / 2, 92, 'rgba(34, 211, 238, 0.22)', 1.5, undefined, 28);
-  }
-
   const drawFloorRect = (
     rx: number,
     ry: number,
@@ -1118,6 +1178,114 @@ export function renderFirstPersonScene(
     }
   };
 
+  if (inCitadel) {
+    // Goddess Statue healing aura circles projected on the courtyard floor
+    const pulse = 0.85 + 0.15 * Math.sin(elapsed * 2.6);
+    drawFloorCircle(
+      760,
+      500,
+      135,
+      `rgba(74, 222, 128, ${0.55 * pulse})`,
+      2.6,
+      `rgba(250, 204, 21, ${0.12 * pulse})`,
+      40
+    );
+    drawFloorCircle(
+      760,
+      500,
+      82,
+      `rgba(253, 224, 71, ${0.5 * pulse})`,
+      1.8,
+      `rgba(74, 222, 128, ${0.14 * pulse})`,
+      28
+    );
+    // Crimson-gold Blacksmith entrance trigger rug
+    drawFloorCircle(
+      BLACKSMITH_DOOR_X,
+      BLACKSMITH_DOOR_Y,
+      56,
+      'rgba(251, 191, 36, 0.72)',
+      2.2,
+      'rgba(185, 28, 28, 0.34)',
+      24
+    );
+  } else if (inFarm) {
+    // River water segments & fishing pier in 1st person
+    for (let ry = 400; ry < worldH - 220; ry += 260) {
+      const rcx = getFarmRiverCenterX(ry + 130);
+      const rhw = getFarmRiverHalfWidth(ry + 130);
+      drawFloorRect(
+        rcx - rhw,
+        ry,
+        Math.PI * 0.5,
+        270,
+        rhw * 2,
+        'rgba(125, 211, 252, 0.45)',
+        1.6,
+        'rgba(14, 165, 233, 0.65)'
+      );
+    }
+    // Wooden fishing pier
+    drawFloorRect(
+      2955,
+      FARM_PIER_Y,
+      0,
+      260,
+      56,
+      '#451a03',
+      2,
+      '#92542b'
+    );
+    // Tilled farming plot patches
+    for (let col = 0; col < 3; col++) {
+      for (let row = 0; row < 2; row++) {
+        drawFloorRect(
+          520 + col * 620,
+          1440 + row * 280,
+          0,
+          480,
+          190,
+          'rgba(92, 61, 36, 0.65)',
+          1.5,
+          'rgba(108, 72, 42, 0.55)'
+        );
+      }
+    }
+  } else if (inSmithy) {
+    // Central minecart gravel strip & iron rails along x = 900
+    drawFloorRect(900, 120, Math.PI * 0.5, worldH - 160, 118, 'rgba(68, 56, 48, 0.45)', 1.2, 'rgba(44, 36, 33, 0.68)');
+    drawFloorRect(882, 130, Math.PI * 0.5, worldH - 180, 5, 'rgba(148, 163, 184, 0.55)', 1, '#94a3b8');
+    drawFloorRect(918, 130, Math.PI * 0.5, worldH - 180, 5, 'rgba(148, 163, 184, 0.55)', 1, '#94a3b8');
+    for (let ry = 150; ry < worldH - 70; ry += 64) {
+      drawFloorRect(872, ry, 0, 56, 8, 'rgba(30, 18, 10, 0.6)', 1, '#4a2e1b');
+    }
+    // Warm flickering floor pools from cavern lanterns & torches
+    for (let i = 0; i < SMITHY_LIGHTS.length; i++) {
+      const l = SMITHY_LIGHTS[i];
+      const flick = 0.85 + Math.sin(elapsed * 6.4 + i * 1.9) * 0.12;
+      drawFloorCircle(
+        l.x,
+        l.y,
+        l.radius * 0.55 * flick,
+        'rgba(251, 146, 60, 0.18)',
+        1.2,
+        'rgba(245, 158, 11, 0.14)',
+        18
+      );
+    }
+  } else {
+    drawFloorCircle(
+      worldW / 2,
+      worldH / 2,
+      142,
+      'rgba(168, 85, 247, 0.34)',
+      2.5,
+      'rgba(34, 211, 238, 0.08)',
+      36
+    );
+    drawFloorCircle(worldW / 2, worldH / 2, 92, 'rgba(34, 211, 238, 0.22)', 1.5, undefined, 28);
+  }
+
   const drawFloorSector = (
     wx: number,
     wy: number,
@@ -1166,7 +1334,7 @@ export function renderFirstPersonScene(
   };
 
   // 3. Perimeter Walls & True Multi-Layered Citadel Fortress Architecture
-  if (!inCitadel) {
+  if (!inCitadel && !inFarm && !inSmithy) {
     // A. Background Citadel Castle Skyline behind the West Wall (Grand Keep + Twin Inner Towers!)
     const gY = GRAVEYARD_GATE_Y;
     // Inner Flanking Castle Towers
@@ -1400,7 +1568,7 @@ export function renderFirstPersonScene(
     // E. Twin Flanking Gatehouse Watchtowers (projecting forward with pointed roofs & banners!)
     drawFortressWatchtower3D(ctx, 16, gY - 124, 38, 224, 326, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal, false, elapsed, true);
     drawFortressWatchtower3D(ctx, 16, gY + 124, 38, 224, 326, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal, false, elapsed, true);
-  } else {
+  } else if (inCitadel) {
     // Inside Citadel: Fortified Stone-and-Timber Ramparts + 4 Corner Watchtowers + East Exit Gatehouse
     const wallSegs = 6;
     const citEdges: [number, number, number, number][] = [
@@ -1530,16 +1698,324 @@ export function renderFirstPersonScene(
       '#0f172a',
       1.6
     );
+
+    // SW Rustic Wooden Farm Gate & "Farm" Wooden Signboard on South Wall of Citadel
+    drawPoly3D(
+      ctx,
+      [
+        [FARM_GATE_CITADEL_X - FARM_GATE_HALF_W, worldH - 12, 0],
+        [FARM_GATE_CITADEL_X - FARM_GATE_HALF_W + 14, worldH - 12, 0],
+        [FARM_GATE_CITADEL_X - FARM_GATE_HALF_W + 14, worldH - 12, 128],
+        [FARM_GATE_CITADEL_X - FARM_GATE_HALF_W, worldH - 12, 128],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#78350f',
+      '#1c1108',
+      1.6
+    );
+    drawPoly3D(
+      ctx,
+      [
+        [FARM_GATE_CITADEL_X + FARM_GATE_HALF_W - 14, worldH - 12, 0],
+        [FARM_GATE_CITADEL_X + FARM_GATE_HALF_W, worldH - 12, 0],
+        [FARM_GATE_CITADEL_X + FARM_GATE_HALF_W, worldH - 12, 128],
+        [FARM_GATE_CITADEL_X + FARM_GATE_HALF_W - 14, worldH - 12, 128],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#78350f',
+      '#1c1108',
+      1.6
+    );
+    drawPoly3D(
+      ctx,
+      [
+        [FARM_GATE_CITADEL_X - FARM_GATE_HALF_W - 6, worldH - 12, 118],
+        [FARM_GATE_CITADEL_X + FARM_GATE_HALF_W + 6, worldH - 12, 118],
+        [FARM_GATE_CITADEL_X + FARM_GATE_HALF_W + 6, worldH - 12, 146],
+        [FARM_GATE_CITADEL_X - FARM_GATE_HALF_W - 6, worldH - 12, 146],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#92542b',
+      '#27160b',
+      1.6
+    );
+
+    // NW Stone-and-Timber Portal to "Thợ Rèn" cave on North Wall of Citadel
+    drawPoly3D(
+      ctx,
+      [
+        [SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W, 12, 0],
+        [SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W, 12, 0],
+        [SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W, 12, 124],
+        [SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W, 12, 124],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#1e130c',
+      '#78350f',
+      1.8
+    );
+    drawPoly3D(
+      ctx,
+      [
+        [SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W - 12, 14, 0],
+        [SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W + 6, 14, 0],
+        [SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W + 6, 14, 134],
+        [SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W - 12, 14, 134],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#57534e',
+      '#1c1917',
+      1.5
+    );
+    drawPoly3D(
+      ctx,
+      [
+        [SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W - 6, 14, 0],
+        [SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W + 12, 14, 0],
+        [SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W + 12, 14, 134],
+        [SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W - 6, 14, 134],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#57534e',
+      '#1c1917',
+      1.5
+    );
+    drawPoly3D(
+      ctx,
+      [
+        [SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W - 14, 14, 122],
+        [SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W + 14, 14, 122],
+        [SMITHY_GATE_CITADEL_X + SMITHY_GATE_HALF_W + 14, 14, 152],
+        [SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W - 14, 14, 152],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#78350f',
+      '#27160b',
+      1.6
+    );
+  } else if (inSmithy) {
+    // Subterranean rock cavern walls + South exit back to Citadel + North Timber-Braced Mine Mouth
+    const wallSegs = 6;
+    const smithyEdges: [number, number, number, number][] = [
+      [140, 120, worldW - 140, 120],
+      [worldW - 140, 120, worldW - 140, worldH - 40],
+      [worldW - 140, worldH - 40, 140, worldH - 40],
+      [140, worldH - 40, 140, 120],
+    ];
+    for (const [ex1, ey1, ex2, ey2] of smithyEdges) {
+      for (let s = 0; s < wallSegs; s++) {
+        const f0 = s / wallSegs;
+        const f1 = (s + 1) / wallSegs;
+        drawPoly3D(
+          ctx,
+          [
+            [ex1 + (ex2 - ex1) * f0, ey1 + (ey2 - ey1) * f0, 0],
+            [ex1 + (ex2 - ex1) * f1, ey1 + (ey2 - ey1) * f1, 0],
+            [ex1 + (ex2 - ex1) * f1, ey1 + (ey2 - ey1) * f1, 178],
+            [ex1 + (ex2 - ex1) * f0, ey1 + (ey2 - ey1) * f0, 178],
+          ],
+          player.x,
+          player.y,
+          eyeH,
+          cosY,
+          sinY,
+          cx,
+          horizonY,
+          focal,
+          s % 2 === 0 ? '#272226' : '#1e1a1e',
+          '#0d0a0d',
+          1.4
+        );
+      }
+    }
+
+    // South Return Portal to Citadel
+    drawPoly3D(
+      ctx,
+      [
+        [SMITHY_EXIT_GATE_X - SMITHY_GATE_HALF_W, SMITHY_EXIT_GATE_Y, 0],
+        [SMITHY_EXIT_GATE_X + SMITHY_GATE_HALF_W, SMITHY_EXIT_GATE_Y, 0],
+        [SMITHY_EXIT_GATE_X + SMITHY_GATE_HALF_W, SMITHY_EXIT_GATE_Y, 128],
+        [SMITHY_EXIT_GATE_X - SMITHY_GATE_HALF_W, SMITHY_EXIT_GATE_Y, 128],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      'rgba(245, 158, 11, 0.34)',
+      '#57534e',
+      1.8
+    );
+
+    // North Timber-Reinforced Mine Entrance ("Hang động thợ mỏ")
+    drawPoly3D(
+      ctx,
+      [
+        [MINE_PORTAL_X - 78, MINE_PORTAL_Y, 0],
+        [MINE_PORTAL_X + 78, MINE_PORTAL_Y, 0],
+        [MINE_PORTAL_X + 78, MINE_PORTAL_Y, 134],
+        [MINE_PORTAL_X - 78, MINE_PORTAL_Y, 134],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#09070a',
+      '#1c1917',
+      1.8
+    );
+    // Heavy wooden pillars + crossbeam
+    drawPoly3D(
+      ctx,
+      [
+        [MINE_PORTAL_X - 92, MINE_PORTAL_Y + 6, 0],
+        [MINE_PORTAL_X - 72, MINE_PORTAL_Y + 6, 0],
+        [MINE_PORTAL_X - 72, MINE_PORTAL_Y + 6, 148],
+        [MINE_PORTAL_X - 92, MINE_PORTAL_Y + 6, 148],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#6b3f1d',
+      '#27160b',
+      1.6
+    );
+    drawPoly3D(
+      ctx,
+      [
+        [MINE_PORTAL_X + 72, MINE_PORTAL_Y + 6, 0],
+        [MINE_PORTAL_X + 92, MINE_PORTAL_Y + 6, 0],
+        [MINE_PORTAL_X + 92, MINE_PORTAL_Y + 6, 148],
+        [MINE_PORTAL_X + 72, MINE_PORTAL_Y + 6, 148],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#6b3f1d',
+      '#27160b',
+      1.6
+    );
+    drawPoly3D(
+      ctx,
+      [
+        [MINE_PORTAL_X - 100, MINE_PORTAL_Y + 6, 130],
+        [MINE_PORTAL_X + 100, MINE_PORTAL_Y + 6, 130],
+        [MINE_PORTAL_X + 100, MINE_PORTAL_Y + 6, 160],
+        [MINE_PORTAL_X - 100, MINE_PORTAL_Y + 6, 160],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#78350f',
+      '#27160b',
+      1.8
+    );
+  }
+
+  // Farm Return Wooden Gate on North Pass (if inside Farm)
+  if (inFarm) {
+    drawPoly3D(
+      ctx,
+      [
+        [FARM_EXIT_GATE_X - FARM_GATE_HALF_W, FARM_EXIT_GATE_Y, 0],
+        [FARM_EXIT_GATE_X + FARM_GATE_HALF_W, FARM_EXIT_GATE_Y, 0],
+        [FARM_EXIT_GATE_X + FARM_GATE_HALF_W, FARM_EXIT_GATE_Y, 130],
+        [FARM_EXIT_GATE_X - FARM_GATE_HALF_W, FARM_EXIT_GATE_Y, 130],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#854d0e',
+      '#27160b',
+      1.6
+    );
   }
 
   // Pathway & puddles
-  if (!inCitadel) {
+  if (!inCitadel && !inFarm && !inSmithy) {
     drawFloorRect(worldW * 0.5 - 126, 0, Math.PI * 0.5, worldH, 252, 'rgba(71, 85, 105, 0.25)', 1.2, 'rgba(51, 65, 72, 0.22)');
     drawFloorRect(0, worldH * 0.5 - 102, 0, worldW, 204, 'rgba(71, 85, 105, 0.25)', 1.2, 'rgba(51, 65, 72, 0.22)');
     drawFloorCircle(565, 360, 44, 'rgba(148, 197, 214, 0.25)', 1.4, 'rgba(74, 114, 134, 0.34)', 18);
     drawFloorCircle(1045, 645, 48, 'rgba(148, 197, 214, 0.25)', 1.4, 'rgba(74, 114, 134, 0.34)', 18);
     drawFloorCircle(980, 295, 36, 'rgba(148, 197, 214, 0.22)', 1.2, 'rgba(74, 114, 134, 0.3)', 16);
-  } else {
+  } else if (inCitadel) {
     drawFloorRect(760, 500, 0, worldW - 760, 128, 'rgba(196, 152, 86, 0.28)', 1.4, 'rgba(168, 122, 62, 0.22)');
   }
 
@@ -1549,6 +2025,14 @@ export function renderFirstPersonScene(
     fogGrad.addColorStop(0, 'rgba(54, 34, 18, 0)');
     fogGrad.addColorStop(0.5, 'rgba(68, 44, 24, 0.32)');
     fogGrad.addColorStop(1, 'rgba(54, 34, 18, 0)');
+  } else if (inFarm) {
+    fogGrad.addColorStop(0, 'rgba(186, 230, 253, 0)');
+    fogGrad.addColorStop(0.5, 'rgba(186, 230, 253, 0.28)');
+    fogGrad.addColorStop(1, 'rgba(74, 130, 56, 0)');
+  } else if (inSmithy) {
+    fogGrad.addColorStop(0, 'rgba(20, 14, 14, 0)');
+    fogGrad.addColorStop(0.5, 'rgba(28, 20, 18, 0.45)');
+    fogGrad.addColorStop(1, 'rgba(20, 14, 14, 0)');
   } else {
     fogGrad.addColorStop(0, 'rgba(18, 28, 32, 0)');
     fogGrad.addColorStop(0.5, 'rgba(26, 40, 44, 0.44)');
@@ -1756,128 +2240,6 @@ export function renderFirstPersonScene(
     }
   }
 
-  // Monster windup telegraph warning cones on ground
-  for (const m of state.monsters) {
-    if (!m.alive || m.aiState !== 'windup') continue;
-    const isBigBoss = m.tier === 'boss' || m.tier === 'sub_boss';
-    const totalWindup = isBigBoss ? 1.2 : 0.48;
-    const prog = Math.max(0, Math.min(1, 1 - m.stateTimer / totalWindup));
-    const coneHalf = isBigBoss ? 0.92 : 0.72;
-    drawFloorSector(
-      m.x,
-      m.y,
-      m.attackAngle,
-      coneHalf,
-      m.attackRange,
-      '#ff2a4b',
-      isBigBoss ? 3.2 : 2.5,
-      `rgba(220, 38, 38, ${0.18 + prog * 0.22})`,
-      16
-    );
-    drawFloorSector(
-      m.x,
-      m.y,
-      m.attackAngle,
-      coneHalf,
-      m.attackRange * prog,
-      'rgba(254, 202, 202, 0.75)',
-      1.6,
-      'rgba(239, 68, 68, 0.42)',
-      14
-    );
-  }
-
-  // Red Boss & Sub-Boss skill telegraphs projected cleanly onto 3D floor + falling crimson blood-bone rain
-  for (const t of state.bossTelegraphs ?? []) {
-    const prog = Math.min(1, t.elapsed / Math.max(0.05, t.duration));
-    if (t.kind === 'circle') {
-      drawFloorCircle(
-        t.x,
-        t.y,
-        t.radius,
-        '#ff2a4b',
-        3.6,
-        `rgba(220, 38, 38, ${0.2 + prog * 0.22})`,
-        28
-      );
-      drawFloorCircle(
-        t.x,
-        t.y,
-        Math.max(8, t.radius * prog),
-        'rgba(254, 202, 202, 0.85)',
-        2,
-        'rgba(239, 68, 68, 0.46)',
-        22
-      );
-
-      // Vertical crimson danger beacon & falling blood-bone shards in 3D space!
-      const basePr = projectPoint(t.x, t.y, 0, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal);
-      const topPr = projectPoint(t.x, t.y, 340, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal);
-      if (basePr && topPr) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        const beamW = Math.max(6, t.radius * 0.36 * basePr.scale);
-        const beamGrad = ctx.createLinearGradient(0, topPr.sy, 0, basePr.sy);
-        beamGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
-        beamGrad.addColorStop(0.55, `rgba(239, 68, 68, ${0.18 + prog * 0.22})`);
-        beamGrad.addColorStop(1, `rgba(255, 42, 75, ${0.38 + prog * 0.32})`);
-        ctx.fillStyle = beamGrad;
-        ctx.fillRect(basePr.sx - beamW * 0.5, topPr.sy, beamW, basePr.sy - topPr.sy);
-
-        if (t.payload === 'blood_bone_drop' && prog > 0.42) {
-          const dropProg = (prog - 0.42) / 0.58;
-          const offsets: [number, number][] = [
-            [0, 0],
-            [-28, -14],
-            [26, 16],
-          ];
-          for (let bi = 0; bi < offsets.length; bi++) {
-            const [ox, oy] = offsets[bi];
-            const wz = 380 * (1 - dropProg);
-            const headPr = projectPoint(t.x + ox, t.y + oy, wz, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal);
-            const tailPr = projectPoint(t.x + ox, t.y + oy, wz + 115, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal);
-            if (headPr && tailPr) {
-              ctx.strokeStyle = '#ff2a4b';
-              ctx.lineWidth = Math.max(3, (bi === 0 ? 11 : 7) * headPr.scale);
-              ctx.lineCap = 'round';
-              ctx.beginPath();
-              ctx.moveTo(headPr.sx, headPr.sy);
-              ctx.lineTo(tailPr.sx, tailPr.sy);
-              ctx.stroke();
-
-              ctx.fillStyle = '#fecaca';
-              ctx.beginPath();
-              ctx.arc(headPr.sx, headPr.sy, Math.max(3, (bi === 0 ? 7 : 4.5) * headPr.scale), 0, Math.PI * 2);
-              ctx.fill();
-            }
-          }
-        }
-        ctx.restore();
-      }
-    } else if (t.kind === 'line') {
-      drawFloorRect(
-        t.x,
-        t.y,
-        t.angle,
-        t.length,
-        t.width,
-        '#ff2a4b',
-        3.2,
-        `rgba(220, 38, 38, ${0.18 + prog * 0.2})`
-      );
-      drawFloorRect(
-        t.x,
-        t.y,
-        t.angle,
-        t.length * prog,
-        t.width,
-        'rgba(254, 202, 202, 0.8)',
-        1.6,
-        'rgba(239, 68, 68, 0.48)'
-      );
-    }
-  }
-
   // 5. Depth-Sorted 3D Billboards & Columns
   const drawables: { depth: number; draw: () => void }[] = [];
 
@@ -1982,6 +2344,57 @@ export function renderFirstPersonScene(
           ctx.font = 'bold 16px system-ui, sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText('Lò Rèn Thợ Rèn', 0, -172);
+          ctx.restore();
+        },
+      });
+    }
+  }
+
+  // 3D Cavern Torches, Lanterns & Mine Signboard inside Thợ Rèn cave
+  if (inSmithy) {
+    for (let i = 0; i < SMITHY_LIGHTS.length; i++) {
+      const l = SMITHY_LIGHTS[i];
+      const pr = projectPoint(l.x, l.y, 0, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal);
+      if (!pr || pr.sx < -160 || pr.sx > viewW + 160) continue;
+      drawables.push({
+        depth: pr.depth,
+        draw: () => {
+          const s = pr.scale;
+          const flick = 0.86 + Math.sin(elapsed * 7.2 + i * 2.1) * 0.14;
+          const flameY = l.kind === 'brazier' ? -36 * s : -68 * s;
+          ctx.save();
+          // Timber or iron post
+          ctx.fillStyle = l.kind === 'brazier' ? '#334155' : '#452814';
+          ctx.fillRect(pr.sx - 4 * s, pr.sy + flameY, 8 * s, -flameY);
+          // Warm glowing flame
+          ctx.globalCompositeOperation = 'lighter';
+          const fl = ctx.createRadialGradient(pr.sx, pr.sy + flameY, 2 * s, pr.sx, pr.sy + flameY, 34 * s * flick);
+          fl.addColorStop(0, '#fef9c3');
+          fl.addColorStop(0.35, 'rgba(251, 146, 60, 0.82)');
+          fl.addColorStop(1, 'rgba(245, 158, 11, 0)');
+          ctx.fillStyle = fl;
+          ctx.beginPath();
+          ctx.arc(pr.sx, pr.sy + flameY, 34 * s * flick, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        },
+      });
+    }
+
+    const minePr = projectPoint(MINE_PORTAL_X, MINE_PORTAL_Y + 8, 156, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal);
+    if (minePr && minePr.sx > -240 && minePr.sx < viewW + 240 && minePr.depth < 1100) {
+      drawables.push({
+        depth: minePr.depth - 2,
+        draw: () => {
+          const s = minePr.scale;
+          ctx.save();
+          ctx.font = `700 ${Math.max(11, Math.min(18, 14 * s))}px "Be Vietnam Pro", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.strokeStyle = 'rgba(10, 8, 6, 0.95)';
+          ctx.lineWidth = 3.5;
+          ctx.strokeText('Hang động thợ mỏ', minePr.sx, minePr.sy);
+          ctx.fillStyle = '#fde68a';
+          ctx.fillText('Hang động thợ mỏ', minePr.sx, minePr.sy);
           ctx.restore();
         },
       });
@@ -2184,6 +2597,39 @@ export function renderFirstPersonScene(
           ctx.translate(pr.sx, pr.sy);
           drawPatrolSoldierSprite(ctx, npc, elapsed, s * 1.14);
           ctx.restore();
+        } else if (npc.kind === 'farm_gatekeeper') {
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+          ctx.lineWidth = Math.max(1.4, 2 * s);
+          ctx.beginPath();
+          ctx.ellipse(pr.sx, pr.sy, 25 * s, 8.5 * s, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.save();
+          ctx.translate(pr.sx, pr.sy);
+          drawFarmGatekeeperSprite(ctx, npc, elapsed, s * 1.14);
+          ctx.restore();
+        } else if (npc.kind === 'smithy_gatekeeper') {
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.5)';
+          ctx.lineWidth = Math.max(1.4, 2 * s);
+          ctx.beginPath();
+          ctx.ellipse(pr.sx, pr.sy, 26 * s, 8.8 * s, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.save();
+          ctx.translate(pr.sx, pr.sy);
+          drawSmithyGatekeeperSprite(ctx, npc, elapsed, s * 1.16);
+          ctx.restore();
+        } else if (npc.kind === 'smithy_worker') {
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+          ctx.lineWidth = Math.max(1.4, 2 * s);
+          ctx.beginPath();
+          ctx.ellipse(pr.sx, pr.sy, 23 * s, 8 * s, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.save();
+          ctx.translate(pr.sx, pr.sy);
+          drawSmithyMinerSprite(ctx, npc, elapsed, s * 1.12);
+          ctx.restore();
         } else {
           ctx.save();
           ctx.translate(pr.sx, pr.sy);
@@ -2196,9 +2642,11 @@ export function renderFirstPersonScene(
             pr.sy -
             (npc.kind === 'gate_guard' || npc.kind === 'patrol_soldier'
               ? 104
-              : npc.archetype === 'child'
-                ? 74
-                : 88) *
+              : npc.kind === 'smithy_gatekeeper'
+                ? 98
+                : npc.archetype === 'child'
+                  ? 74
+                  : 88) *
               s;
           ctx.font = `700 ${Math.max(10, Math.min(14, 11.5 * s * 0.9))}px "Be Vietnam Pro", system-ui, sans-serif`;
           ctx.textAlign = 'center';
@@ -2210,7 +2658,9 @@ export function renderFirstPersonScene(
               ? '#e2e8f0'
               : npc.kind === 'patrol_soldier'
                 ? '#93c5fd'
-                : '#fde68a';
+                : npc.kind === 'smithy_gatekeeper' || npc.kind === 'smithy_worker'
+                  ? '#fdba74'
+                  : '#fde68a';
           ctx.fillText(npc.name, pr.sx, nameY);
 
           if (npc.dialogueShowTimer > 0 && npc.dialogues.length > 0 && pr.depth < 420) {
@@ -2252,7 +2702,7 @@ export function renderFirstPersonScene(
         const s = pr.scale;
         const rarity = orb.equip ? orb.equip.rarity : orb.skill ? orb.skill.rarity : 'common';
         const rInfo = RARITY_INFO[rarity];
-        const label = orb.equip ? orb.equip.name : orb.skill ? SKILL_TEMPLATES[orb.skill.skillId].name : '';
+        const label = orb.equip ? orb.equip.name : orb.skill ? getSkillTemplate(orb.skill.skillId).name : '';
         const bob = (Math.sin(elapsed * 5 + orb.id) * 6 + 22 + orb.z) * s;
 
         ctx.save();
@@ -2376,7 +2826,7 @@ export function renderFirstPersonScene(
       depth: pr.depth,
       draw: () => {
         const s = pr.scale;
-        if (state.zone === 'citadel') {
+        if (state.zone === 'citadel' || state.zone === 'farm' || state.zone === 'smithy') {
           const wispColors =
             mn.tier === 'boss'
               ? { core: '#fef2f2', mid: '#ef4444', glow: 'rgba(239, 68, 68, 0.58)' }
@@ -2690,6 +3140,116 @@ export function renderFirstPersonScene(
             ctx.fill();
             ctx.stroke();
           }
+          ctx.restore();
+        },
+      });
+      continue;
+    }
+
+    if (proj.kind === 'angel_wave') {
+      const cam = worldToCam(proj.x, proj.y, player.x, player.y, cosY, sinY);
+      if (cam.depth < -60) continue;
+      const effDepth = Math.max(32, cam.depth);
+      const s = focal / effDepth;
+      const worldSx = cx + cam.lateral * s;
+      const worldSy = horizonY + (eyeH - 38) * s;
+
+      const flightTime = Math.max(0, proj.maxLife - proj.life);
+      const tLaunch = Math.min(1, flightTime / 0.11);
+      const easeLaunch = 1 - Math.pow(1 - tLaunch, 2.2);
+      const currentSx = anchors.swordTipX + (worldSx - anchors.swordTipX) * easeLaunch;
+      const currentSy = anchors.swordTipY + (worldSy - anchors.swordTipY) * easeLaunch;
+
+      // Project true 3D width of the crescent in perspective
+      const r = Math.max(44, proj.radius * 1.45 * s * (tLaunch < 1 ? 0.65 + 0.35 * easeLaunch : 1));
+      const tiltAngle = (proj.id % 2 === 0 ? -0.18 : 0.18) - Math.PI * 0.5;
+
+      drawables.push({
+        depth: effDepth,
+        draw: () => {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+
+          // Perspective energy trail from sword tip during launch
+          if (tLaunch < 1) {
+            const beamGrad = ctx.createLinearGradient(anchors.swordTipX, anchors.swordTipY, currentSx, currentSy);
+            beamGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+            beamGrad.addColorStop(0.45, 'rgba(254, 240, 138, 0.72)');
+            beamGrad.addColorStop(1, '#ffffff');
+            ctx.strokeStyle = beamGrad;
+            ctx.lineWidth = Math.max(4, (14 - tLaunch * 8) * anchors.scale);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(anchors.swordTipX, anchors.swordTipY);
+            ctx.lineTo(currentSx, currentSy);
+            ctx.stroke();
+          }
+
+          ctx.translate(currentSx, currentSy);
+
+          // Central radiant golden-cyan light bloom
+          const centerBloom = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 0.95);
+          centerBloom.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+          centerBloom.addColorStop(0.32, 'rgba(254, 240, 138, 0.42)');
+          centerBloom.addColorStop(0.7, 'rgba(56, 189, 248, 0.18)');
+          centerBloom.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = centerBloom;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 1.1, r * 0.52, tiltAngle + Math.PI * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.rotate(tiltAngle);
+
+          // Sweeping golden-sky energy ribbon behind the crescent
+          const trailGrad = ctx.createLinearGradient(-r * 1.25, 0, r * 0.55, 0);
+          trailGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+          trailGrad.addColorStop(0.5, 'rgba(254, 240, 138, 0.42)');
+          trailGrad.addColorStop(1, 'rgba(255, 255, 255, 0.8)');
+          ctx.fillStyle = trailGrad;
+          ctx.beginPath();
+          ctx.arc(-r * 0.18, 0, r * 1.05, -1.08, 1.08);
+          ctx.lineTo(-r * 1.2, r * 0.65);
+          ctx.lineTo(-r * 1.2, -r * 0.65);
+          ctx.closePath();
+          ctx.fill();
+
+          // Outer divine sky-blue shockwave arc
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.94)';
+          ctx.lineWidth = Math.max(4, 20 * s);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(-r * 0.24, 0, r, -1.06, 1.06);
+          ctx.stroke();
+
+          // Middle radiant gold crescent
+          ctx.strokeStyle = 'rgba(254, 240, 138, 0.98)';
+          ctx.lineWidth = Math.max(3, 12 * s);
+          ctx.beginPath();
+          ctx.arc(-r * 0.18, 0, r * 0.98, -1.02, 1.02);
+          ctx.stroke();
+
+          // Blinding white razor-sharp leading edge
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(2, 5.5 * s);
+          ctx.beginPath();
+          ctx.arc(-r * 0.12, 0, r * 0.96, -0.94, 0.94);
+          ctx.stroke();
+
+          // Winged sparkle flares on both tips
+          for (const sign of [-1, 1]) {
+            const tx = -r * 0.18 + Math.cos(sign * 1.0) * r * 0.98;
+            const ty = Math.sin(sign * 1.0) * r * 0.98;
+            const flareR = Math.max(10, 22 * s);
+            const g = ctx.createRadialGradient(tx, ty, 1, tx, ty, flareR);
+            g.addColorStop(0, 'rgba(255,255,255,0.98)');
+            g.addColorStop(0.5, 'rgba(254,240,138,0.75)');
+            g.addColorStop(1, 'rgba(56,189,248,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(tx, ty, flareR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
           ctx.restore();
         },
       });
@@ -3251,16 +3811,11 @@ export function renderFirstPersonScene(
         ctx.globalAlpha = alpha * 0.9;
         ctx.translate(pr.sx, pr.sy);
         if (sl.flip) ctx.scale(-1, 1);
-        if (bladeImg) {
-          const sz = Math.max(26, sl.radius * 2.2 * pr.scale * animScale);
-          ctx.drawImage(bladeImg, -sz / 2, -sz * 0.45, sz, sz);
-        } else {
-          ctx.strokeStyle = sl.color;
-          ctx.lineWidth = Math.max(2, 6 * pr.scale);
-          ctx.beginPath();
-          ctx.arc(0, 0, Math.max(10, sl.radius * pr.scale * animScale), -0.85, 0.85);
-          ctx.stroke();
-        }
+        ctx.strokeStyle = sl.color;
+        ctx.lineWidth = Math.max(2, 6 * pr.scale);
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(10, sl.radius * pr.scale * animScale), -0.85, 0.85);
+        ctx.stroke();
         ctx.restore();
       }
       continue;
@@ -3311,8 +3866,29 @@ export function renderFirstPersonScene(
     if (sl.flip) ctx.scale(-1, 1);
 
     const sz = Math.min(viewW, viewH) * (sl.heavy ? 0.72 : 0.58) * animScale;
-    if (bladeImg) {
-      ctx.drawImage(bladeImg, -sz / 2, -sz * 0.45, sz, sz);
+    const isAngelSlash = sl.color === '#fef08a' || sl.secondary === '#38bdf8';
+    if (isAngelSlash) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = Math.max(6, 18 * anchors.scale);
+      ctx.beginPath();
+      ctx.arc(0, 0, sz * 0.48, -1.12, 1.12);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.98)';
+      ctx.lineWidth = Math.max(4, 11 * anchors.scale);
+      ctx.beginPath();
+      ctx.arc(0, 0, sz * 0.47, -1.08, 1.08);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(2, 5 * anchors.scale);
+      ctx.beginPath();
+      ctx.arc(0, 0, sz * 0.46, -1.02, 1.02);
+      ctx.stroke();
+      ctx.restore();
     } else {
       ctx.strokeStyle = sl.color;
       ctx.lineWidth = Math.max(3, 8 * anchors.scale);
@@ -3677,6 +4253,52 @@ function drawFirstPersonSword(
       ctx.fill();
       ctx.stroke();
     }
+  } else if (equippedWeapon?.visualId === ANGEL_SWORD_VISUAL_ID) {
+    // Thánh Kiếm Thiên Thần first-person viewmodel: radiant golden-ivory blade + cyan fuller + angel wing guard
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const angelAura = ctx.createRadialGradient(0, -240, 12, 0, -240, 190);
+    angelAura.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+    angelAura.addColorStop(0.42, 'rgba(254, 240, 138, 0.36)');
+    angelAura.addColorStop(0.78, 'rgba(56, 189, 248, 0.2)');
+    angelAura.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = angelAura;
+    ctx.beginPath();
+    ctx.ellipse(0, -240, 74, 190, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const bladeGrad = ctx.createLinearGradient(-22, 0, 22, 0);
+    bladeGrad.addColorStop(0, '#fef08a');
+    bladeGrad.addColorStop(0.48, '#ffffff');
+    bladeGrad.addColorStop(0.72, '#fef9c3');
+    bladeGrad.addColorStop(1, '#38bdf8');
+    ctx.fillStyle = bladeGrad;
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-22, -72);
+    ctx.lineTo(-15, -350);
+    ctx.lineTo(2, -418);
+    ctx.lineTo(19, -346);
+    ctx.lineTo(23, -72);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing cyan-white divine fuller core
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(1, -86);
+    ctx.lineTo(2, -370);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(1, -86);
+    ctx.lineTo(2, -386);
+    ctx.stroke();
   } else {
     const bladeMetal = ctx.createLinearGradient(-18, 0, 18, 0);
     bladeMetal.addColorStop(0, equippedWeapon ? bladePrimary : '#475569');
@@ -3749,21 +4371,45 @@ function drawFirstPersonSword(
   }
 
   // Crossguard
-  ctx.fillStyle = equippedWeapon ? '#1f2430' : '#475569';
-  ctx.strokeStyle = equippedWeapon ? bladeAccent : '#cbd5e1';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(-58, -60);
-  ctx.lineTo(-28, -80);
-  ctx.lineTo(0, -64);
-  ctx.lineTo(28, -80);
-  ctx.lineTo(62, -62);
-  ctx.lineTo(44, -46);
-  ctx.lineTo(0, -56);
-  ctx.lineTo(-42, -46);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  if (equippedWeapon?.visualId === ANGEL_SWORD_VISUAL_ID) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -80);
+    ctx.lineTo(-76, -108);
+    ctx.lineTo(-56, -64);
+    ctx.lineTo(-26, -50);
+    ctx.lineTo(0, -48);
+    ctx.lineTo(26, -50);
+    ctx.lineTo(56, -64);
+    ctx.lineTo(76, -108);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-60, -88, 7, 0, Math.PI * 2);
+    ctx.arc(60, -88, 7, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = equippedWeapon ? '#1f2430' : '#475569';
+    ctx.strokeStyle = equippedWeapon ? bladeAccent : '#cbd5e1';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-58, -60);
+    ctx.lineTo(-28, -80);
+    ctx.lineTo(0, -64);
+    ctx.lineTo(28, -80);
+    ctx.lineTo(62, -62);
+    ctx.lineTo(44, -46);
+    ctx.lineTo(0, -56);
+    ctx.lineTo(-42, -46);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // Crossguard gem
   ctx.fillStyle = bladeAccent;
@@ -3776,7 +4422,7 @@ function drawFirstPersonSword(
   ctx.fill();
 
   // Hilt wrap
-  ctx.fillStyle = '#271a20';
+  ctx.fillStyle = equippedWeapon?.visualId === ANGEL_SWORD_VISUAL_ID ? '#f8fafc' : '#271a20';
   ctx.fillRect(-10, -54, 20, 74);
   ctx.strokeStyle = bladeAccent;
   ctx.lineWidth = 2;
@@ -3946,6 +4592,35 @@ function drawMiniRadar(ctx: CanvasRenderingContext2D, state: FirstPersonSceneSta
     const gt = mapPt(worldW, CITADEL_GATE_Y);
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(gt.x - 3, gt.y - 3, 6, 6);
+    const fg = mapPt(FARM_GATE_CITADEL_X, worldH);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(fg.x - 3, fg.y - 3, 6, 6);
+    const sg = mapPt(SMITHY_GATE_CITADEL_X, 24);
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(sg.x - 3, sg.y - 3, 6, 6);
+  } else if (state.zone === 'farm') {
+    const ex = mapPt(FARM_EXIT_GATE_X, FARM_EXIT_GATE_Y);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(ex.x - 3, ex.y - 3, 6, 6);
+    const pier = mapPt(FARM_PIER_X, FARM_PIER_Y);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(pier.x, pier.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (state.zone === 'smithy') {
+    const ex = mapPt(SMITHY_EXIT_GATE_X, SMITHY_EXIT_GATE_Y);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(ex.x - 3, ex.y - 3, 6, 6);
+    const mp = mapPt(MINE_PORTAL_X, MINE_PORTAL_Y);
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(mp.x - 3.5, mp.y - 3.5, 7, 7);
+    for (const mn of state.minions ?? []) {
+      const pt = mapPt(mn.x, mn.y);
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
     // Clones & Summons on radar
     for (const c of state.clones ?? []) {

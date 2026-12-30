@@ -4,6 +4,12 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { FirebaseProvider } from './contexts/FirebaseContext.tsx';
 import { isNativeAndroid, isOnlineModeEnabled, resolveApiUrl } from './config/runtimeConfig.ts';
+import {
+  clearCachesAndUnregisterSw,
+  clearLocalGameCacheOnly,
+  reloadGameClean,
+  runBootStorageAudit,
+} from './utils/localStorageGuard.ts';
 import './index.css';
 
 // Fallback polyfill for older Safari/WebView versions lacking CanvasRenderingContext2D.roundRect
@@ -37,21 +43,18 @@ if (
 }
 
 // On native Capacitor Android, disable Service Worker so bundled offline assets load cleanly.
-// On web browsers, enable auto-updating PWA Service Worker.
+// On web browsers, enable auto-updating PWA Service Worker safely.
 if (typeof window !== 'undefined') {
   try {
     if (isNativeAndroid()) {
-      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-        navigator.serviceWorker
-          .getRegistrations()
-          .then((regs) => {
-            if (regs.length === 0) return;
-            return Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
-          })
-          .catch(() => {});
-      }
-    } else if ('serviceWorker' in navigator) {
-      registerSW({ immediate: true });
+      void clearCachesAndUnregisterSw();
+    } else if ('serviceWorker' in navigator && import.meta.env.PROD) {
+      registerSW({
+        immediate: true,
+        onRegisterError() {
+          // Ignore SW registration failure inside restricted WebViews/iframes
+        },
+      });
     }
   } catch {
     // Ignore SW security restrictions inside restricted WebViews
@@ -79,7 +82,15 @@ class GameErrorBoundary extends React.Component<{ children: React.ReactNode }, B
 
   static getDerivedStateFromError(error: Error): Partial<BoundaryState> {
     if (typeof window !== 'undefined') {
-      (window as unknown as { __GAME_BOOTED__?: boolean }).__GAME_BOOTED__ = true;
+      const win = window as unknown as {
+        __GAME_BOOTED__?: boolean;
+        __bootWatchdogTimer?: number;
+      };
+      win.__GAME_BOOTED__ = true;
+      if (typeof win.__bootWatchdogTimer === 'number') {
+        window.clearTimeout(win.__bootWatchdogTimer);
+        win.__bootWatchdogTimer = undefined;
+      }
     }
     return {
       hasError: true,
@@ -89,6 +100,22 @@ class GameErrorBoundary extends React.Component<{ children: React.ReactNode }, B
 
   componentDidCatch(error: Error) {
     console.error('Game runtime error:', error);
+    const msg = (error?.message || '').toLowerCase();
+    const isChunkMismatch =
+      msg.includes('dynamically imported module') ||
+      msg.includes('chunkloaderror') ||
+      msg.includes('loading chunk');
+    if (isChunkMismatch && typeof window !== 'undefined') {
+      try {
+        const key = '__roe_chunk_retry';
+        if (!window.sessionStorage.getItem(key)) {
+          window.sessionStorage.setItem(key, '1');
+          void clearCachesAndUnregisterSw().then(() => reloadGameClean());
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
   }
 
   componentWillUnmount() {
@@ -118,7 +145,7 @@ class GameErrorBoundary extends React.Component<{ children: React.ReactNode }, B
           window.setTimeout(() => {
             void this.handleReload();
           }, 0);
-          return { cooldown: 0, statusText: 'Đang kiểm tra kết nối máy chủ...' };
+          return { cooldown: 0, statusText: 'Đang làm mới trò chơi...' };
         }
         return {
           cooldown: next,
@@ -132,41 +159,50 @@ class GameErrorBoundary extends React.Component<{ children: React.ReactNode }, B
     if (this.state.checking || this.state.cooldown > 0) return;
     this.setState({
       checking: true,
-      statusText: 'Đang kiểm tra kết nối máy chủ...',
+      statusText: 'Đang làm mới bộ nhớ đệm và tải lại...',
     });
 
+    await clearCachesAndUnregisterSw();
+    await new Promise((resolve) => window.setTimeout(resolve, 250));
+
     if (!isOnlineModeEnabled() || isNativeAndroid()) {
-      window.location.reload();
+      await reloadGameClean();
       return;
     }
 
     try {
-      const res = await fetch(resolveApiUrl('/api/health'), { method: 'GET', cache: 'no-store' });
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = window.setTimeout(() => controller?.abort(), 3000);
+      const res = await fetch(resolveApiUrl('/api/health'), {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller?.signal,
+      });
+      window.clearTimeout(timer);
       if (res.status === 429) {
-        this.startCooldown(12, 'Máy chủ tạm giới hạn lượt truy cập.');
+        this.startCooldown(10, 'Máy chủ tạm giới hạn lượt truy cập.');
         return;
       }
       const text = await res.text();
-      if (!res.ok || text.toLowerCase().includes('rate exceeded')) {
-        this.startCooldown(12, 'Máy chủ tạm giới hạn lượt truy cập.');
+      if (text.toLowerCase().includes('rate exceeded')) {
+        this.startCooldown(10, 'Máy chủ tạm giới hạn lượt truy cập.');
         return;
       }
-      this.setState({ statusText: 'Kết nối ổn định, đang mở lại trò chơi...' });
-      window.location.replace(window.location.pathname + window.location.search);
+      this.setState({ statusText: 'Đang mở lại trò chơi...' });
+      await reloadGameClean();
     } catch {
-      this.startCooldown(8, 'Kết nối tạm gián đoạn.');
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this.startCooldown(6, 'Thiết bị đang ngoại tuyến.');
+        return;
+      }
+      await reloadGameClean();
     }
   };
 
   handleResetLocalSave = () => {
     if (this.state.checking || this.state.cooldown > 0) return;
-    try {
-      localStorage.clear();
-      sessionStorage.clear();
-    } catch {
-      // Ignore storage errors inside restricted WebViews
-    }
-    this.setState({ statusText: 'Đã đặt lại dữ liệu lưu cục bộ.' }, () => {
+    clearLocalGameCacheOnly();
+    this.setState({ statusText: 'Đã làm mới bộ nhớ tạm trên máy (giữ nguyên Cloud).' }, () => {
       void this.handleReload();
     });
   };
@@ -247,7 +283,7 @@ function showFatalBootError(msg: string) {
     if (typeof safeReload === 'function') {
       safeReload();
     } else {
-      window.location.reload();
+      void clearCachesAndUnregisterSw().then(() => reloadGameClean());
     }
   });
   card.appendChild(title);
@@ -259,6 +295,25 @@ function showFatalBootError(msg: string) {
 
 if (rootEl) {
   try {
+    const win = window as unknown as {
+      __GAME_BOOTED__?: boolean;
+      __bootWatchdogTimer?: number;
+    };
+    win.__GAME_BOOTED__ = true;
+    if (typeof win.__bootWatchdogTimer === 'number') {
+      window.clearTimeout(win.__bootWatchdogTimer);
+      win.__bootWatchdogTimer = undefined;
+    }
+    try {
+      window.sessionStorage.removeItem('__roe_chunk_retry');
+    } catch {
+      // ignore
+    }
+    try {
+      runBootStorageAudit();
+    } catch {
+      // ignore audit errors so boot is never blocked
+    }
     createRoot(rootEl).render(
       <GameErrorBoundary>
         <FirebaseProvider>

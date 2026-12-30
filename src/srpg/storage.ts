@@ -1,8 +1,14 @@
 import { createSkillInstance, getSkillTemplate, RARITY_META } from './skills.ts';
 import { INITIAL_HEROES } from './stages.ts';
 import type { HeroSave, PlayerSave, SkillInstance } from './types.ts';
+import {
+  CURRENT_SRPG_SCHEMA_VERSION,
+  safeLocalStorageSet,
+  sanitizeLightweightUrl,
+  SRPG_SAVE_KEY,
+} from '../utils/localStorageGuard.ts';
 
-const SAVE_KEY = 'chien_ky_linh_ky_save_v1';
+const SAVE_KEY = SRPG_SAVE_KEY;
 
 export function heroLevelStats(hero: HeroSave) {
   const mult = 1 + (hero.level - 1) * 0.13;
@@ -60,6 +66,7 @@ export function createInitialSave(): PlayerSave {
   }));
 
   return {
+    schemaVersion: CURRENT_SRPG_SCHEMA_VERSION,
     playerId: id,
     playerName: `Chỉ huy ${id.slice(0, 4).toUpperCase()}`,
     gold: 600,
@@ -79,16 +86,36 @@ export function loadPlayerSave(): PlayerSave {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as PlayerSave;
-      if (parsed && Array.isArray(parsed.heroes) && Array.isArray(parsed.vault) && parsed.heroes.length === 4) {
+      const versionOk =
+        parsed?.schemaVersion === undefined ||
+        parsed?.schemaVersion === CURRENT_SRPG_SCHEMA_VERSION;
+      if (
+        parsed &&
+        versionOk &&
+        Array.isArray(parsed.heroes) &&
+        Array.isArray(parsed.vault) &&
+        parsed.heroes.length === 4
+      ) {
         const syncedHeroes = parsed.heroes.map((h) => {
           const def = INITIAL_HEROES.find((ih) => ih.id === h.id);
-          return def ? { ...h, portraitUrl: def.portraitUrl } : h;
+          return def
+            ? { ...h, portraitUrl: def.portraitUrl }
+            : { ...h, portraitUrl: sanitizeLightweightUrl(h.portraitUrl) ?? null };
         });
-        return { ...parsed, heroes: syncedHeroes };
+        return {
+          ...parsed,
+          schemaVersion: CURRENT_SRPG_SCHEMA_VERSION,
+          heroes: syncedHeroes,
+        };
       }
+      localStorage.removeItem(SAVE_KEY);
     }
   } catch {
-    // ignore storage errors
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch {
+      // ignore storage errors
+    }
   }
   const fresh = createInitialSave();
   savePlayerSave(fresh);
@@ -96,11 +123,17 @@ export function loadPlayerSave(): PlayerSave {
 }
 
 export function savePlayerSave(save: PlayerSave): void {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
-  } catch {
-    // ignore storage errors
-  }
+  const lightHeroes = Array.isArray(save.heroes)
+    ? save.heroes.map((h) => ({
+        ...h,
+        portraitUrl: sanitizeLightweightUrl(h.portraitUrl) ?? null,
+      }))
+    : [];
+  safeLocalStorageSet(SAVE_KEY, {
+    ...save,
+    schemaVersion: CURRENT_SRPG_SCHEMA_VERSION,
+    heroes: lightHeroes,
+  });
 }
 
 export function heroUpgradeCost(level: number): number {

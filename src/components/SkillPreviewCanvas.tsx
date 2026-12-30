@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from 'react';
-import { SKILL_TEMPLATES } from '../chibi/skills.ts';
+import { getSkillTemplate } from '../chibi/skills.ts';
+import { parseVfxFromVietnameseDesc } from '../chibi/itemsCatalog.ts';
+import { drawKeywordAreaVfx, drawKeywordProjectileVfx } from '../chibi/keywordVfxRenderer.ts';
 import type { SkillId } from '../chibi/types.ts';
-import { vfxSprites } from '../chibi/vfxAssets.ts';
 
 interface SkillPreviewCanvasProps {
   skillId: SkillId;
@@ -34,7 +35,15 @@ export const SkillPreviewCanvas: React.FC<SkillPreviewCanvasProps> = ({
     const dummyImg = new Image();
     dummyImg.src = '/sprites/enemy_raider.png';
 
-    const tpl = SKILL_TEMPLATES[skillId];
+    const tpl = getSkillTemplate(skillId);
+    const isCore =
+      skillId === 'shadow_clone' ||
+      skillId === 'necromancy_summon' ||
+      skillId === 'condensed_wind';
+    const vfxProfile = isCore
+      ? null
+      : parseVfxFromVietnameseDesc(tpl.vfxDescription || tpl.shortDesc, tpl.name);
+
     let rafId = 0;
     const startTs = performance.now();
     const cycleSec = 1.95;
@@ -71,7 +80,7 @@ export const SkillPreviewCanvas: React.FC<SkillPreviewCanvasProps> = ({
       const dummyX = 268;
       const dummyY = 148;
 
-      let hx = heroBaseX;
+      const hx = heroBaseX;
       let hy = heroBaseY;
       let heroImg = heroIdle;
       let heroSize = 104;
@@ -113,6 +122,9 @@ export const SkillPreviewCanvas: React.FC<SkillPreviewCanvasProps> = ({
       } else if (skillId === 'condensed_wind' && p > 0.25 && p < 0.88) {
         dummyFlash = Math.sin(elapsed * 14) > 0.8 ? 1 : 0;
         dummyShake = Math.sin(elapsed * 40) * 2;
+      } else if (vfxProfile && vfxProfile.delivery !== 'heal_nova' && p > 0.42 && p < 0.76) {
+        dummyFlash = Math.sin(elapsed * 24) > 0.1 ? 1 : 0;
+        dummyShake = Math.sin(elapsed * 60) * 3.5;
       }
 
       ctx.save();
@@ -147,8 +159,6 @@ export const SkillPreviewCanvas: React.FC<SkillPreviewCanvasProps> = ({
       ctx.restore();
 
       // Specific skill visual animations
-      const iceImg = vfxSprites.get('ice');
-
       if (skillId === 'shadow_clone' && p > 0.2) {
         const cp = Math.min(1, (p - 0.2) / 0.2);
         const cloneX = heroBaseX + 76;
@@ -209,6 +219,20 @@ export const SkillPreviewCanvas: React.FC<SkillPreviewCanvasProps> = ({
           ctx.stroke();
         }
         ctx.restore();
+      } else if (vfxProfile && p > 0.2 && p < 0.92) {
+        const ap = (p - 0.2) / 0.72;
+        if (vfxProfile.delivery === 'projectile') {
+          const px = heroBaseX + 30 + ap * (dummyX - heroBaseX - 10);
+          const py = heroBaseY - 40;
+          ctx.save();
+          ctx.translate(px, py);
+          drawKeywordProjectileVfx(ctx, vfxProfile, 0, 26, elapsed);
+          ctx.restore();
+        } else if (vfxProfile.delivery === 'heal_nova') {
+          drawKeywordAreaVfx(ctx, vfxProfile, heroBaseX, heroBaseY - 22, 62, ap, elapsed, 2);
+        } else {
+          drawKeywordAreaVfx(ctx, vfxProfile, dummyX, dummyY - 26, 68, ap, elapsed, 3);
+        }
       }
 
       rafId = requestAnimationFrame(render);

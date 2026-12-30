@@ -1,4 +1,6 @@
 import { requestQueuedImage } from './assetLoader.ts';
+import { parseVfxFromVietnameseDesc } from './itemsCatalog.ts';
+import { getSkillTemplate } from './skills.ts';
 import type { SkillId } from './types.ts';
 
 export type VfxSpriteKey =
@@ -27,8 +29,11 @@ export function getSkillKind(skillId: SkillId): SkillKind {
       return 'aoe';
     case 'condensed_wind':
       return 'rect_aoe';
-    default:
-      return 'projectile';
+    default: {
+      const tpl = getSkillTemplate(skillId);
+      const profile = parseVfxFromVietnameseDesc(tpl.vfxDescription || tpl.shortDesc, tpl.name);
+      return profile.delivery === 'projectile' ? 'projectile' : 'aoe';
+    }
   }
 }
 
@@ -45,7 +50,7 @@ export function getSkillDragRadius(skillId: SkillId, level = 1): number {
     case 'condensed_wind':
       return 58 + level * 3;
     default:
-      return 110;
+      return 110 + level * 6;
   }
 }
 
@@ -56,8 +61,11 @@ export function getSkillDragRange(skillId: SkillId): number {
     case 'condensed_wind':
       return 290;
     case 'shadow_clone':
-    default:
       return 160;
+    default: {
+      const tpl = getSkillTemplate(skillId);
+      return tpl.range || 280;
+    }
   }
 }
 
