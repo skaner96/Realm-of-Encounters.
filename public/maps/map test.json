@@ -14,8 +14,8 @@
       "row": 0,
       "id": "portal",
       "targetMap": "toa_thanh",
-      "targetX": 0,
-      "targetY": 0
+      "targetX": 10,
+      "targetY": 11
     },
     {
       "col": 3,
