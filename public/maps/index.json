@@ -28,7 +28,7 @@
       "id": "map_test",
       "name": "Bản Đồ Thử Nghiệm",
       "file": "map_test.json",
-      "portalX": 14,
+      "portalX": 10,
       "portalY": 11,
       "description": "Bản đồ dùng để kiểm tra tính năng."
     }
