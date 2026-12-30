@@ -685,12 +685,16 @@ export async function loadPublicMapsIndex(forceReload = false): Promise<PublicMa
           portalPos = { x: Math.round(p.x), y: Math.round(p.y) };
         }
       }
+      const pX = typeof obj.portalX === 'number' && Number.isFinite(obj.portalX) ? Math.round(obj.portalX) : undefined;
+      const pY = typeof obj.portalY === 'number' && Number.isFinite(obj.portalY) ? Math.round(obj.portalY) : undefined;
       result.push({
         id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : file,
         name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : file,
         file,
         description: typeof obj.description === 'string' ? obj.description : undefined,
         ...(portalPos ? { portal_pos: portalPos } : {}),
+        ...(pX !== undefined ? { portalX: pX } : {}),
+        ...(pY !== undefined ? { portalY: pY } : {}),
       });
     }
     mapsIndexCache = result;

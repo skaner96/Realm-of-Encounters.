@@ -130,6 +130,8 @@ export interface PublicMapSummary {
   file: string;
   description?: string;
   portal_pos?: { x: number; y: number };
+  portalX?: number;
+  portalY?: number;
 }
 
 export interface SkillTemplate {
