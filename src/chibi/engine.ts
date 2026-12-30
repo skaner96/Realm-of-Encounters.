@@ -12105,15 +12105,15 @@ export class ChibiGameEngine {
       }
     }
 
-    // 1. Place entries that declare explicit portal_pos first
-    const withoutPos: typeof entries = [];
+    // Only place portals for entries that explicitly declare portalX / portalY or portal_pos
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
-      if (entry.portal_pos) {
-        let c = Math.max(0, Math.min(maxCols - 1, Math.round(entry.portal_pos.x)));
-        let r = Math.max(0, Math.min(maxRows - 1, Math.round(entry.portal_pos.y)));
+      const explicitX = entry.portalX ?? entry.portal_pos?.x;
+      const explicitY = entry.portalY ?? entry.portal_pos?.y;
+      if (explicitX !== undefined && explicitY !== undefined && Number.isFinite(explicitX) && Number.isFinite(explicitY)) {
+        let c = Math.max(0, Math.min(maxCols - 1, Math.round(explicitX)));
+        let r = Math.max(0, Math.min(maxRows - 1, Math.round(explicitY)));
         if (occupied.has(cellKey(c, r))) {
-          // Gently nudge to nearest free neighbor if two entries share the same portal_pos
           let found = false;
           for (let rad = 1; rad <= 4 && !found; rad++) {
             for (let dr = -rad; dr <= rad && !found; dr++) {
@@ -12142,73 +12142,7 @@ export class ChibiGameEngine {
           y: pos.y,
           isExplicitPos: true,
         });
-      } else {
-        withoutPos.push(entry);
       }
-    }
-
-    // 2. Auto-arrange entries without portal_pos in clean spaced rows beside the Graveyard gate area
-    const autoSlotCandidates: [number, number][] = [
-      // Primary horizontal row south of East Graveyard gate road (2-tile spacing so labels never overlap)
-      [18, 8],
-      [16, 8],
-      [14, 8],
-      // Secondary horizontal row below
-      [18, 10],
-      [16, 10],
-      [14, 10],
-      [12, 10],
-      // North flank beside Graveyard gate
-      [18, 4],
-      [18, 3],
-      // Extra fallback slots
-      [17, 8],
-      [15, 8],
-      [13, 8],
-      [17, 10],
-      [15, 10],
-      [13, 10],
-      [18, 7],
-      [16, 7],
-      [14, 7],
-      [17, 4],
-      [15, 4],
-    ];
-
-    for (let i = 0; i < withoutPos.length; i++) {
-      const entry = withoutPos[i];
-      let chosen: [number, number] | null = null;
-      for (const [cc, rr] of autoSlotCandidates) {
-        if (this.isCitadelAutoPortalTileClear(cc, rr, occupied)) {
-          chosen = [cc, rr];
-          break;
-        }
-      }
-      if (!chosen) {
-        outer: for (let r = maxRows - 1; r >= 1; r--) {
-          for (let c = maxCols - 2; c >= 1; c--) {
-            if (this.isCitadelAutoPortalTileClear(c, r, occupied)) {
-              chosen = [c, r];
-              break outer;
-            }
-          }
-        }
-      }
-      if (!chosen) continue;
-      const [c, r] = chosen;
-      occupied.add(cellKey(c, r));
-      const pos = cellToWorldCenter(c, r, cs);
-      placed.push({
-        id: 910000 + i,
-        mapId: entry.id,
-        file: entry.file,
-        name: entry.name || entry.id,
-        c,
-        r,
-        x: pos.x,
-        y: pos.y,
-        isExplicitPos: false,
-      });
     }
 
     this.autoCitadelPortals = placed;
