@@ -1,0 +1,139 @@
+{
+  "name": "graveyard_level_1",
+  "cols": 10,
+  "rows": 10,
+  "tileSize": 48,
+  "objects": [
+    {
+      "col": 0,
+      "row": 0,
+      "id": "player_spawn"
+    },
+    {
+      "col": 2,
+      "row": 0,
+      "id": "portal",
+      "targetMap": "toa_thanh",
+      "targetX": 0,
+      "targetY": 0
+    },
+    {
+      "col": 3,
+      "row": 0,
+      "id": "wall_stone"
+    },
+    {
+      "col": 3,
+      "row": 1,
+      "id": "wall_stone"
+    },
+    {
+      "col": 3,
+      "row": 2,
+      "id": "wall_stone"
+    },
+    {
+      "col": 0,
+      "row": 1,
+      "id": "npc",
+      "npcId": "npc_truong_lang",
+      "npcName": "Trưởng làng",
+      "dialogue": "Xin chào lữ khách! Nghĩa trang phía đông rất nguy hiểm.",
+      "npcAppearance": {
+        "genderAge": "elder",
+        "bodyShape": "potbelly",
+        "heightPercent": 95,
+        "skinColor": "#e5b887",
+        "hairStyle": "side_balding",
+        "hairColor": "#e5e7eb",
+        "beardStyle": "long_elder",
+        "faceStyle": "wrinkles",
+        "outfitStyle": "merchant_noble",
+        "outfitColor": "#1e40af",
+        "outfitAccentColor": "#d97706",
+        "hatStyle": "merchant_cap",
+        "heldItem": "lantern"
+      }
+    },
+    {
+      "col": 3,
+      "row": 3,
+      "id": "wall_stone"
+    },
+    {
+      "col": 3,
+      "row": 4,
+      "id": "wall_stone"
+    },
+    {
+      "col": 3,
+      "row": 5,
+      "id": "wall_stone"
+    },
+    {
+      "col": 3,
+      "row": 6,
+      "id": "wall_stone"
+    },
+    {
+      "col": 5,
+      "row": 7,
+      "id": "wall_stone"
+    },
+    {
+      "col": 5,
+      "row": 6,
+      "id": "wall_stone"
+    },
+    {
+      "col": 6,
+      "row": 6,
+      "id": "wall_stone"
+    },
+    {
+      "col": 6,
+      "row": 5,
+      "id": "wall_stone"
+    },
+    {
+      "col": 4,
+      "row": 6,
+      "id": "wall_stone"
+    },
+    {
+      "col": 2,
+      "row": 2,
+      "id": "tree"
+    },
+    {
+      "col": 1,
+      "row": 3,
+      "id": "tree"
+    },
+    {
+      "col": 1,
+      "row": 4,
+      "id": "tree"
+    },
+    {
+      "col": 2,
+      "row": 3,
+      "id": "tree"
+    },
+    {
+      "col": 2,
+      "row": 4,
+      "id": "tree"
+    },
+    {
+      "col": 2,
+      "row": 5,
+      "id": "tree"
+    },
+    {
+      "col": 1,
+      "row": 5,
+      "id": "tree"
+    }
+  ]
+}
