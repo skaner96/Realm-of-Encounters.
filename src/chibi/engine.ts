@@ -114,6 +114,7 @@ import {
   getSkillIdForBook,
   isSkillBookId,
   loadItemsCatalog,
+  loadPublicMapsIndex,
   parseDropVfxFromVietnameseText,
   parseVfxFromVietnameseDesc,
 } from './itemsCatalog.ts';
@@ -200,6 +201,7 @@ import {
   CUSTOM_MAP_H,
   CUSTOM_MAP_W,
   drawBlankMapFloor2D,
+  drawCoordGridOverlay2D,
   drawCustomPortal2D,
   drawCustomWallOrTree2D,
   drawEditorGridOverlay2D,
@@ -575,6 +577,24 @@ export class ChibiGameEngine {
   > = {};
   private customNpcsByZone: Partial<Record<GameZone, WorldNpc[]>> = {};
   private customPortalCooldown = 0;
+  private autoCitadelPortals: {
+    id: number;
+    mapId: string;
+    file: string;
+    name: string;
+    c: number;
+    r: number;
+    x: number;
+    y: number;
+    isExplicitPos: boolean;
+  }[] = [];
+  private lastEnteredCitadelPortal: {
+    file: string;
+    citadelX: number;
+    citadelY: number;
+    name: string;
+  } | null = null;
+  private showCoordGrid = false;
   private viewMode: CameraViewMode = 'topdown';
   private fpYaw = 0;
   private fpPitchOffset = 0;
@@ -925,6 +945,7 @@ export class ChibiGameEngine {
     void loadItemsCatalog().then(() => {
       this.emitHud();
     });
+    void this.refreshAutoCitadelPortals();
   }
 
   private initCapeRibbons() {
@@ -4041,6 +4062,17 @@ export class ChibiGameEngine {
             this.player.y = 104;
             this.player.facing = 1;
             this.player.aimAngle = Math.PI / 2;
+          } else if (prevZone === 'custom' && this.lastEnteredCitadelPortal) {
+            const ret = this.lastEnteredCitadelPortal;
+            const dx = CITADEL_W * 0.5 - ret.citadelX;
+            const dy = CITADEL_H * 0.5 - ret.citadelY;
+            const len = Math.hypot(dx, dy) || 1;
+            const spawnDist = 74;
+            this.player.x = this.clampWorldX(ret.citadelX + (dx / len) * spawnDist);
+            this.player.y = this.clampWorldY(ret.citadelY + (dy / len) * spawnDist);
+            this.resolveCircleObstacles(this.player);
+            this.player.facing = dx >= 0 ? 1 : -1;
+            this.player.aimAngle = Math.atan2(dy, dx);
           } else {
             this.player.x = CITADEL_W - 132;
             this.player.y = CITADEL_GATE_Y;
@@ -4117,11 +4149,23 @@ export class ChibiGameEngine {
         }
 
         // Apply explicit portal targetX / targetY if provided
-        if (portalCoord && typeof portalCoord.x === 'number' && typeof portalCoord.y === 'number') {
+        // Ignore default Map Maker (0, 0) when returning to the exact Citadel portal exited earlier
+        const isDefaultZeroReturn =
+          dest === 'citadel' &&
+          prevZone === 'custom' &&
+          Boolean(this.lastEnteredCitadelPortal) &&
+          portalCoord?.x === 0 &&
+          portalCoord?.y === 0;
+        if (
+          !isDefaultZeroReturn &&
+          portalCoord &&
+          typeof portalCoord.x === 'number' &&
+          typeof portalCoord.y === 'number'
+        ) {
           this.applyPortalArrivalCoords(portalCoord.x, portalCoord.y, dest);
         }
 
-        this.customPortalCooldown = 1.6;
+        this.customPortalCooldown = dest === 'citadel' && prevZone === 'custom' ? 1.9 : 1.6;
         // Always sync both 2D and 1P camera immediately to spawn point & inward direction
         this.updateMinZoom();
         this.camX = this.player.x;
@@ -4382,6 +4426,24 @@ export class ChibiGameEngine {
           }
         }
       }
+      // Auto-generated portals in Citadel loaded from /maps/index.json
+      if (this.zone === 'citadel' && this.autoCitadelPortals.length > 0) {
+        const triggerDist = 38;
+        for (const pt of this.autoCitadelPortals) {
+          const d = Math.hypot(this.player.x - pt.x, this.player.y - pt.y);
+          if (d < triggerDist) {
+            this.customPortalCooldown = 2.0;
+            this.lastEnteredCitadelPortal = {
+              file: pt.file,
+              citadelX: pt.x,
+              citadelY: pt.y,
+              name: pt.name,
+            };
+            void this.teleportViaPortalToPublicMap(pt.file);
+            return;
+          }
+        }
+      }
     }
   }
 
@@ -4425,6 +4487,9 @@ export class ChibiGameEngine {
           15
         );
       } else {
+        if (this.lastEnteredCitadelPortal?.file === file) {
+          this.lastEnteredCitadelPortal = null;
+        }
         this.spawnFloatingText(
           this.player.x,
           this.player.y - 72,
@@ -8546,6 +8611,10 @@ export class ChibiGameEngine {
       editorActive: this.editorActive,
       editorMode: this.zone === 'custom' ? 'blank' : 'overlay',
       editorItemCount: this.customMapsByZone[this.zone]?.size ?? 0,
+      showCoordGrid: this.showCoordGrid,
+      playerTileX: Math.max(0, Math.floor(this.player.x / this.getActiveCellSize())),
+      playerTileY: Math.max(0, Math.floor(this.player.y / this.getActiveCellSize())),
+      activeCellSize: this.getActiveCellSize(),
       cameraFreePan: this.cameraFreePan,
       forgeResources: {
         ...this.forgeResources,
@@ -8887,6 +8956,12 @@ export class ChibiGameEngine {
       if (!this.isInCullRect(pt.x, pt.y, 120)) continue;
       drawCustomPortal2D(ctx, pt.x, pt.y, pt.to, this.elapsed, pt.label);
     }
+    if (this.zone === 'citadel' && this.autoCitadelPortals.length > 0) {
+      for (const pt of this.autoCitadelPortals) {
+        if (!this.isInCullRect(pt.x, pt.y, 140)) continue;
+        drawCustomPortal2D(ctx, pt.x, pt.y, 'custom', this.elapsed, pt.name);
+      }
+    }
     if (this.editorActive) {
       drawEditorGridOverlay2D(
         ctx,
@@ -8900,6 +8975,23 @@ export class ChibiGameEngine {
         this.editorHoverCell,
         this.editorBrush,
         this.getActiveCellSize()
+      );
+    } else if (this.showCoordGrid) {
+      const activeCs = this.getActiveCellSize();
+      drawCoordGridOverlay2D(
+        ctx,
+        this.getWorldW(),
+        this.getWorldH(),
+        viewLeft - 16,
+        viewTop - 16,
+        viewRight + 16,
+        viewBottom + 16,
+        activeCs,
+        {
+          c: Math.max(0, Math.floor(this.player.x / activeCs)),
+          r: Math.max(0, Math.floor(this.player.y / activeCs)),
+        },
+        this.zoom
       );
     }
     if (this.skillDragTarget) {
@@ -9145,8 +9237,18 @@ export class ChibiGameEngine {
       if (npc.dialogueShowTimer > 0 && npc.dialogues.length > 0) {
         const line = npc.dialogues[npc.dialogueIndex % npc.dialogues.length];
         const alpha = Math.min(1, npc.dialogueShowTimer * 1.8);
-        const bubbleY =
-          npc.kind === 'gate_guard'
+        const bubbleY = npc.customAppearance
+          ? Math.round(
+              (npc.customAppearance.bodyBuild === 'child' ? 74 : npc.customAppearance.bodyBuild === 'slim' ? 92 : 88) *
+                (npc.scale ?? 1) +
+                (npc.customAppearance.accessory === 'hat' ||
+                npc.customAppearance.accessory === 'conical_hat' ||
+                npc.customAppearance.accessory === 'crown' ||
+                npc.customAppearance.accessories?.some((a) => a === 'hat' || a === 'conical_hat' || a === 'crown')
+                  ? 14
+                  : 0)
+            )
+          : npc.kind === 'gate_guard'
             ? 94
             : npc.kind === 'patrol_soldier'
               ? 94
@@ -9702,18 +9804,110 @@ export class ChibiGameEngine {
 
   private drawWorldNpc2D(ctx: CanvasRenderingContext2D, npc: WorldNpc) {
     // Ground contact shadow
+    const customBuild = npc.customAppearance?.bodyBuild;
+    const shadowScale = npc.customAppearance ? npc.scale ?? 1.0 : 1.0;
+    const shadowRx = npc.customAppearance
+      ? (customBuild === 'fat'
+          ? 27
+          : customBuild === 'belly'
+            ? 24
+            : customBuild === 'chubby' || customBuild === 'athletic'
+              ? 22
+              : customBuild === 'slim'
+                ? 16
+                : customBuild === 'child'
+                  ? 14
+                  : 19) * shadowScale
+      : npc.kind === 'gate_guard' || npc.kind === 'patrol_soldier'
+        ? 22
+        : npc.archetype === 'child'
+          ? 14
+          : 18;
+    const shadowRy = npc.customAppearance
+      ? (customBuild === 'fat' || customBuild === 'belly' ? 10 : customBuild === 'child' ? 6 : 8) *
+        shadowScale
+      : npc.archetype === 'child'
+        ? 6
+        : 8;
+
     ctx.fillStyle = 'rgba(10, 12, 18, 0.48)';
     ctx.beginPath();
-    ctx.ellipse(
-      npc.x,
-      npc.y + 4,
-      npc.kind === 'gate_guard' || npc.kind === 'patrol_soldier' ? 22 : (npc.archetype === 'child' ? 14 : 18),
-      npc.archetype === 'child' ? 6 : 8,
-      0,
-      0,
-      Math.PI * 2
-    );
+    ctx.ellipse(npc.x, npc.y + 4, shadowRx, shadowRy, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    if (npc.customAppearance) {
+      const appRaw = npc.customAppearance;
+      const gender: CharacterGender = npc.customGender ?? appRaw.gender ?? 'male';
+      const baseApp = gender === 'female' ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE;
+      const resolvedApp: CharacterAppearance = {
+        hairStyle: appRaw.hairStyle ?? baseApp.hairStyle,
+        hairColor: appRaw.hairColor ?? baseApp.hairColor,
+        faceStyle: appRaw.faceStyle ?? baseApp.faceStyle,
+        outfitStyle: appRaw.outfitStyle ?? baseApp.outfitStyle,
+        outfitColor: appRaw.outfitColor ?? baseApp.outfitColor,
+      };
+      const emptyGear: Record<EquipSlotKey, EquipmentItem | null> = {
+        leftHand: null,
+        rightHand: null,
+        armor: null,
+        helmet: null,
+        cape: null,
+        ring: null,
+      };
+      const s = (npc.scale ?? 1.0) * 0.88;
+      const moving = Math.hypot(npc.vx, npc.vy) > 6;
+      const breatheOffset = Math.sin(this.elapsed * 2.8 + npc.id) * 1.1;
+
+      ctx.save();
+      ctx.translate(npc.x, npc.y + breatheOffset);
+      ctx.scale(npc.facing * s, s);
+      drawLayeredHero({
+        ctx,
+        equipped: emptyGear,
+        pose: moving ? 'run' : 'idle',
+        walkPhase: npc.walkPhase,
+        elapsed: this.elapsed + (npc.id % 19) * 0.31,
+        attackProg: 0,
+        activeAttackStep: 0,
+        castTimer: 0,
+        castColor: '',
+        gender,
+        appearance: resolvedApp,
+        bodyBuild: appRaw.bodyBuild,
+        accessory: appRaw.accessory,
+        accessories: appRaw.accessories,
+        bald: appRaw.bald,
+        skinColor: appRaw.skinColor,
+        accentColor: appRaw.accentColor,
+        isNpc: true,
+      });
+      ctx.restore();
+
+      const hasTallHeadwear =
+        appRaw.accessory === 'hat' ||
+        appRaw.accessory === 'conical_hat' ||
+        appRaw.accessory === 'crown' ||
+        Boolean(appRaw.accessories?.some((a) => a === 'hat' || a === 'conical_hat' || a === 'crown'));
+      const buildTopY =
+        customBuild === 'child'
+          ? 70
+          : customBuild === 'elder'
+            ? 80
+            : customBuild === 'slim'
+              ? 88
+              : 84;
+      const nameY = npc.y - Math.round((buildTopY + (hasTallHeadwear ? 12 : 0)) * (npc.scale ?? 1.0));
+      ctx.save();
+      ctx.font = '700 10.5px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(9, 13, 20, 0.94)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(npc.name, npc.x, nameY);
+      ctx.fillStyle = gender === 'female' ? '#fbcfe8' : '#fde68a';
+      ctx.fillText(npc.name, npc.x, nameY);
+      ctx.restore();
+      return;
+    }
 
     if (npc.kind === 'gate_guard') {
       // Subtle steel guard aura ring at feet
@@ -11502,6 +11696,36 @@ export class ChibiGameEngine {
           if (item.name && item.name.trim()) {
             npc.name = item.name.trim();
           }
+          if (item.dialogues && item.dialogues.length > 0) {
+            npc.dialogues = [...item.dialogues];
+          }
+          if (item.npcAppearance) {
+            const app = item.npcAppearance;
+            npc.customAppearance = app;
+            npc.customGender = app.gender ?? 'male';
+            if (app.outfitColor) npc.primaryColor = app.outfitColor;
+            if (app.accentColor) npc.accentColor = app.accentColor;
+            if (typeof app.scale === 'number' && Number.isFinite(app.scale)) {
+              npc.scale = app.scale;
+            }
+            if (app.bodyBuild === 'fat' || app.bodyBuild === 'belly') {
+              npc.archetype = 'fat';
+              npc.radius = app.bodyBuild === 'fat' ? 22 : 20;
+            } else if (app.bodyBuild === 'chubby') {
+              npc.archetype = 'fat';
+              npc.radius = 19;
+            } else if (app.bodyBuild === 'slim') {
+              npc.archetype = 'thin';
+              npc.radius = 15;
+            } else if (app.bodyBuild === 'elder') {
+              npc.archetype = 'elder';
+            } else if (app.bodyBuild === 'child') {
+              npc.archetype = 'child';
+              npc.radius = 14;
+            } else if (app.gender === 'female') {
+              npc.archetype = 'woman';
+            }
+          }
           npcList.push(npc);
         }
       }
@@ -11804,6 +12028,190 @@ export class ChibiGameEngine {
     if (!raw) {
       return { ok: false, message: `Không thể tải bản đồ "${file}".`, itemCount: 0 };
     }
+    const matchingPortal = this.autoCitadelPortals.find(
+      (pt) => pt.file.toLowerCase() === file.replace(/^\/+/, '').toLowerCase()
+    );
+    if (matchingPortal && !this.lastEnteredCitadelPortal) {
+      this.lastEnteredCitadelPortal = {
+        file: matchingPortal.file,
+        citadelX: matchingPortal.x,
+        citadelY: matchingPortal.y,
+        name: matchingPortal.name,
+      };
+    }
     return this.importEditorMapJson(raw);
+  }
+
+  public toggleCoordGrid() {
+    this.showCoordGrid = !this.showCoordGrid;
+    this.emitHud();
+  }
+
+  public setCoordGrid(enabled: boolean) {
+    if (this.showCoordGrid === enabled) return;
+    this.showCoordGrid = enabled;
+    this.emitHud();
+  }
+
+  private isCitadelAutoPortalTileClear(c: number, r: number, occupied: Set<string>): boolean {
+    const cs = EDITOR_CELL_SIZE;
+    const maxCols = Math.floor(CITADEL_W / cs);
+    const maxRows = Math.floor(CITADEL_H / cs);
+    if (c < 1 || c > maxCols - 2 || r < 1 || r > maxRows - 1) return false;
+    if (occupied.has(cellKey(c, r))) return false;
+    const pos = cellToWorldCenter(c, r, cs);
+    // Keep away from East Graveyard gate corridor & return spawn
+    if (pos.x > CITADEL_W - 180 && Math.abs(pos.y - CITADEL_GATE_Y) < 110) return false;
+    // Keep clear of Goddess Statue
+    if (Math.hypot(pos.x - GODDESS_STATUE_X, pos.y - GODDESS_STATUE_Y) < GODDESS_STATUE_RADIUS + 46) {
+      return false;
+    }
+    // Keep clear of Blacksmith building & door trigger
+    if (
+      pos.x > BLACKSMITH_X - BLACKSMITH_HALF_W - 38 &&
+      pos.x < BLACKSMITH_X + BLACKSMITH_HALF_W + 38 &&
+      pos.y > BLACKSMITH_Y - BLACKSMITH_HALF_H - 36 &&
+      pos.y < BLACKSMITH_DOOR_Y + 62
+    ) {
+      return false;
+    }
+    // Keep clear of Farm & Smithy gates
+    if (Math.hypot(pos.x - FARM_GATE_CITADEL_X, pos.y - FARM_GATE_CITADEL_Y) < 110) return false;
+    if (Math.hypot(pos.x - SMITHY_GATE_CITADEL_X, pos.y - SMITHY_GATE_CITADEL_Y) < 110) return false;
+    // Keep clear of static props
+    for (const prop of CITADEL_PROPS) {
+      if (Math.hypot(pos.x - prop.x, pos.y - prop.y) < prop.radius + 42) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  public async refreshAutoCitadelPortals(forceReload = false): Promise<void> {
+    const entries = await loadPublicMapsIndex(forceReload);
+    if (!entries || entries.length === 0) return;
+
+    const cs = EDITOR_CELL_SIZE;
+    const maxCols = Math.floor(CITADEL_W / cs);
+    const maxRows = Math.floor(CITADEL_H / cs);
+    const occupied = new Set<string>();
+    const placed: typeof this.autoCitadelPortals = [];
+
+    // Reserve any user-placed Map Editor portals in Citadel so auto portals never collide
+    const citadelCustom = this.customMapsByZone.citadel;
+    if (citadelCustom) {
+      for (const item of citadelCustom.values()) {
+        if (item.t === 'portal') occupied.add(cellKey(item.c, item.r));
+      }
+    }
+
+    // 1. Place entries that declare explicit portal_pos first
+    const withoutPos: typeof entries = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entry.portal_pos) {
+        let c = Math.max(0, Math.min(maxCols - 1, Math.round(entry.portal_pos.x)));
+        let r = Math.max(0, Math.min(maxRows - 1, Math.round(entry.portal_pos.y)));
+        if (occupied.has(cellKey(c, r))) {
+          // Gently nudge to nearest free neighbor if two entries share the same portal_pos
+          let found = false;
+          for (let rad = 1; rad <= 4 && !found; rad++) {
+            for (let dr = -rad; dr <= rad && !found; dr++) {
+              for (let dc = -rad; dc <= rad && !found; dc++) {
+                const nc = c + dc;
+                const nr = r + dr;
+                if (this.isCitadelAutoPortalTileClear(nc, nr, occupied)) {
+                  c = nc;
+                  r = nr;
+                  found = true;
+                }
+              }
+            }
+          }
+        }
+        occupied.add(cellKey(c, r));
+        const pos = cellToWorldCenter(c, r, cs);
+        placed.push({
+          id: 900000 + i,
+          mapId: entry.id,
+          file: entry.file,
+          name: entry.name || entry.id,
+          c,
+          r,
+          x: pos.x,
+          y: pos.y,
+          isExplicitPos: true,
+        });
+      } else {
+        withoutPos.push(entry);
+      }
+    }
+
+    // 2. Auto-arrange entries without portal_pos in clean spaced rows beside the Graveyard gate area
+    const autoSlotCandidates: [number, number][] = [
+      // Primary horizontal row south of East Graveyard gate road (2-tile spacing so labels never overlap)
+      [18, 8],
+      [16, 8],
+      [14, 8],
+      // Secondary horizontal row below
+      [18, 10],
+      [16, 10],
+      [14, 10],
+      [12, 10],
+      // North flank beside Graveyard gate
+      [18, 4],
+      [18, 3],
+      // Extra fallback slots
+      [17, 8],
+      [15, 8],
+      [13, 8],
+      [17, 10],
+      [15, 10],
+      [13, 10],
+      [18, 7],
+      [16, 7],
+      [14, 7],
+      [17, 4],
+      [15, 4],
+    ];
+
+    for (let i = 0; i < withoutPos.length; i++) {
+      const entry = withoutPos[i];
+      let chosen: [number, number] | null = null;
+      for (const [cc, rr] of autoSlotCandidates) {
+        if (this.isCitadelAutoPortalTileClear(cc, rr, occupied)) {
+          chosen = [cc, rr];
+          break;
+        }
+      }
+      if (!chosen) {
+        outer: for (let r = maxRows - 1; r >= 1; r--) {
+          for (let c = maxCols - 2; c >= 1; c--) {
+            if (this.isCitadelAutoPortalTileClear(c, r, occupied)) {
+              chosen = [c, r];
+              break outer;
+            }
+          }
+        }
+      }
+      if (!chosen) continue;
+      const [c, r] = chosen;
+      occupied.add(cellKey(c, r));
+      const pos = cellToWorldCenter(c, r, cs);
+      placed.push({
+        id: 910000 + i,
+        mapId: entry.id,
+        file: entry.file,
+        name: entry.name || entry.id,
+        c,
+        r,
+        x: pos.x,
+        y: pos.y,
+        isExplicitPos: false,
+      });
+    }
+
+    this.autoCitadelPortals = placed;
+    this.emitHud();
   }
 }

@@ -1,12 +1,19 @@
 import { drawGraveProp2D } from './graveyardRenderer.ts';
 import type {
+  CharacterGender,
   EditorBrush,
   EditorCategory,
   EditorMapJson,
   EditorMode,
   EditorPlacedItem,
+  FaceStyleId,
   GameZone,
   GraveProp,
+  HairStyleId,
+  NpcAccessoryId,
+  NpcBodyBuildId,
+  NpcCustomAppearance,
+  OutfitStyleId,
   WorldNpc,
 } from './types.ts';
 
@@ -554,20 +561,110 @@ export function drawCustomPortal2D(
   ctx.ellipse(0, -10, 15, 21, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Destination tag
-  const label = `→ ${targetLabel ?? getZoneDisplayName(targetZone)}`;
-  ctx.font = '700 11px "Be Vietnam Pro", system-ui, sans-serif';
+  // Destination tag (clamp overly long names so neighboring portals stay readable)
+  const rawLabel = targetLabel ?? getZoneDisplayName(targetZone);
+  const fullLabel = `→ ${rawLabel}`;
+  ctx.font = '700 10.5px "Be Vietnam Pro", system-ui, sans-serif';
   ctx.textAlign = 'center';
+  const maxTextW = 138;
+  let label = fullLabel;
+  if (ctx.measureText(label).width > maxTextW) {
+    let trimmed = rawLabel;
+    while (trimmed.length > 4 && ctx.measureText(`→ ${trimmed}…`).width > maxTextW) {
+      trimmed = trimmed.slice(0, -1).trimEnd();
+    }
+    label = `→ ${trimmed}…`;
+  }
   const tw = ctx.measureText(label).width + 14;
-  ctx.fillStyle = 'rgba(10, 16, 24, 0.86)';
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+  ctx.fillStyle = 'rgba(10, 16, 24, 0.88)';
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.58)';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.roundRect(-tw / 2, -62, tw, 18, 5);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#cffafe';
-  ctx.fillText(label, 0, -49);
+  ctx.fillText(label, 0, -49.5);
+
+  ctx.restore();
+}
+
+export function drawCoordGridOverlay2D(
+  ctx: CanvasRenderingContext2D,
+  worldW: number,
+  worldH: number,
+  viewLeft: number,
+  viewTop: number,
+  viewRight: number,
+  viewBottom: number,
+  cellSize: number,
+  playerTile: { c: number; r: number },
+  zoom = 1
+) {
+  const cs = Math.max(16, cellSize);
+  const maxCols = Math.ceil(worldW / cs);
+  const maxRows = Math.ceil(worldH / cs);
+
+  const startC = Math.max(0, Math.floor(viewLeft / cs));
+  const endC = Math.min(maxCols, Math.ceil(viewRight / cs));
+  const startR = Math.max(0, Math.floor(viewTop / cs));
+  const endR = Math.min(maxRows, Math.ceil(viewBottom / cs));
+
+  ctx.save();
+  // Faint grid lines strictly inside the visible viewport
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.16)';
+  ctx.lineWidth = Math.max(0.8, 1 / Math.max(0.4, zoom));
+  ctx.beginPath();
+  for (let c = startC; c <= endC; c++) {
+    const x = Math.min(worldW, c * cs);
+    ctx.moveTo(x, Math.max(0, startR * cs));
+    ctx.lineTo(x, Math.min(worldH, endR * cs));
+  }
+  for (let r = startR; r <= endR; r++) {
+    const y = Math.min(worldH, r * cs);
+    ctx.moveTo(Math.max(0, startC * cs), y);
+    ctx.lineTo(Math.min(worldW, endC * cs), y);
+  }
+  ctx.stroke();
+
+  // Faint (x, y) coordinates on each visible tile (skip when zoomed out too small to read)
+  const screenCellPx = cs * Math.max(0.25, zoom);
+  const drawLabels = screenCellPx >= 30;
+  if (drawLabels) {
+    const fontPx = Math.max(10, Math.min(13, Math.round(cs * 0.155)));
+    ctx.font = `600 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const maxLabelC = Math.min(maxCols - 1, endC);
+    const maxLabelR = Math.min(maxRows - 1, endR);
+    for (let r = startR; r <= maxLabelR; r++) {
+      const cy = r * cs + cs * 0.5;
+      if (cy > worldH - 6) continue;
+      for (let c = startC; c <= maxLabelC; c++) {
+        const cx = c * cs + cs * 0.5;
+        if (cx > worldW - 6) continue;
+        const isPlayerCell = c === playerTile.c && r === playerTile.r;
+        const label = `${c},${r}`;
+        ctx.fillStyle = isPlayerCell
+          ? 'rgba(103, 232, 249, 0.96)'
+          : 'rgba(226, 232, 240, 0.38)';
+        ctx.fillText(label, cx, cy);
+      }
+    }
+  }
+
+  // Highlight tile under the player's feet
+  const px = playerTile.c * cs;
+  const py = playerTile.r * cs;
+  if (px < worldW && py < worldH && playerTile.c >= 0 && playerTile.r >= 0) {
+    const pw = Math.min(cs, worldW - px);
+    const ph = Math.min(cs, worldH - py);
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.12)';
+    ctx.fillRect(px + 1, py + 1, Math.max(0, pw - 2), Math.max(0, ph - 2));
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.8)';
+    ctx.lineWidth = Math.max(1.8, 2.2 / Math.max(0.5, zoom));
+    ctx.strokeRect(px + 1.5, py + 1.5, Math.max(0, pw - 3), Math.max(0, ph - 3));
+  }
 
   ctx.restore();
 }
@@ -672,6 +769,14 @@ export function serializeEditorMapJson(
       if (it.t === 'monster' && Array.isArray(it.drops) && it.drops.length > 0) {
         compact.drops = it.drops;
       }
+      if (it.t === 'npc') {
+        if (Array.isArray(it.dialogues) && it.dialogues.length > 0) {
+          compact.dialogues = it.dialogues;
+        }
+        if (it.npcAppearance) {
+          compact.npcAppearance = it.npcAppearance;
+        }
+      }
       items.push(compact);
     }
   }
@@ -757,6 +862,388 @@ function parseDropsArray(rawDrops: unknown): { itemId: string; chance: number }[
   return valid.length > 0 ? valid : undefined;
 }
 
+const NPC_COLOR_ALIASES: Record<string, string> = {
+  den: '#1f1726',
+  black: '#1f1726',
+  den_tuyen: '#1f1726',
+  trang: '#f8fafc',
+  white: '#f8fafc',
+  bac: '#cbd5e1',
+  silver: '#cbd5e1',
+  xam: '#64748b',
+  gray: '#64748b',
+  grey: '#64748b',
+  do: '#dc2626',
+  red: '#dc2626',
+  huyet_sac: '#b91c1c',
+  do_tham: '#e11d48',
+  vang: '#eab308',
+  yellow: '#eab308',
+  gold: '#f59e0b',
+  vang_kim: '#f59e0b',
+  cam: '#ea580c',
+  orange: '#ea580c',
+  nau: '#78350f',
+  brown: '#78350f',
+  xanh: '#2563eb',
+  blue: '#2563eb',
+  xanh_duong: '#2563eb',
+  lam: '#2563eb',
+  xanh_la: '#16a34a',
+  green: '#16a34a',
+  luc: '#059669',
+  xanh_ngoc: '#0d9488',
+  cyan: '#06b6d4',
+  tim: '#7c3aed',
+  purple: '#7c3aed',
+  hong: '#ec4899',
+  pink: '#ec4899',
+  da_sang: '#fcedea',
+  da_ngam: '#d1a384',
+  da_nau: '#b07d56',
+};
+
+function parseNpcColor(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 40) return undefined;
+  if (/^(?:data:|blob:|javascript:)/i.test(trimmed)) return undefined;
+  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^(?:rgb|hsl)a?\([\d\s.,%+-]+\)$/i.test(trimmed)) {
+    return trimmed;
+  }
+  const slug = normalizeMapSlug(trimmed);
+  return NPC_COLOR_ALIASES[slug];
+}
+
+function parseNpcGender(raw: unknown): CharacterGender | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = normalizeMapSlug(raw);
+  if (!s) return undefined;
+  if (s === 'female' || s === 'nu' || s === 'woman' || s === 'girl' || s === 'f' || s === 'co' || s === 'chi' || s === 'ba') {
+    return 'female';
+  }
+  if (s === 'male' || s === 'nam' || s === 'man' || s === 'boy' || s === 'm' || s === 'anh' || s === 'chu' || s === 'ong') {
+    return 'male';
+  }
+  return undefined;
+}
+
+function parseNpcHairStyle(raw: unknown): { hairStyle?: HairStyleId; bald?: boolean } {
+  if (typeof raw !== 'string') return {};
+  const s = normalizeMapSlug(raw);
+  if (!s) return {};
+  if (s === 'bald' || s === 'troc' || s === 'hoi' || s === 'dau_troc' || s === 'none' || s === 'khong') {
+    return { bald: true };
+  }
+  if (s.includes('ponytail') || s.includes('duoi_ngua') || s.includes('buoc')) return { hairStyle: 'ponytail' };
+  if (s.includes('long') || s.includes('toc_dai') || s === 'dai') return { hairStyle: 'long' };
+  if (s.includes('spiky') || s.includes('gai') || s.includes('nhon')) return { hairStyle: 'spiky' };
+  if (s.includes('bun') || s.includes('bui') || s.includes('topknot')) return { hairStyle: 'bun' };
+  if (s.includes('classic') || s.includes('short') || s.includes('co_dien') || s.includes('ngan') || s === 'default') {
+    return { hairStyle: 'classic' };
+  }
+  return {};
+}
+
+function parseNpcFaceStyle(raw: unknown): FaceStyleId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = normalizeMapSlug(raw);
+  if (!s) return undefined;
+  if (s.includes('calm') || s.includes('diem_tinh') || s.includes('hien') || s.includes('smile') || s.includes('cuoi') || s.includes('happy') || s.includes('vui') || s.includes('gentle') || s.includes('kind')) {
+    return 'calm';
+  }
+  if (s.includes('sharp') || s.includes('sac_sao') || s.includes('cool') || s.includes('ngau') || s.includes('smirk') || s.includes('sly')) {
+    return 'sharp';
+  }
+  if (s.includes('mystic') || s.includes('than_bi') || s.includes('bi_an') || s.includes('wise') || s.includes('thong_thai')) {
+    return 'mystic';
+  }
+  if (s.includes('fierce') || s.includes('dung_manh') || s.includes('angry') || s.includes('gian') || s.includes('du') || s.includes('scar') || s.includes('seo') || s.includes('tough')) {
+    return 'fierce';
+  }
+  if (s.includes('resolute') || s.includes('quyet_tam') || s.includes('serious') || s.includes('nghiem') || s.includes('normal') || s.includes('binh_thuong')) {
+    return 'resolute';
+  }
+  return undefined;
+}
+
+function parseNpcOutfitStyle(raw: unknown): OutfitStyleId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = normalizeMapSlug(raw);
+  if (!s) return undefined;
+  if (s.includes('noble') || s.includes('quy_toc') || s.includes('le_phuc') || s.includes('royal') || s.includes('merchant') || s.includes('thuong_nhan') || s.includes('vest') || s.includes('suit')) {
+    return 'noble';
+  }
+  if (s.includes('ronin') || s.includes('vo_phuc') || s.includes('martial') || s.includes('samurai') || s.includes('vo_si') || s.includes('dai_that')) {
+    return 'ronin';
+  }
+  if (s.includes('hunter') || s.includes('tho_san') || s.includes('leather') || s.includes('giap_da') || s.includes('blacksmith') || s.includes('tho_ren') || s.includes('ranger')) {
+    return 'hunter';
+  }
+  if (s.includes('wanderer') || s.includes('lu_khach') || s.includes('traveler') || s.includes('vat_cheo') || s.includes('robe') || s.includes('ao_dai') || s.includes('farmer') || s.includes('nong_dan') || s.includes('scholar') || s.includes('hoc_gia')) {
+    return 'wanderer';
+  }
+  if (s.includes('novice') || s.includes('tan_thu') || s.includes('tunic') || s.includes('casual') || s.includes('villager') || s.includes('dan_lang') || s.includes('ao_thun') || s.includes('shirt') || s.includes('plain')) {
+    return 'novice';
+  }
+  return undefined;
+}
+
+function parseNpcBodyBuild(raw: unknown): NpcBodyBuildId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = normalizeMapSlug(raw);
+  if (!s) return undefined;
+  if (s.includes('belly') || s.includes('potbelly') || s.includes('beo_bung') || s.includes('bung_bia') || s.includes('bung_bu') || s.includes('bung_to') || s.includes('bung_beo')) {
+    return 'belly';
+  }
+  if (s.includes('chubby') || s.includes('plump') || s.includes('mum_mim') || s.includes('hoi_beo') || s.includes('hoi_map') || s.includes('round') || s.includes('tron')) {
+    return 'chubby';
+  }
+  if (s.includes('fat') || s.includes('obese') || s.includes('heavy') || s.includes('map') || s.includes('beo') || s.includes('to_beo')) {
+    return 'fat';
+  }
+  if (s.includes('slim') || s.includes('thin') || s.includes('skinny') || s.includes('slender') || s.includes('gay') || s.includes('manh') || s === 'om') {
+    return 'slim';
+  }
+  if (s.includes('athletic') || s.includes('muscular') || s.includes('buff') || s.includes('vam_vo') || s.includes('co_bap') || s.includes('luc_luong') || s.includes('strong')) {
+    return 'athletic';
+  }
+  if (/(?:^|_)(?:elder|old|gia|lao|cu_gia)(?:$|_)/.test(s)) {
+    return 'elder';
+  }
+  if (s.includes('child') || s.includes('kid') || s.includes('tre_em') || s.includes('tre_con') || s === 'be' || s === 'nho') {
+    return 'child';
+  }
+  if (s.includes('normal') || s.includes('medium') || s.includes('average') || s.includes('binh_thuong') || s.includes('can_doi') || s.includes('tieu_chuan')) {
+    return 'normal';
+  }
+  return undefined;
+}
+
+function parseNpcAccessoryToken(raw: unknown): NpcAccessoryId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = normalizeMapSlug(raw);
+  if (!s || s === 'none' || s === 'khong') return undefined;
+  if (s.includes('mustache') || s.includes('ria_mep') || /(?:^|_)ria(?:$|_)/.test(s)) return 'mustache';
+  if (s.includes('beard') || s.includes('rau_quai') || s.includes('rau_cam') || /(?:^|_)rau(?:$|_)/.test(s)) return 'beard';
+  if (s.includes('cape') || s.includes('cloak') || s.includes('ao_choang')) return 'cape';
+  if (s.includes('conical') || s.includes('non_la') || s.includes('straw_hat') || s.includes('mu_la')) return 'conical_hat';
+  if (s.includes('headband') || s.includes('bang_do')) return 'headband';
+  if (s.includes('crown') || s.includes('vuong_mien')) return 'crown';
+  if (s.includes('ribbon') || s.includes('bow') || /(?:^|_)(?:no|no_toc)(?:$|_)/.test(s)) return 'ribbon';
+  if (s.includes('glass') || s.includes('spectacle') || /(?:^|_)(?:kinh|mat_kinh|kinh_ram)(?:$|_)/.test(s)) return 'glasses';
+  if (s.includes('scarf') || s.includes('khan')) return 'scarf';
+  if (s.includes('apron') || s.includes('tap_de')) return 'apron';
+  if (s.includes('backpack') || s.includes('balo') || s.includes('tui_hanh_trang') || /(?:^|_)(?:bag|tui)(?:$|_)/.test(s)) return 'backpack';
+  if (s.includes('staff') || s.includes('cane') || s.includes('truong') || /(?:^|_)gay(?:$|_)/.test(s)) return 'staff';
+  if (/(?:^|_)(?:hat|mu|non|cap)(?:$|_)/.test(s) || s.includes('mu_') || s.includes('non_') || s.includes('_hat')) return 'hat';
+  return undefined;
+}
+
+function parseNpcDialogues(rawObj: Record<string, unknown>): string[] | undefined {
+  const candidates = [
+    rawObj.dialogues,
+    rawObj.dialogue,
+    rawObj.cauThoai,
+    rawObj.loiThoai,
+    rawObj.speech,
+    rawObj.text,
+  ];
+  for (const val of candidates) {
+    if (Array.isArray(val)) {
+      const lines = val
+        .filter((v): v is string => typeof v === 'string')
+        .map((s) => s.trim().slice(0, 240))
+        .filter((s) => s.length > 0)
+        .slice(0, 12);
+      if (lines.length > 0) return lines;
+    } else if (typeof val === 'string' && val.trim().length > 0) {
+      const lines = val
+        .split(/\r?\n|\|/)
+        .map((s) => s.trim().slice(0, 240))
+        .filter((s) => s.length > 0)
+        .slice(0, 12);
+      if (lines.length > 0) return lines;
+    }
+  }
+  return undefined;
+}
+
+function parseNpcAppearance(rawObj: Record<string, unknown>): NpcCustomAppearance | undefined {
+  const nestedCandidates = [
+    rawObj.npcAppearance,
+    rawObj.appearance,
+    rawObj.customAppearance,
+    rawObj.look,
+    rawObj.style,
+  ];
+  const merged: Record<string, unknown> = { ...rawObj };
+  for (const n of nestedCandidates) {
+    if (n && typeof n === 'object' && !Array.isArray(n)) {
+      Object.assign(merged, n as Record<string, unknown>);
+    }
+  }
+
+  const out: NpcCustomAppearance = {};
+  let hasAny = false;
+
+  const gender = parseNpcGender(merged.gender ?? merged.sex ?? merged.gioiTinh ?? merged.gioi_tinh);
+  if (gender) {
+    out.gender = gender;
+    hasAny = true;
+  }
+
+  const hairInfo = parseNpcHairStyle(
+    merged.hairStyle ?? merged.hair_style ?? merged.hair ?? merged.kieuToc ?? merged.kieu_toc
+  );
+  if (hairInfo.bald) {
+    out.bald = true;
+    hasAny = true;
+  } else if (hairInfo.hairStyle) {
+    out.hairStyle = hairInfo.hairStyle;
+    hasAny = true;
+  }
+  if (merged.bald === true) {
+    out.bald = true;
+    hasAny = true;
+  }
+
+  const hairColor = parseNpcColor(
+    merged.hairColor ?? merged.hair_color ?? merged.mauToc ?? merged.mau_toc
+  );
+  if (hairColor) {
+    out.hairColor = hairColor;
+    hasAny = true;
+  }
+
+  const faceStyle = parseNpcFaceStyle(
+    merged.faceStyle ??
+      merged.face_style ??
+      merged.face ??
+      merged.expression ??
+      merged.netMat ??
+      merged.net_mat ??
+      merged.bieuCam ??
+      merged.bieu_cam
+  );
+  if (faceStyle) {
+    out.faceStyle = faceStyle;
+    hasAny = true;
+  }
+
+  const outfitStyle = parseNpcOutfitStyle(
+    merged.outfitStyle ??
+      merged.outfit_style ??
+      merged.outfit ??
+      merged.clothes ??
+      merged.clothing ??
+      merged.costume ??
+      merged.trangPhuc ??
+      merged.trang_phuc ??
+      merged.kieuAo ??
+      merged.kieu_ao
+  );
+  if (outfitStyle) {
+    out.outfitStyle = outfitStyle;
+    hasAny = true;
+  }
+
+  const outfitColor = parseNpcColor(
+    merged.outfitColor ??
+      merged.outfit_color ??
+      merged.shirtColor ??
+      merged.shirt_color ??
+      merged.clothesColor ??
+      merged.mauAo ??
+      merged.mau_ao ??
+      merged.mauTrangPhuc ??
+      merged.mau_trang_phuc ??
+      merged.color
+  );
+  if (outfitColor) {
+    out.outfitColor = outfitColor;
+    hasAny = true;
+  }
+
+  const accentColor = parseNpcColor(
+    merged.accentColor ??
+      merged.accent_color ??
+      merged.secondaryColor ??
+      merged.mauPhu ??
+      merged.mau_phu ??
+      merged.scarfColor ??
+      merged.hatColor
+  );
+  if (accentColor) {
+    out.accentColor = accentColor;
+    hasAny = true;
+  }
+
+  const skinColor = parseNpcColor(
+    merged.skinColor ?? merged.skin_color ?? merged.mauDa ?? merged.mau_da
+  );
+  if (skinColor) {
+    out.skinColor = skinColor;
+    hasAny = true;
+  }
+
+  const bodyBuild = parseNpcBodyBuild(
+    merged.bodyBuild ??
+      merged.body_build ??
+      merged.bodyType ??
+      merged.body_type ??
+      merged.body ??
+      merged.build ??
+      merged.shape ??
+      merged.dangNguoi ??
+      merged.dang_nguoi ??
+      merged.vocDang ??
+      merged.voc_dang
+  );
+  if (bodyBuild) {
+    out.bodyBuild = bodyBuild;
+    hasAny = true;
+  }
+
+  const accList: NpcAccessoryId[] = [];
+  const rawAccSingle = merged.accessory ?? merged.phuKien ?? merged.phu_kien;
+  if (typeof rawAccSingle === 'string') {
+    for (const part of rawAccSingle.split(/[,;|]/)) {
+      const parsed = parseNpcAccessoryToken(part);
+      if (parsed && !accList.includes(parsed)) accList.push(parsed);
+    }
+  } else if (Array.isArray(rawAccSingle)) {
+    for (const item of rawAccSingle) {
+      const parsed = parseNpcAccessoryToken(item);
+      if (parsed && !accList.includes(parsed)) accList.push(parsed);
+    }
+  }
+  const rawAccArr = merged.accessories;
+  if (Array.isArray(rawAccArr)) {
+    for (const item of rawAccArr) {
+      const parsed = parseNpcAccessoryToken(item);
+      if (parsed && !accList.includes(parsed)) accList.push(parsed);
+    }
+  }
+  if (accList.length > 0) {
+    out.accessory = accList[0];
+    if (accList.length > 1) {
+      out.accessories = accList;
+    }
+    hasAny = true;
+  }
+
+  if (typeof merged.scale === 'number' && Number.isFinite(merged.scale)) {
+    out.scale = Math.max(0.65, Math.min(1.5, Number(merged.scale.toFixed(2))));
+    hasAny = true;
+  }
+
+  return hasAny ? out : undefined;
+}
+
 function mapMakerObjectToCategoryAndVariant(
   rawId: string,
   rawObj: Record<string, unknown>
@@ -820,7 +1307,9 @@ function mapMakerObjectToCategoryAndVariant(
   if (id === 'blacksmith' || id === 'tho_ren') {
     return { t: 'npc', k: 'blacksmith' };
   }
-  if (id === 'npc' || id === 'guide' || id === 'villager' || id === 'dan_lang' || id.startsWith('npc_')) {
+  if (id === 'npc' || id.startsWith('npc') || id === 'guide' || id === 'villager' || id === 'dan_lang') {
+    if (id.includes('farmer') || id.includes('nong_dan')) return { t: 'npc', k: 'farmer' };
+    if (id.includes('blacksmith') || id.includes('tho_ren')) return { t: 'npc', k: 'blacksmith' };
     return { t: 'npc', k: 'guide' };
   }
 
@@ -930,7 +1419,12 @@ export function parseEditorMapJson(rawText: string): {
         }
 
         const mapped = mapMakerObjectToCategoryAndVariant(rawId, o);
-        const npcName = typeof o.npcName === 'string' && o.npcName.trim() ? o.npcName.trim() : undefined;
+        const npcName =
+          typeof o.npcName === 'string' && o.npcName.trim()
+            ? o.npcName.trim()
+            : typeof o.name === 'string' && o.name.trim()
+              ? o.name.trim()
+              : undefined;
         const clean: EditorPlacedItem = {
           c,
           r,
@@ -941,6 +1435,12 @@ export function parseEditorMapJson(rawText: string): {
         if (mapped.t === 'monster') {
           const drops = parseDropsArray(o.drops);
           if (drops) clean.drops = drops;
+        }
+        if (mapped.t === 'npc') {
+          const dialogues = parseNpcDialogues(o);
+          if (dialogues) clean.dialogues = dialogues;
+          const npcAppearance = parseNpcAppearance(o);
+          if (npcAppearance) clean.npcAppearance = npcAppearance;
         }
         cleanItems.push(clean);
       }
@@ -1007,7 +1507,11 @@ export function parseEditorMapJson(rawText: string): {
         r: ri.r,
         t: cat,
         k: vDef.key,
-        ...(typeof ri.name === 'string' && ri.name.trim() ? { name: ri.name.trim() } : {}),
+        ...(typeof ri.name === 'string' && ri.name.trim()
+          ? { name: ri.name.trim() }
+          : typeof ri.npcName === 'string' && ri.npcName.trim()
+            ? { name: ri.npcName.trim() }
+            : {}),
       };
       if (cat === 'portal') {
         const rawTo = typeof ri.to === 'string' ? (ri.to as GameZone) : undefined;
@@ -1021,6 +1525,12 @@ export function parseEditorMapJson(rawText: string): {
       if (cat === 'monster') {
         const drops = parseDropsArray(ri.drops);
         if (drops) clean.drops = drops;
+      }
+      if (cat === 'npc') {
+        const dialogues = parseNpcDialogues(ri);
+        if (dialogues) clean.dialogues = dialogues;
+        const npcAppearance = parseNpcAppearance(ri);
+        if (npcAppearance) clean.npcAppearance = npcAppearance;
       }
       cleanItems.push(clean);
     }

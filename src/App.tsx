@@ -9,6 +9,7 @@ import {
   Eye,
   Flame,
   Gem,
+  Grid3X3,
   LogIn,
   Map as MapIcon,
   Orbit,
@@ -2445,6 +2446,34 @@ export default function App() {
               </span>
             </div>
           )}
+
+          {/* BOTTOM-LEFT: Debug Coordinate Grid Toggle ('Xem Tọa Độ') visible on all maps */}
+          <div className="fixed left-3 bottom-36 sm:bottom-4 sm:left-4 z-20 flex flex-col items-start gap-1.5">
+            {hud.showCoordGrid && (
+              <div className="pointer-events-none flex items-center gap-2 rounded-lg border border-cyan-400/35 bg-[#101820]/90 px-2.5 py-1 text-[11px] font-mono tabular-nums text-cyan-100 backdrop-blur-md shadow-lg whitespace-nowrap">
+                <span>
+                  Ô chân: ({hud.playerTileX ?? 0}, {hud.playerTileY ?? 0})
+                </span>
+                <span className="text-white/25" aria-hidden="true">·</span>
+                <span className="text-slate-300">{hud.activeCellSize ?? 80}px</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => engineRef.current?.toggleCoordGrid()}
+              aria-pressed={Boolean(hud.showCoordGrid)}
+              aria-label="Xem Tọa Độ"
+              title="Bật/tắt lưới tọa độ (x, y) để chọn vị trí đặt cổng"
+              className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold backdrop-blur-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hud.showCoordGrid
+                  ? 'border-cyan-400/75 bg-cyan-500/20 text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.28)]'
+                  : 'border-white/14 bg-[#121820]/88 text-slate-200 hover:bg-[#1e2733] hover:text-white'
+              }`}
+            >
+              <Grid3X3 className="w-4 h-4 shrink-0" />
+              <span>Xem Tọa Độ</span>
+            </button>
+          </div>
 
           {/* BOTTOM-CENTER (Desktop): Basic Combat Cluster + SEPARATE 5-Slot Skills Panel */}
           <div className="fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-20 hidden sm:flex items-end gap-3">

@@ -13,6 +13,48 @@ export interface CharacterAppearance {
   outfitColor: string;
 }
 
+export type NpcBodyBuildId =
+  | 'normal'
+  | 'slim'
+  | 'athletic'
+  | 'chubby'
+  | 'belly'
+  | 'fat'
+  | 'elder'
+  | 'child';
+
+export type NpcAccessoryId =
+  | 'none'
+  | 'hat'
+  | 'conical_hat'
+  | 'glasses'
+  | 'scarf'
+  | 'beard'
+  | 'mustache'
+  | 'cape'
+  | 'ribbon'
+  | 'crown'
+  | 'headband'
+  | 'apron'
+  | 'backpack'
+  | 'staff';
+
+export interface NpcCustomAppearance {
+  gender?: CharacterGender;
+  hairStyle?: HairStyleId;
+  hairColor?: string;
+  bald?: boolean;
+  faceStyle?: FaceStyleId;
+  outfitStyle?: OutfitStyleId;
+  outfitColor?: string;
+  accentColor?: string;
+  skinColor?: string;
+  bodyBuild?: NpcBodyBuildId;
+  accessory?: NpcAccessoryId;
+  accessories?: NpcAccessoryId[];
+  scale?: number;
+}
+
 export const DEFAULT_APPEARANCE_MALE: CharacterAppearance = {
   hairStyle: 'classic',
   hairColor: '#1f1726',
@@ -87,6 +129,7 @@ export interface PublicMapSummary {
   name: string;
   file: string;
   description?: string;
+  portal_pos?: { x: number; y: number };
 }
 
 export interface SkillTemplate {
@@ -546,6 +589,9 @@ export interface WorldNpc {
   // Inter-NPC interaction fields
   interChatCooldown?: number;
   interChatPartnerId?: number | null;
+  // Custom Map Maker layered character appearance
+  customGender?: CharacterGender;
+  customAppearance?: NpcCustomAppearance;
 }
 
 export interface GroundDecal {
@@ -706,6 +752,8 @@ export interface EditorPlacedItem {
   targetX?: number;
   targetY?: number;
   drops?: MonsterDropEntry[];
+  dialogues?: string[];
+  npcAppearance?: NpcCustomAppearance;
 }
 
 export interface EditorMapJson {
@@ -791,6 +839,10 @@ export interface HudSnapshot {
   editorActive?: boolean;
   editorMode?: EditorMode;
   editorItemCount?: number;
+  showCoordGrid?: boolean;
+  playerTileX?: number;
+  playerTileY?: number;
+  activeCellSize?: number;
 }
 
 export interface TeleportMapData {
