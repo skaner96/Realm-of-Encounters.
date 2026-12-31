@@ -22,8 +22,8 @@
       "id": "map_test",
       "name": "Bản Đồ Thử Nghiệm",
       "file": "map_test.json",
-      "portalX": 13,
-      "portalY": 9,
+      "portalX": 10,
+      "portalY": 11,
       "description": "Bản đồ test tích hợp Trưởng làng và cổng về Tòa Thành tại ô (13, 9)."
     }
   ]
