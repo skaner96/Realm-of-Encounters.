@@ -31,6 +31,7 @@ import type {
   GameZone,
   PublicMapSummary,
 } from '../chibi/types.ts';
+import { PortalIndexModal } from './PortalIndexModal.tsx';
 
 interface MapEditorHudProps {
   editorMode: EditorMode;
@@ -132,15 +133,59 @@ export function MapEditorHud({
     }
   };
 
+  const [pendingImport, setPendingImport] = useState<{
+    fileName: string;
+    mapName: string;
+    existingMap?: PublicMapSummary;
+  } | null>(null);
+
   const handleImportChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const fileName = file.name;
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
       const res = onImportJson(text);
-      showNotice(res.ok, res.message);
+      if (res.ok) {
+        let defaultName = 'Bản đồ mới';
+        let parsedId = '';
+        try {
+          const parsed = JSON.parse(text) as { name?: unknown; id?: unknown };
+          if (typeof parsed.name === 'string' && parsed.name.trim()) {
+            defaultName = parsed.name.trim();
+          }
+          if (typeof parsed.id === 'string' && parsed.id.trim()) {
+            parsedId = parsed.id.trim();
+          }
+        } catch {
+          // ignore
+        }
+
+        const existing = sampleMaps.find(
+          (m) =>
+            m.file.toLowerCase() === fileName.toLowerCase() ||
+            (parsedId && m.id === parsedId)
+        );
+
+        if (existing) {
+          showNotice(true, 'Tệp đã tồn tại, vẫn muốn chỉnh sửa');
+          setPendingImport({
+            fileName,
+            mapName: existing.name || defaultName,
+            existingMap: existing,
+          });
+        } else {
+          showNotice(true, res.message);
+          setPendingImport({
+            fileName,
+            mapName: defaultName,
+          });
+        }
+      } else {
+        showNotice(false, res.message);
+      }
     };
     reader.onerror = () => {
       showNotice(false, 'Không thể đọc file từ máy.');
@@ -512,6 +557,19 @@ export function MapEditorHud({
           ? '1 ngón / Chuột trái: Kéo bản đồ · 2 ngón: Kéo & Thu phóng'
           : `1 ngón chạm/kéo: ${brush.tool === 'erase' ? 'Tẩy vật thể' : 'Đặt vật thể'} · 2 ngón: Di chuyển & Thu phóng`}
       </div>
+
+      {pendingImport && (
+        <PortalIndexModal
+          mapFileName={pendingImport.fileName}
+          defaultMapName={pendingImport.mapName}
+          existingMap={pendingImport.existingMap}
+          onClose={() => setPendingImport(null)}
+          onSuccess={() => {
+            setPendingImport(null);
+            showNotice(true, 'Đã copy đoạn cấu hình Index vào bộ nhớ tạm!');
+          }}
+        />
+      )}
     </>
   );
 }
