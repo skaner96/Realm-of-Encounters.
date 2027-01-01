@@ -38,6 +38,7 @@ import type {
   OwnedSkill,
   SkillId,
   StatKey,
+  SubSkillHotkey,
 } from '../chibi/types.ts';
 
 export interface SavedMinion {
@@ -88,6 +89,9 @@ export interface PlayerSaveData {
   slots: (EquippedSlot | null)[];
   bag: OwnedSkill[];
   minions: SavedMinion[];
+  skillCastCounts?: Record<string, number>;
+  subSkillBindings?: Partial<Record<SubSkillHotkey, string>>;
+  subSkillAutoCombo?: Record<string, boolean>;
   conqueredMaps?: {
     graveyard: boolean;
   };
@@ -205,6 +209,8 @@ function sanitizeEquipmentItem(raw: EquipmentItem | null | undefined): Equipment
   if (typeof raw.catalogItemId === 'string') clean.catalogItemId = truncStr(raw.catalogItemId, 80);
   const safeImage = sanitizeLightweightUrl(raw.image, 256);
   if (safeImage) clean.image = safeImage;
+  const safeGroundImage = sanitizeLightweightUrl(raw.groundImage, 256);
+  if (safeGroundImage) clean.groundImage = safeGroundImage;
   if (typeof raw.description === 'string') clean.description = truncStr(raw.description, 400);
   if (typeof raw.dropVfx === 'string') clean.dropVfx = truncStr(raw.dropVfx, 400);
   if (typeof raw.itemType === 'string') clean.itemType = truncStr(raw.itemType, 40);
@@ -402,6 +408,41 @@ export function sanitizePlayerSave(rawInput: PlayerSaveData | unknown): PlayerSa
     slots,
     bag,
     minions,
+    skillCastCounts: (() => {
+      const out: Record<string, number> = {};
+      if (raw.skillCastCounts && typeof raw.skillCastCounts === 'object') {
+        for (const [k, v] of Object.entries(raw.skillCastCounts).slice(0, 64)) {
+          if (/^[a-zA-Z0-9_-]{1,80}$/.test(k)) {
+            out[k] = clampInt(v, 0, 1000000, 0);
+          }
+        }
+      }
+      return out;
+    })(),
+    subSkillBindings: (() => {
+      const out: Partial<Record<SubSkillHotkey, string>> = {};
+      if (raw.subSkillBindings && typeof raw.subSkillBindings === 'object') {
+        const hotkeys: SubSkillHotkey[] = ['Z', 'X', 'V'];
+        for (const hk of hotkeys) {
+          const id = raw.subSkillBindings[hk];
+          if (typeof id === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(id)) {
+            out[hk] = id;
+          }
+        }
+      }
+      return out;
+    })(),
+    subSkillAutoCombo: (() => {
+      const out: Record<string, boolean> = {};
+      if (raw.subSkillAutoCombo && typeof raw.subSkillAutoCombo === 'object') {
+        for (const [k, v] of Object.entries(raw.subSkillAutoCombo).slice(0, 128)) {
+          if (/^[a-zA-Z0-9_-]{1,96}$/.test(k) && typeof v === 'boolean') {
+            out[k] = v;
+          }
+        }
+      }
+      return out;
+    })(),
     conqueredMaps: raw.conqueredMaps
       ? { graveyard: Boolean(raw.conqueredMaps.graveyard) }
       : { graveyard: false },
@@ -454,6 +495,9 @@ export function computeSaveSignature(save: PlayerSaveData): string {
     slots: clean.slots.map((s) => (s ? s.skill : null)),
     bag: clean.bag,
     minions: clean.minions.map((m) => [m.id, m.tier, m.soulCost, Math.floor(m.hp)]),
+    scc: clean.skillCastCounts ?? {},
+    ssb: clean.subSkillBindings ?? {},
+    ssac: clean.subSkillAutoCombo ?? {},
     cm: clean.conqueredMaps,
     gq: clean.graveyardQuest
       ? {
@@ -890,6 +934,9 @@ async function saveCloudDataInner(uid: string, rawSave: PlayerSaveData): Promise
     slots: clean.slots,
     bag: clean.bag,
     minions: clean.minions,
+    skillCastCounts: clean.skillCastCounts ?? {},
+    subSkillBindings: clean.subSkillBindings ?? {},
+    subSkillAutoCombo: clean.subSkillAutoCombo ?? {},
     conqueredMaps: clean.conqueredMaps,
     graveyardQuest: clean.graveyardQuest,
     updatedAt: serverTimestamp(),

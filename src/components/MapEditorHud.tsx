@@ -6,6 +6,7 @@ import {
   FolderOpen,
   Hand,
   LocateFixed,
+  MapPin,
   Minus,
   Paintbrush,
   Play,
@@ -49,6 +50,7 @@ interface MapEditorHudProps {
   onExportJson: () => string;
   onImportJson: (rawText: string) => { ok: boolean; message: string };
   onLoadPublicMap?: (file: string) => Promise<{ ok: boolean; message: string }>;
+  onRefreshPortals?: () => void;
   onExit: () => void;
 }
 
@@ -83,6 +85,7 @@ export function MapEditorHud({
   onExportJson,
   onImportJson,
   onLoadPublicMap,
+  onRefreshPortals,
   onExit,
 }: MapEditorHudProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -90,6 +93,7 @@ export function MapEditorHud({
   const [sampleMaps, setSampleMaps] = useState<PublicMapSummary[]>([]);
   const [samplesOpen, setSamplesOpen] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
+  const [lastLoadedFile, setLastLoadedFile] = useState<string>('map_test.json');
   const noticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -137,7 +141,22 @@ export function MapEditorHud({
     fileName: string;
     mapName: string;
     existingMap?: PublicMapSummary;
+    mapContent?: string;
   } | null>(null);
+
+  const handleOpenPortalConfig = () => {
+    const existing =
+      sampleMaps.find((m) => m.file.toLowerCase() === lastLoadedFile.toLowerCase()) ||
+      sampleMaps.find((m) => m.id === 'map_test') ||
+      sampleMaps[0];
+    const fileName = existing ? existing.file : lastLoadedFile;
+    const mapName = existing ? existing.name : 'Bản Đồ Thử Nghiệm';
+    setPendingImport({
+      fileName,
+      mapName,
+      existingMap: existing,
+    });
+  };
 
   const handleImportChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -149,6 +168,7 @@ export function MapEditorHud({
       const text = typeof reader.result === 'string' ? reader.result : '';
       const res = onImportJson(text);
       if (res.ok) {
+        setLastLoadedFile(fileName);
         let defaultName = 'Bản đồ mới';
         let parsedId = '';
         try {
@@ -175,12 +195,14 @@ export function MapEditorHud({
             fileName,
             mapName: existing.name || defaultName,
             existingMap: existing,
+            mapContent: text,
           });
         } else {
           showNotice(true, res.message);
           setPendingImport({
             fileName,
             mapName: defaultName,
+            mapContent: text,
           });
         }
       } else {
@@ -275,6 +297,17 @@ export function MapEditorHud({
             <span>Nhập Map (JSON)</span>
           </button>
 
+          {/* Quick Portal X,Y Config & Server Auto-Save */}
+          <button
+            type="button"
+            onClick={handleOpenPortalConfig}
+            title="Cấu hình tọa độ cổng Tòa Thành (X, Y) và tự động lưu lên máy chủ AI Studio"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/18 px-3 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/28 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MapPin className="w-4 h-4 text-cyan-300 shrink-0" />
+            <span>Cổng Tòa Thành (X,Y)</span>
+          </button>
+
           {/* Load Sample Maps from public/maps/ */}
           {onLoadPublicMap && sampleMaps.length > 0 && (
             <button
@@ -320,6 +353,7 @@ export function MapEditorHud({
                 const res = await onLoadPublicMap(m.file);
                 setLoadingSample(false);
                 setSamplesOpen(false);
+                setLastLoadedFile(m.file);
                 showNotice(res.ok, res.message);
               }}
               className="w-full rounded-lg border border-white/10 bg-[#1a222c]/85 px-2.5 py-2 text-left hover:border-indigo-400/55 hover:bg-indigo-950/35 disabled:opacity-50 cursor-pointer transition-colors"
@@ -563,10 +597,14 @@ export function MapEditorHud({
           mapFileName={pendingImport.fileName}
           defaultMapName={pendingImport.mapName}
           existingMap={pendingImport.existingMap}
+          mapContent={pendingImport.mapContent}
           onClose={() => setPendingImport(null)}
-          onSuccess={() => {
+          onSuccess={async () => {
             setPendingImport(null);
-            showNotice(true, 'Đã copy đoạn cấu hình Index vào bộ nhớ tạm!');
+            const list = await loadPublicMapsIndex(true);
+            setSampleMaps(list);
+            onRefreshPortals?.();
+            showNotice(true, 'Đã lưu cổng lên máy chủ AI Studio & làm mới Tòa Thành!');
           }}
         />
       )}

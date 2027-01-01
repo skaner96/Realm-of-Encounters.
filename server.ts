@@ -471,7 +471,7 @@ function tryMatchmaking(): void {
 loadLeaderboard();
 
 const app = express();
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '4mb' }));
 
 app.get('/api/health', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache');
@@ -553,6 +553,102 @@ app.post('/api/srpg/score', (req, res) => {
   srpgBoard.set(playerId, entry);
   saveSrpgLeaderboard();
   res.json({ leaderboard: getSortedSrpgLeaderboard() });
+});
+
+// === Map Editor: Auto-update portal position in public/maps/index.json ===
+app.post('/api/maps/update-portal', (req, res) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawFile = typeof body.file === 'string' ? body.file.trim() : '';
+    if (!rawFile) {
+      res.status(400).json({ ok: false, error: 'Thiếu tên file bản đồ (file)' });
+      return;
+    }
+    const cleanFile = path.basename(rawFile).replace(/[^\w.-]/g, '_');
+    if (!cleanFile.toLowerCase().endsWith('.json')) {
+      res.status(400).json({ ok: false, error: 'Tên file phải có đuôi .json' });
+      return;
+    }
+
+    const id = typeof body.id === 'string' && body.id.trim()
+      ? body.id.trim().replace(/[^\w-]/g, '_')
+      : cleanFile.replace(/\.json$/i, '');
+    const name = typeof body.name === 'string' && body.name.trim()
+      ? body.name.trim().slice(0, 60)
+      : id;
+    const portalX = Math.max(0, Math.min(30, Math.round(Number(body.portalX) || 0)));
+    const portalY = Math.max(0, Math.min(20, Math.round(Number(body.portalY) || 0)));
+    const description = typeof body.description === 'string' && body.description.trim()
+      ? body.description.trim().slice(0, 200)
+      : `Bản đồ tùy chỉnh từ Map Editor.`;
+
+    const mapsDir = path.resolve(process.cwd(), 'public', 'maps');
+    fs.mkdirSync(mapsDir, { recursive: true });
+
+    // 1. If mapContent is supplied, save the map file as well
+    if (typeof body.mapContent === 'string' && body.mapContent.trim()) {
+      const mapFilePath = path.join(mapsDir, cleanFile);
+      const tmpMap = `${mapFilePath}.tmp`;
+      fs.writeFileSync(tmpMap, body.mapContent, 'utf-8');
+      fs.renameSync(tmpMap, mapFilePath);
+    }
+
+    // 2. Read, update, and write public/maps/index.json
+    const indexPath = path.join(mapsDir, 'index.json');
+    let indexData: { maps: Array<Record<string, unknown>> } = { maps: [] };
+    if (fs.existsSync(indexPath)) {
+      try {
+        const raw = fs.readFileSync(indexPath, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          indexData = { maps: parsed };
+        } else if (Array.isArray(parsed?.maps)) {
+          indexData = { maps: parsed.maps };
+        }
+      } catch (e) {
+        console.error('Error reading maps index.json:', e);
+      }
+    }
+
+    const existingIdx = indexData.maps.findIndex(
+      (m) =>
+        (typeof m.file === 'string' && m.file.toLowerCase() === cleanFile.toLowerCase()) ||
+        (typeof m.id === 'string' && m.id === id)
+    );
+
+    const updatedEntry = {
+      id,
+      name,
+      file: cleanFile,
+      portalX,
+      portalY,
+      description,
+    };
+
+    if (existingIdx >= 0) {
+      indexData.maps[existingIdx] = {
+        ...indexData.maps[existingIdx],
+        ...updatedEntry,
+      };
+    } else {
+      indexData.maps.push(updatedEntry);
+    }
+
+    const tmpIndex = `${indexPath}.tmp`;
+    fs.writeFileSync(tmpIndex, JSON.stringify(indexData, null, 2), 'utf-8');
+    fs.renameSync(tmpIndex, indexPath);
+
+    console.log(`[MapPortal] Updated ${cleanFile} -> portalX: ${portalX}, portalY: ${portalY}`);
+
+    res.json({
+      ok: true,
+      message: `Đã lưu thành công tọa độ cổng (${portalX}, ${portalY}) lên máy chủ AI Studio!`,
+      entry: updatedEntry,
+    });
+  } catch (err) {
+    console.error('Failed to update map portal:', err);
+    res.status(500).json({ ok: false, error: 'Không thể ghi tệp lên máy chủ' });
+  }
 });
 
 app.get('/.well-known/assetlinks.json', (_req, res) => {

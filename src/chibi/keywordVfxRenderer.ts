@@ -404,3 +404,106 @@ export function drawKeywordAreaVfx(
 
   ctx.restore();
 }
+
+export function drawFlightDashAura(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  flightZ: number,
+  elapsed: number,
+  primaryColor: string,
+  glowColor: string
+) {
+  ctx.save();
+  // Ground wind ring underneath elevated hero
+  ctx.save();
+  ctx.translate(x, y + 3);
+  ctx.scale(1, 0.42);
+  ctx.globalCompositeOperation = 'lighter';
+  const ringR = 30 + Math.sin(elapsed * 10) * 4;
+  ctx.strokeStyle = primaryColor;
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Rising aerial halo around elevated hero
+  ctx.translate(x, y - flightZ - 18);
+  ctx.globalCompositeOperation = 'lighter';
+  const halo = ctx.createRadialGradient(0, 0, 6, 0, 0, 48);
+  halo.addColorStop(0, `${glowColor}66`);
+  halo.addColorStop(0.55, `${primaryColor}38`);
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, 48, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Swift wind / wing ribbons
+  ctx.strokeStyle = glowColor;
+  ctx.lineWidth = 2.4;
+  ctx.globalAlpha = 0.85;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(side * 10, -4);
+    ctx.quadraticCurveTo(
+      side * 34,
+      -20 + Math.sin(elapsed * 14 + side) * 6,
+      side * 46,
+      6 + Math.cos(elapsed * 14) * 5
+    );
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function drawPlayerBuffAura(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  buffs: { color: string; glow: string; life: number; maxLife: number }[],
+  elapsed: number
+) {
+  if (buffs.length === 0) return;
+  const top = buffs[buffs.length - 1];
+  const pulse = 0.85 + 0.15 * Math.sin(elapsed * 5.2);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  // Rotating ground sigil ring
+  ctx.save();
+  ctx.translate(x, y + 3);
+  ctx.scale(1, 0.42);
+  ctx.rotate(elapsed * 1.9);
+  ctx.strokeStyle = top.color;
+  ctx.globalAlpha = 0.72 * pulse;
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 40, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.rotate(-elapsed * 3.4);
+  ctx.setLineDash([10, 8]);
+  ctx.strokeStyle = top.glow;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 30, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Rising subtle aura orbs around player waist/torso
+  for (let i = 0; i < Math.min(4, buffs.length + 2); i++) {
+    const ang = elapsed * 2.8 + (i * Math.PI * 2) / Math.min(4, buffs.length + 2);
+    const ox = x + Math.cos(ang) * 28;
+    const oy = y - 28 + Math.sin(ang * 1.5) * 14;
+    ctx.fillStyle = i % 2 === 0 ? top.color : top.glow;
+    ctx.globalAlpha = 0.78;
+    ctx.beginPath();
+    ctx.arc(ox, oy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+

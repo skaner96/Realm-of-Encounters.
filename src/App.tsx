@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  getDynamicSprite,
+  getDynamicVisualImageSrc,
+  onDynamicAssetLoaded,
+  shouldRemoveBgForVisual,
+} from './chibi/dynamicRenderer.ts';
+import {
   Axe,
   BookOpen,
   Check,
@@ -41,7 +47,7 @@ import {
   getSkillTemplate,
   RARITY_INFO,
 } from './chibi/skills.ts';
-import { loadItemsCatalog } from './chibi/itemsCatalog.ts';
+import { evaluateSubSkillUnlock, loadItemsCatalog } from './chibi/itemsCatalog.ts';
 import { DEFAULT_APPEARANCE_MALE } from './chibi/types.ts';
 import type {
   BoneMaterialType,
@@ -60,6 +66,8 @@ import type {
   SkillRarity,
   SkillTemplate,
   StatKey,
+  SubSkillBehaviorType,
+  SubSkillHotkey,
   WorldChatMessage,
 } from './chibi/types.ts';
 import type { CoopConnectionStatus } from './chibi/coopClient.ts';
@@ -83,6 +91,7 @@ import { AngelWingsIcon, TeleportMapModal } from './components/TeleportMapModal.
 import { MinimapHud } from './components/MinimapHud.tsx';
 import { MapEditorHud } from './components/MapEditorHud.tsx';
 import { MultiColorBoneEquipSvg } from './components/BlacksmithIcons.tsx';
+import { NpcAvatarSvg, createDefaultAppearance } from './components/NpcAvatarSvg.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import {
@@ -100,6 +109,21 @@ import { BlacksmithModal } from './components/BlacksmithModal.tsx';
 
 const getRarityInfo = (rarity: unknown) =>
   RARITY_INFO[rarity as SkillRarity] ?? RARITY_INFO.common;
+
+function getSubSkillBehaviorLabel(behavior: SubSkillBehaviorType): string {
+  switch (behavior) {
+    case 'homing_projectiles':
+      return 'Truy đuổi';
+    case 'flight_dash':
+      return 'Phi hành';
+    case 'aoe_summon':
+      return 'Triệu hồi & AOE';
+    case 'buff':
+      return 'Cường hóa';
+    default:
+      return 'Chiêu phụ';
+  }
+}
 
 function SkillIcon({ icon, className }: { icon: SkillTemplate['icon']; className?: string }) {
   switch (icon) {
@@ -190,23 +214,44 @@ function EquipIcon({
 function ItemVisualIcon({
   item,
   className,
+  imageClassName,
 }: {
   item: EquipmentItem;
   className?: string;
+  imageClassName?: string;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
-  if (item.image && !imgFailed) {
+  const [assetTick, setAssetTick] = useState(0);
+  const rawSrc = item.image ?? getDynamicVisualImageSrc(item.visual);
+  const removeBg = shouldRemoveBgForVisual(item.visual);
+
+  useEffect(() => {
+    setImgFailed(false);
+    if (!rawSrc) return;
+    return onDynamicAssetLoaded(() => setAssetTick((t) => t + 1));
+  }, [rawSrc]);
+
+  if (rawSrc && !imgFailed) {
+    const processed = assetTick >= 0 ? getDynamicSprite(rawSrc, removeBg) : null;
+    const displaySrc = processed && processed.dataUrl ? processed.dataUrl : rawSrc;
     return (
       <img
-        src={item.image}
+        src={displaySrc}
         alt={item.name}
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
-        className={`object-contain ${className ?? 'w-6 h-6'}`}
+        className={`object-contain ${imageClassName ?? className ?? 'w-6 h-6'}`}
       />
     );
   }
-  return <EquipIcon icon={item.icon} boneColors={item.boneColors} className={className} />;
+  return (
+    <span
+      className="flex items-center justify-center w-full h-full"
+      style={{ color: item.visual?.color ?? item.primaryColor }}
+    >
+      <EquipIcon icon={item.icon} boneColors={item.boneColors} className={className} />
+    </span>
+  );
 }
 
 function SimpleHeadIcon({ className = 'w-6 h-6' }: { className?: string }) {
@@ -311,24 +356,26 @@ function HeroPortrait({
   gender = 'male',
   appearance,
   size = 52,
+  framing = 'full',
   className = '',
 }: {
   equippedGear: Record<EquipSlotKey, EquipmentItem | null>;
   gender?: CharacterGender;
   appearance?: CharacterAppearance;
   size?: number;
+  framing?: 'full' | 'bust';
   className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const redraw = () => {
       if (canvasRef.current) {
-        drawHeroPortraitCanvas(canvasRef.current, equippedGear, 0, gender, appearance);
+        drawHeroPortraitCanvas(canvasRef.current, equippedGear, 0, gender, appearance, framing);
       }
     };
     redraw();
     return subscribeHeroSpritesLoaded(redraw);
-  }, [equippedGear, gender, appearance]);
+  }, [equippedGear, gender, appearance, framing]);
   return (
     <canvas
       ref={canvasRef}
@@ -448,6 +495,12 @@ const INITIAL_HUD: HudSnapshot = {
   cutsceneBanner: '',
   profession: 'adventurer',
   farmGateNotice: null,
+  skillCastCounts: {},
+  subSkillBindings: {},
+  subSkillAutoCombo: {},
+  subSkills: [],
+  activeBuffs: [],
+  isFlying: false,
 };
 
 export default function App() {
@@ -742,6 +795,7 @@ export default function App() {
   editorTouchModeRef.current = editorTouchMode;
   const lastForgeSeqRef = useRef(0);
   const [previewSkillId, setPreviewSkillId] = useState<SkillId | null>(null);
+  const [selectedSubSkillId, setSelectedSubSkillId] = useState<string | null>(null);
   const [offerPreviewUid, setOfferPreviewUid] = useState<string | null>(null);
   const [offerReplayToken, setOfferReplayToken] = useState(0);
   const [replaceOfferUid, setReplaceOfferUid] = useState<string | null>(null);
@@ -902,6 +956,10 @@ export default function App() {
         return;
       }
       if (e.code === 'KeyV' && !e.repeat) {
+        if (engine.hasSubSkillBound('V')) {
+          engine.setKey(e.code, true);
+          return;
+        }
         engine.toggleViewMode();
         return;
       }
@@ -1847,6 +1905,15 @@ export default function App() {
   const dashPct = Math.max(0, Math.min(100, (hud.dashCooldownLeft / Math.max(0.01, hud.dashMaxCooldown)) * 100));
   const coreSlots = hud.slots.slice(0, 3);
   const learnedCount = coreSlots.filter(Boolean).length;
+  const permMinions = hud.minions.filter((m) => !m.isTemporary);
+  const boundSubSkills = (['Z', 'X', 'V'] as const)
+    .map((hotkey) => {
+      const subId = hud.subSkillBindings?.[hotkey];
+      if (!subId) return null;
+      const entry = hud.subSkills?.find((s) => s.subSkill.id === subId && s.unlocked);
+      return entry ? { hotkey, entry } : null;
+    })
+    .filter((x): x is { hotkey: SubSkillHotkey; entry: NonNullable<HudSnapshot['subSkills']>[number] } => x !== null);
   const equippedBook = isSpellbookItem(hud.equippedGear.leftHand)
     ? hud.equippedGear.leftHand
     : isSpellbookItem(hud.equippedGear.rightHand)
@@ -2096,6 +2163,7 @@ export default function App() {
                 gender={characterProfile?.gender ?? 'male'}
                 appearance={characterProfile?.appearance}
                 size={40}
+                framing="bust"
                 className="h-9 w-9 sm:h-10 sm:w-10 rounded-md border border-white/12 shrink-0"
               />
               <div className="min-w-[128px] sm:min-w-[148px] space-y-0.5">
@@ -2386,9 +2454,9 @@ export default function App() {
                 }`}
               >
                 <Skull className="w-5.5 h-5.5" />
-                {hud.minions.length > 0 && (
+                {permMinions.length > 0 && (
                   <span className="pointer-events-none absolute -bottom-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-bold text-black ring-2 ring-[#121820]">
-                    {hud.minions.length}
+                    {permMinions.length}
                   </span>
                 )}
               </button>
@@ -2522,8 +2590,63 @@ export default function App() {
               </button>
             </div>
 
-            {/* Dedicated 3-Slot Skills Panel */}
+            {/* Dedicated 3-Slot Skills Panel + Bound Sub-Skills */}
             <div className="flex flex-col gap-1.5 rounded-2xl border border-rose-400/25 bg-[#141a22]/88 px-2.5 pt-1.5 pb-2 backdrop-blur-md shadow-[0_14px_38px_rgba(0,0,0,0.45)]">
+              {(boundSubSkills.length > 0 || (hud.activeBuffs && hud.activeBuffs.length > 0) || hud.isFlying) && (
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                  <div className="flex items-center gap-1.5">
+                    {boundSubSkills.map(({ hotkey, entry }) => {
+                      const sub = entry.subSkill;
+                      const cdLeft = entry.cooldownLeft;
+                      const cdMax = Math.max(0.1, entry.maxCooldown);
+                      const cdPct = Math.max(0, Math.min(100, (cdLeft / cdMax) * 100));
+                      const ready = cdLeft <= 0.01;
+                      const enoughMp = hud.mp >= sub.mpCost;
+                      return (
+                        <button
+                          key={`hud_sub_${hotkey}_${sub.id}`}
+                          type="button"
+                          onClick={() => engineRef.current?.castSubSkillHotkey(hotkey)}
+                          title={`${sub.name} (${hotkey} · ${sub.mpCost} MP · ${getSubSkillBehaviorLabel(sub.behaviorType)})`}
+                          className={`relative flex h-10 min-w-[78px] max-w-[126px] items-center justify-between gap-1.5 overflow-hidden rounded-lg border px-2 text-left transition-transform whitespace-nowrap ${
+                            hud.isSafeZone
+                              ? 'border-white/10 bg-[#0f141b]/65 text-slate-500 opacity-50 cursor-not-allowed'
+                              : ready && enoughMp
+                                ? 'border-amber-400/45 bg-amber-950/35 text-amber-100 hover:bg-amber-900/45 active:scale-95 cursor-pointer'
+                                : 'border-white/15 bg-[#10161e] text-slate-300 opacity-80 cursor-pointer'
+                          }`}
+                        >
+                          {!hud.isSafeZone && cdPct > 0 && (
+                            <div
+                              className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
+                              style={{ width: `${cdPct}%` }}
+                            />
+                          )}
+                          <span className="relative font-mono text-[10px] font-bold text-amber-300">
+                            {hotkey}
+                          </span>
+                          <span className="relative truncate text-[10px] font-semibold">
+                            {sub.name}
+                          </span>
+                          <span className="relative font-mono text-[9.5px] tabular-nums text-cyan-200/90">
+                            {ready ? `${sub.mpCost}` : `${cdLeft.toFixed(1)}s`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(hud.isFlying || (hud.activeBuffs && hud.activeBuffs.length > 0)) && (
+                    <div className="text-[10px] font-mono tabular-nums text-amber-200/90 whitespace-nowrap">
+                      {[
+                        hud.isFlying ? 'Phi hành' : null,
+                        ...(hud.activeBuffs ?? []).slice(0, 2).map((b) => `${b.name} ${Math.ceil(b.life)}s`),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex items-center justify-between px-0.5 text-[10px] text-slate-300 tabular-nums">
                 <span className="font-medium text-rose-200">
                   {hud.isSafeZone ? 'Đã khóa (An toàn)' : 'Ô kỹ năng'}
@@ -2751,6 +2874,34 @@ export default function App() {
             </div>
 
             <div className="pointer-events-auto flex flex-col items-end gap-2">
+              {boundSubSkills.length > 0 && (
+                <div className="flex items-center gap-1 rounded-xl border border-amber-400/30 bg-[#141a22]/82 p-1 backdrop-blur-sm">
+                  {boundSubSkills.map(({ hotkey, entry }) => {
+                    const sub = entry.subSkill;
+                    const ready = entry.cooldownLeft <= 0.01;
+                    return (
+                      <button
+                        key={`m_sub_${hotkey}_${sub.id}`}
+                        type="button"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          engineRef.current?.castSubSkillHotkey(hotkey);
+                        }}
+                        className={`relative flex h-10 min-w-[44px] flex-col items-center justify-center overflow-hidden rounded-lg border px-1.5 ${
+                          hud.isSafeZone
+                            ? 'border-white/15 bg-[#0f141b]/65 text-slate-500 opacity-45'
+                            : 'border-amber-400/50 bg-amber-950/45 text-amber-100 active:scale-95'
+                        }`}
+                      >
+                        <span className="font-mono text-[9px] font-bold text-amber-300">{hotkey}</span>
+                        <span className="max-w-[54px] truncate text-[9px] font-semibold">
+                          {ready ? sub.name : `${entry.cooldownLeft.toFixed(1)}s`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <div className="flex items-center gap-1 rounded-xl border border-rose-400/25 bg-[#141a22]/75 p-1 backdrop-blur-sm">
                 {coreSlots.map((slot, idx) => {
                   if (!slot) {
@@ -2993,6 +3144,9 @@ export default function App() {
                     null;
                   const selectedSkillItem = activeSelectedId ? ownedSkillsMap.get(activeSelectedId) : null;
                   const selectedTpl = activeSelectedId ? getSkillTemplate(activeSelectedId) : null;
+                  const activeSubSkills = selectedTpl?.subSkills ?? [];
+                  const selectedSubSkill =
+                    activeSubSkills.find((s) => s.id === selectedSubSkillId) ?? null;
 
                   return (
                     <div className="flex-1 overflow-y-auto space-y-3 pr-1">
@@ -3021,6 +3175,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => {
                                     setPreviewSkillId(skill.skillId);
+                                    setSelectedSubSkillId(null);
                                     setPreviewReplayToken((t) => t + 1);
                                   }}
                                   className={`relative flex flex-col items-center justify-between rounded-xl border p-2 aspect-square cursor-pointer transition-all ${
@@ -3103,19 +3258,38 @@ export default function App() {
 
                           {/* Live Animation Preview */}
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] text-slate-400">
-                              <span>Mô phỏng chiêu thức</span>
-                              <button
-                                type="button"
-                                onClick={() => setPreviewReplayToken((t) => t + 1)}
-                                className="inline-flex items-center gap-1 text-rose-300 hover:text-rose-200 cursor-pointer"
-                              >
-                                <Play className="w-3 h-3" />
-                                <span>Phát lại</span>
-                              </button>
+                            <div className="flex items-center justify-between text-[11px] text-slate-400 gap-2">
+                              <span className="truncate">
+                                {selectedSubSkill
+                                  ? `Mô phỏng chiêu phụ: ${selectedSubSkill.name}`
+                                  : 'Mô phỏng chiêu thức chính'}
+                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {selectedSubSkill && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedSubSkillId(null);
+                                      setPreviewReplayToken((t) => t + 1);
+                                    }}
+                                    className="text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
+                                  >
+                                    Xem chiêu chính
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewReplayToken((t) => t + 1)}
+                                  className="inline-flex items-center gap-1 text-rose-300 hover:text-rose-200 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  <span>Phát lại</span>
+                                </button>
+                              </div>
                             </div>
                             <SkillPreviewCanvas
                               skillId={selectedSkillItem.skill.skillId}
+                              subSkill={selectedSubSkill}
                               replayToken={previewReplayToken}
                             />
                           </div>
@@ -3160,6 +3334,139 @@ export default function App() {
                               })}
                             </div>
                           </div>
+
+                          {/* Sub-Skills List for Mật Tịch Books */}
+                          {activeSubSkills.length > 0 && (
+                            <div className="space-y-2 border-t border-white/10 pt-2.5">
+                              <div className="flex items-center justify-between text-[11px] font-semibold text-amber-200">
+                                <span>Chiêu phụ Mật Tịch ({activeSubSkills.length})</span>
+                                <span className="font-mono font-normal text-slate-400 tabular-nums">
+                                  Đã thi triển: {hud.skillCastCounts?.[selectedSkillItem.skill.skillId] ?? 0} lần
+                                </span>
+                              </div>
+                              <div className="space-y-2">
+                                {activeSubSkills.map((sub) => {
+                                  const castCount =
+                                    hud.skillCastCounts?.[selectedSkillItem.skill.skillId] ?? 0;
+                                  const evalRes = evaluateSubSkillUnlock(
+                                    sub.unlockCondition,
+                                    selectedSkillItem.skill.level,
+                                    castCount
+                                  );
+                                  const hudEntry = hud.subSkills?.find(
+                                    (s) => s.subSkill.id === sub.id
+                                  );
+                                  const unlocked = hudEntry ? hudEntry.unlocked : evalRes.unlocked;
+                                  const unlockReason = hudEntry
+                                    ? hudEntry.unlockReason
+                                    : evalRes.progressText;
+                                  const boundHotkey =
+                                    hudEntry?.boundHotkey ??
+                                    (['Z', 'X', 'V'] as const).find(
+                                      (hk) => hud.subSkillBindings?.[hk] === sub.id
+                                    ) ??
+                                    null;
+                                  const autoCombo =
+                                    hudEntry?.autoCombo ??
+                                    hud.subSkillAutoCombo?.[sub.id] !== false;
+                                  const isPreviewingThis = selectedSubSkill?.id === sub.id;
+
+                                  return (
+                                    <div
+                                      key={sub.id}
+                                      className={`rounded-xl border p-2.5 space-y-1.5 transition-colors ${
+                                        isPreviewingThis
+                                          ? 'border-amber-400/70 bg-amber-950/20'
+                                          : unlocked
+                                            ? 'border-white/12 bg-[#10161e]'
+                                            : 'border-white/8 bg-[#0c1016] opacity-80'
+                                      }`}
+                                    >
+                                      <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
+                                            <span>{sub.name}</span>
+                                            <span
+                                              className={`text-[10px] font-semibold ${
+                                                unlocked ? 'text-emerald-300' : 'text-amber-300'
+                                              }`}
+                                            >
+                                              {unlocked ? 'Đã mở khóa' : unlockReason}
+                                            </span>
+                                          </div>
+                                          <div className="text-[10.5px] font-mono tabular-nums text-slate-400 mt-0.5">
+                                            {getSubSkillBehaviorLabel(sub.behaviorType)} · ×
+                                            {sub.damageMultiplier} sát thương · {sub.mpCost} MP ·
+                                            Hồi {sub.cooldown}s
+                                          </div>
+                                          <p className="text-[11px] text-slate-300 mt-1 leading-snug">
+                                            {sub.vfxDescription}
+                                          </p>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedSubSkillId(sub.id);
+                                            setPreviewReplayToken((t) => t + 1);
+                                          }}
+                                          className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap"
+                                        >
+                                          <Eye className="w-3.5 h-3.5" />
+                                          <span>Xem thử</span>
+                                        </button>
+                                      </div>
+
+                                      {unlocked && (
+                                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-1.5 text-[11px]">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              engineRef.current?.toggleSubSkillAutoCombo(sub.id)
+                                            }
+                                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                                              autoCombo
+                                                ? 'border-emerald-400/50 bg-emerald-950/50 text-emerald-200'
+                                                : 'border-white/15 bg-white/5 text-slate-400'
+                                            }`}
+                                          >
+                                            <span>Auto-Combo: {autoCombo ? 'Bật' : 'Tắt'}</span>
+                                          </button>
+
+                                          <div className="flex items-center gap-1">
+                                            <span className="text-slate-400 mr-1 whitespace-nowrap">
+                                              Phím tắt:
+                                            </span>
+                                            {(['Z', 'X', 'V'] as const).map((hk) => {
+                                              const isBoundHere = boundHotkey === hk;
+                                              return (
+                                                <button
+                                                  key={hk}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    engineRef.current?.bindSubSkillHotkey(
+                                                      sub.id,
+                                                      isBoundHere ? null : hk
+                                                    )
+                                                  }
+                                                  className={`min-w-[30px] rounded-lg border px-2 py-1 font-mono font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                                                    isBoundHere
+                                                      ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                                      : 'border-white/12 bg-[#141b24] text-slate-300 hover:bg-white/10'
+                                                  }`}
+                                                >
+                                                  {hk}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
 
                           {/* Action Buttons: Hủy Kỹ Năng */}
                           <div className="border-t border-white/10 pt-2 flex items-center justify-end">
@@ -3325,13 +3632,13 @@ export default function App() {
                     </span>
                     <span className="text-white/20">|</span>
                     <span className="text-slate-300 text-[11px]">
-                      {hud.minions.length} đệ tử
+                      {permMinions.length} đệ tử
                     </span>
                   </div>
 
                   <button
                     type="button"
-                    disabled={hud.minions.length === 0}
+                    disabled={permMinions.length === 0}
                     onClick={() => engineRef.current?.dismissWeakestSummon()}
                     className="rounded-lg border border-rose-400/40 bg-rose-950/50 px-2.5 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-35 cursor-pointer transition-colors"
                   >
@@ -3394,11 +3701,19 @@ export default function App() {
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-slate-300 tabular-nums">
-                                    Chiếm{' '}
-                                    <span className="font-semibold text-emerald-300">
-                                      {minion.soulCost}
-                                    </span>{' '}
-                                    điểm linh hồn
+                                    {minion.isTemporary ? (
+                                      <span className="font-semibold text-sky-300">
+                                        Linh thú tạm thời · Còn {Math.max(1, Math.ceil(minion.life))}s
+                                      </span>
+                                    ) : (
+                                      <>
+                                        Chiếm{' '}
+                                        <span className="font-semibold text-emerald-300">
+                                          {minion.soulCost}
+                                        </span>{' '}
+                                        điểm linh hồn
+                                      </>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -3873,16 +4188,17 @@ export default function App() {
                                       }
                                     : { borderColor: rInfo.border, backgroundColor: rInfo.bg }
                                 }
-                                className={`relative aspect-square min-h-[48px] flex items-center justify-center rounded-xl border p-1.5 text-white touch-none cursor-grab active:cursor-grabbing transition-transform hover:brightness-110 ${
+                                className={`relative aspect-square min-h-[48px] flex items-center justify-center rounded-xl border p-0.5 overflow-hidden text-white touch-none cursor-grab active:cursor-grabbing transition-transform hover:brightness-110 ${
                                   isDraggingThis ? 'opacity-35 scale-95' : ''
                                 } ${isSelected ? 'ring-2 ring-white/85' : ''}`}
                               >
                                 <ItemVisualIcon
                                   item={item}
-                                  className="w-6 h-6 sm:w-7 sm:h-7 pointer-events-none"
+                                  className="w-8 h-8 sm:w-9 sm:h-9 pointer-events-none"
+                                  imageClassName="w-full h-full object-contain rounded-[9px] pointer-events-none"
                                 />
                                 {(item.enhanceLevel ?? 0) > 0 && (
-                                  <span className="pointer-events-none absolute top-1 right-1.5 font-mono tabular-nums text-[10px] font-bold text-[#fde047] drop-shadow">
+                                  <span className="pointer-events-none absolute top-1 right-1.5 z-10 font-mono tabular-nums text-[10px] font-bold text-[#fde047] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
                                     +{item.enhanceLevel}
                                   </span>
                                 )}
@@ -3943,7 +4259,8 @@ export default function App() {
                               >
                                   <ItemVisualIcon
                                     item={selectedGear.item}
-                                    className="w-6 h-6"
+                                    className="w-7 h-7"
+                                    imageClassName="w-full h-full object-contain rounded-[7px]"
                                   />
                                 </div>
                                 <div className="min-w-0 flex-1">
@@ -4334,25 +4651,47 @@ export default function App() {
             />
           )}
 
-          {/* Gatekeeper / Miner / Mine Portal Compact Bottom Dialogue Box */}
+          {/* Horizontal RPG NPC Dialogue Card */}
           {hud.farmGateNotice && !anyModalOpen && (
-            <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 w-[min(92vw,440px)] rounded-2xl border border-amber-400/50 bg-[#141c24]/96 p-4 shadow-[0_18px_48px_rgba(0,0,0,0.72)] backdrop-blur-md">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="text-xs font-bold uppercase tracking-wide text-amber-300">
-                    {hud.farmGateNotice.npcName}
+            <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,520px)] rounded-2xl border border-amber-400/45 bg-[#111822]/94 p-3 sm:p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.78)] backdrop-blur-md">
+              <div className="flex items-center gap-3.5">
+                {hud.farmGateNotice.isPortalNotice ? (
+                  <div className="w-16 h-20 sm:w-20 sm:h-24 shrink-0 rounded-xl border border-cyan-400/35 bg-[#0b131e]/95 flex items-center justify-center text-cyan-300 shadow-inner">
+                    <Orbit className="w-8 h-8" />
                   </div>
-                  <p className="text-sm text-slate-100 leading-relaxed">
+                ) : (
+                  <div className="w-20 sm:w-24 aspect-[100/128] shrink-0 rounded-xl border border-amber-400/30 bg-[#0b1017]/95 p-1 flex items-center justify-center overflow-hidden shadow-inner">
+                    <NpcAvatarSvg
+                      appearance={hud.farmGateNotice.npcAppearance ?? createDefaultAppearance()}
+                      customParts={hud.farmGateNotice.npcCustomParts}
+                      npcName={hud.farmGateNotice.npcName}
+                      dialogue={hud.farmGateNotice.message}
+                      className="w-full h-full"
+                    />
+                  </div>
+                )}
+
+                <div className="flex-1 min-w-0 flex flex-col justify-between gap-2 self-stretch py-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className={`text-xs sm:text-sm font-bold uppercase tracking-wide truncate ${
+                        hud.farmGateNotice.isPortalNotice ? 'text-cyan-300' : 'text-amber-300'
+                      }`}
+                    >
+                      {hud.farmGateNotice.npcName}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.dismissFarmGateNotice()}
+                      className="shrink-0 min-h-[38px] rounded-lg border border-white/15 bg-white/8 px-3 text-xs font-semibold text-slate-200 hover:bg-white/15 cursor-pointer whitespace-nowrap"
+                    >
+                      Đóng
+                    </button>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
                     “{hud.farmGateNotice.message}”
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.dismissFarmGateNotice()}
-                  className="shrink-0 min-h-[36px] rounded-lg border border-white/15 bg-white/8 px-3 text-xs font-semibold text-slate-200 hover:bg-white/15 cursor-pointer whitespace-nowrap"
-                >
-                  Đóng
-                </button>
               </div>
             </div>
           )}
@@ -4471,6 +4810,9 @@ export default function App() {
             engineRef.current?.loadPublicMapByFile(file) ??
             Promise.resolve({ ok: false, message: 'Bộ máy game chưa sẵn sàng.' })
           }
+          onRefreshPortals={() => {
+            void engineRef.current?.refreshAutoCitadelPortals(true);
+          }}
           onExit={() => setMapEditorOpen(false)}
         />
       )}

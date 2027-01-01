@@ -212,7 +212,9 @@ export function TeleportMapModal({ data, onSelectPoint, onClose }: TeleportMapMo
             ? '#facc15'
             : mk.kind === 'statue'
               ? '#34d399'
-              : '#fb923c';
+              : mk.kind === 'portal'
+                ? '#38bdf8'
+                : '#fb923c';
       ctx.fillStyle = color;
       ctx.strokeStyle = '#090d14';
       ctx.lineWidth = 1.8;

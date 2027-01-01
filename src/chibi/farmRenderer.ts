@@ -1,3 +1,7 @@
+import {
+  getAnimeTextureVersion,
+  getAnimeTilePattern,
+} from './animeTextures.ts';
 import type { GraveProp } from './types.ts';
 
 export const FARM_W = 4200;
@@ -82,6 +86,7 @@ export const FARM_PROPS: GraveProp[] = [
 ];
 
 let cachedFarmBackdrop: HTMLCanvasElement | null = null;
+let cachedFarmTexVer = -1;
 
 function seededRand(seed: number) {
   let s = seed >>> 0;
@@ -93,7 +98,8 @@ function seededRand(seed: number) {
 
 function getFarmBackdrop(): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  if (cachedFarmBackdrop) return cachedFarmBackdrop;
+  const texVer = getAnimeTextureVersion();
+  if (cachedFarmBackdrop && cachedFarmTexVer === texVer) return cachedFarmBackdrop;
 
   // Render at 0.5x resolution (2100x1700) so mobile devices handle the giant map smoothly
   const SCALE = 0.5;
@@ -107,14 +113,27 @@ function getFarmBackdrop(): HTMLCanvasElement | null {
   ctx.scale(SCALE, SCALE);
   const rand = seededRand(90210);
 
-  // 1. Base vertical landscape gradient sloping from cool highland mountain -> fertile terraces -> warm valley -> lush green pasture
+  // 1. Hand-painted seamless Anime meadow texture + sunlit vertical atmospheric gradient
+  const meadowPat = getAnimeTilePattern(ctx, 'farm_meadow', 1.15);
+  if (meadowPat) {
+    ctx.fillStyle = meadowPat;
+    ctx.fillRect(0, 0, FARM_W, FARM_H);
+  }
   const baseGrad = ctx.createLinearGradient(0, 0, 0, FARM_H);
-  baseGrad.addColorStop(0, '#475569'); // High rocky mountain slate
-  baseGrad.addColorStop(0.11, '#58695a'); // Upper mountain slope moss
-  baseGrad.addColorStop(0.24, '#5a8247'); // Terraced highland green
-  baseGrad.addColorStop(0.42, '#628e46'); // Flat farming basin meadow
-  baseGrad.addColorStop(0.64, '#528c3e'); // Lush upper pasture
-  baseGrad.addColorStop(1, '#3f7b33'); // Vast lush lower pasture
+  if (meadowPat) {
+    baseGrad.addColorStop(0, 'rgba(71, 85, 105, 0.85)');
+    baseGrad.addColorStop(0.11, 'rgba(88, 105, 90, 0.45)');
+    baseGrad.addColorStop(0.24, 'rgba(255, 245, 200, 0.14)');
+    baseGrad.addColorStop(0.64, 'rgba(134, 239, 172, 0.06)');
+    baseGrad.addColorStop(1, 'rgba(22, 101, 52, 0.18)');
+  } else {
+    baseGrad.addColorStop(0, '#475569');
+    baseGrad.addColorStop(0.11, '#58695a');
+    baseGrad.addColorStop(0.24, '#5a8247');
+    baseGrad.addColorStop(0.42, '#628e46');
+    baseGrad.addColorStop(0.64, '#528c3e');
+    baseGrad.addColorStop(1, '#3f7b33');
+  }
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, FARM_W, FARM_H);
 
@@ -369,10 +388,20 @@ function getFarmBackdrop(): HTMLCanvasElement | null {
   ctx.stroke();
 
   // 5. VAST LUSH GREEN GRASSLAND PASTURE (y = 2050 .. 3400) for future livestock
+  if (meadowPat) {
+    ctx.fillStyle = meadowPat;
+    ctx.fillRect(0, 2050, FARM_W, FARM_H - 2050);
+  }
   const pastureGrad = ctx.createLinearGradient(0, 2050, 0, FARM_H);
-  pastureGrad.addColorStop(0, '#559641');
-  pastureGrad.addColorStop(0.5, '#4c8c3a');
-  pastureGrad.addColorStop(1, '#3d792f');
+  if (meadowPat) {
+    pastureGrad.addColorStop(0, 'rgba(255, 248, 210, 0.14)');
+    pastureGrad.addColorStop(0.5, 'rgba(76, 140, 58, 0.10)');
+    pastureGrad.addColorStop(1, 'rgba(32, 74, 28, 0.28)');
+  } else {
+    pastureGrad.addColorStop(0, '#559641');
+    pastureGrad.addColorStop(0.5, '#4c8c3a');
+    pastureGrad.addColorStop(1, '#3d792f');
+  }
   ctx.fillStyle = pastureGrad;
   ctx.fillRect(0, 2050, FARM_W, FARM_H - 2050);
 
@@ -531,6 +560,7 @@ function getFarmBackdrop(): HTMLCanvasElement | null {
 
   ctx.restore();
   cachedFarmBackdrop = off;
+  cachedFarmTexVer = texVer;
   return off;
 }
 

@@ -1,3 +1,8 @@
+import {
+  drawAnimeOreRock25D,
+  getAnimeTextureVersion,
+  getAnimeTilePattern,
+} from './animeTextures.ts';
 import type { GraveProp } from './types.ts';
 
 export const SMITHY_W = 1800;
@@ -80,6 +85,7 @@ export function resolveSmithyTerrainCollision(ent: { x: number; y: number; radiu
 }
 
 let cachedSmithyBackdrop: HTMLCanvasElement | null = null;
+let cachedSmithyTexVer = -1;
 let cachedLightCanvas: HTMLCanvasElement | null = null;
 
 function seededRand(seed: number) {
@@ -92,7 +98,8 @@ function seededRand(seed: number) {
 
 function getSmithyBackdrop(): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  if (cachedSmithyBackdrop) return cachedSmithyBackdrop;
+  const texVer = getAnimeTextureVersion();
+  if (cachedSmithyBackdrop && cachedSmithyTexVer === texVer) return cachedSmithyBackdrop;
 
   const off = document.createElement('canvas');
   off.width = SMITHY_W;
@@ -105,7 +112,7 @@ function getSmithyBackdrop(): HTMLCanvasElement | null {
   ctx.fillStyle = '#09080c';
   ctx.fillRect(0, 0, SMITHY_W, SMITHY_H);
 
-  // 2. Carved cavern chamber floor
+  // 2. Carved cavern chamber floor textured with seamless volcanic basalt
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(SMITHY_EXIT_GATE_X - 110, SMITHY_H);
@@ -122,10 +129,15 @@ function getSmithyBackdrop(): HTMLCanvasElement | null {
   ctx.lineTo(SMITHY_EXIT_GATE_X + 110, SMITHY_H);
   ctx.closePath();
 
+  const basaltPat = getAnimeTilePattern(ctx, 'smithy_basalt', 0.86);
+  ctx.fillStyle = basaltPat ?? '#241d1b';
+  ctx.fill();
+
+  // Warm amber forge ambient glaze over the volcanic basalt chamber
   const floorGrad = ctx.createRadialGradient(900, 780, 90, 900, 760, 820);
-  floorGrad.addColorStop(0, '#322824');
-  floorGrad.addColorStop(0.55, '#221c1a');
-  floorGrad.addColorStop(1, '#120f12');
+  floorGrad.addColorStop(0, 'rgba(245, 158, 11, 0.16)');
+  floorGrad.addColorStop(0.55, 'rgba(62, 42, 34, 0.16)');
+  floorGrad.addColorStop(1, 'rgba(12, 9, 14, 0.56)');
   ctx.fillStyle = floorGrad;
   ctx.fill();
   ctx.lineWidth = 26;
@@ -214,32 +226,11 @@ function getSmithyBackdrop(): HTMLCanvasElement | null {
     { x: 1260, y: 1360, r: 64 },
   ];
 
-  for (const rk of rockAnchors) {
+  for (let i = 0; i < rockAnchors.length; i++) {
+    const rk = rockAnchors[i];
     ctx.save();
     ctx.translate(rk.x, rk.y);
-    ctx.fillStyle = '#252026';
-    ctx.strokeStyle = '#0f0c11';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-rk.r, 10);
-    ctx.lineTo(-rk.r * 0.65, -rk.r * 0.72);
-    ctx.lineTo(0, -rk.r * 0.92);
-    ctx.lineTo(rk.r * 0.75, -rk.r * 0.58);
-    ctx.lineTo(rk.r, 15);
-    ctx.lineTo(rk.r * 0.4, rk.r * 0.52);
-    ctx.lineTo(-rk.r * 0.5, rk.r * 0.48);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    if (rk.oreColor) {
-      ctx.fillStyle = rk.oreColor;
-      ctx.beginPath();
-      ctx.arc(-rk.r * 0.22, -rk.r * 0.18, 6.5, 0, Math.PI * 2);
-      ctx.arc(rk.r * 0.28, -rk.r * 0.08, 5, 0, Math.PI * 2);
-      ctx.arc(0, rk.r * 0.14, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    drawAnimeOreRock25D(ctx, rk.r / 28, rk.oreColor ?? '#f59e0b', i + 10);
     ctx.restore();
   }
 
@@ -258,6 +249,7 @@ function getSmithyBackdrop(): HTMLCanvasElement | null {
   ctx.restore();
 
   cachedSmithyBackdrop = off;
+  cachedSmithyTexVer = texVer;
   return off;
 }
 

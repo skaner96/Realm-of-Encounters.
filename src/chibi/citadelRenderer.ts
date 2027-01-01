@@ -1,4 +1,12 @@
 import {
+  drawAnimeLongShadow,
+  drawAnimeStaircase25D,
+  drawAnimeStoneBlock25D,
+  drawSoftBorderMossPuffs,
+  getAnimeTextureVersion,
+  getAnimeTilePattern,
+} from './animeTextures.ts';
+import {
   FARM_GATE_CITADEL_X,
   FARM_GATE_HALF_W,
 } from './farmRenderer.ts';
@@ -8,6 +16,7 @@ import {
   SMITHY_GATE_CITADEL_Y,
   SMITHY_GATE_HALF_W,
 } from './smithyRenderer.ts';
+import { requestQueuedImage } from './assetLoader.ts';
 import type { GraveProp } from './types.ts';
 
 // World dimensions: Graveyard expanded ~3x area (2800×1720 = 4.82M vs old 1600×1000 = 1.6M)
@@ -51,6 +60,7 @@ export const CITADEL_PROPS: GraveProp[] = [
 ];
 
 let cachedCitadelBackdrop: HTMLCanvasElement | null = null;
+let cachedCitadelTexVer = -1;
 
 function seededRand(seed: number) {
   let s = seed >>> 0;
@@ -73,49 +83,67 @@ function drawWoodenLogWall(
   if (isHoriz) {
     const startX = Math.min(x1, x2);
     const len = Math.abs(x2 - x1);
-    ctx.fillStyle = '#24170f';
-    ctx.fillRect(startX, y1 - thickness / 2, len, thickness);
-    for (let lx = startX; lx < startX + len; lx += 22) {
-      const shade = 68 + ((lx * 7) % 18);
-      ctx.fillStyle = `rgb(${shade + 22}, ${shade - 4}, ${shade - 26})`;
-      ctx.strokeStyle = '#1b110b';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.roundRect(lx, y1 - thickness / 2 + 2, 20, thickness - 4, 4);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255, 224, 178, 0.14)';
-      ctx.fillRect(lx + 3, y1 - thickness / 2 + 5, 5, thickness - 12);
-    }
-    // Iron strap beam across logs
-    ctx.fillStyle = '#332b26';
-    ctx.fillRect(startX, y1 - 3, len, 6);
+    const yTop = y1 - thickness / 2;
+    drawAnimeStoneBlock25D(ctx, startX, yTop, len, thickness * 0.72, 16, {
+      topColor: '#c9c1b0',
+      topHighlight: '#ece5d6',
+      frontColor: '#918778',
+      frontDark: '#63594b',
+      outline: '#3b3026',
+      mortar: 'rgba(60, 48, 36, 0.38)',
+      mossColor: '#6b9044',
+      mossChance: 0.65,
+      seed: Math.round(startX + y1),
+      shadowColor: 'rgba(34, 24, 14, 0.32)',
+      shadowDx: 0,
+      shadowDy: 10,
+      warmRim: 'rgba(255, 248, 220, 0.5)',
+    });
+    // Timber battlement handrail trim running across sunlit stone wall
+    ctx.fillStyle = '#8b5e3c';
+    ctx.strokeStyle = '#3c2516';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(startX + 4, y1 - 8, Math.max(4, len - 8), 7, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 232, 190, 0.35)';
+    ctx.fillRect(startX + 6, y1 - 7, Math.max(2, len - 12), 2);
   } else {
     const startY = Math.min(y1, y2);
     const len = Math.abs(y2 - y1);
-    ctx.fillStyle = '#24170f';
-    ctx.fillRect(x1 - thickness / 2, startY, thickness, len);
-    for (let ly = startY; ly < startY + len; ly += 22) {
-      const shade = 66 + ((ly * 5) % 16);
-      ctx.fillStyle = `rgb(${shade + 22}, ${shade - 4}, ${shade - 26})`;
-      ctx.strokeStyle = '#1b110b';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.roundRect(x1 - thickness / 2 + 2, ly, thickness - 4, 20, 4);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255, 224, 178, 0.14)';
-      ctx.fillRect(x1 - thickness / 2 + 5, ly + 3, thickness - 12, 5);
-    }
-    ctx.fillStyle = '#332b26';
-    ctx.fillRect(x1 - 3, startY, 6, len);
+    drawAnimeStoneBlock25D(ctx, x1 - thickness / 2, startY, thickness, len, 14, {
+      topColor: '#c6beae',
+      topHighlight: '#e8e0cf',
+      frontColor: '#8d8374',
+      frontDark: '#5e5548',
+      outline: '#3b3026',
+      mortar: 'rgba(60, 48, 36, 0.38)',
+      mossColor: '#6b9044',
+      mossChance: 0.6,
+      seed: Math.round(x1 + startY),
+      shadowColor: 'rgba(34, 24, 14, 0.30)',
+      shadowDx: 9,
+      shadowDy: 6,
+      warmRim: 'rgba(255, 248, 220, 0.45)',
+    });
+    ctx.fillStyle = '#8b5e3c';
+    ctx.strokeStyle = '#3c2516';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x1 - 4, startY + 4, 8, Math.max(4, len - 8), 2);
+    ctx.fill();
+    ctx.stroke();
   }
   ctx.restore();
 }
 
 function getCitadelBackdrop(): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  if (cachedCitadelBackdrop) return cachedCitadelBackdrop;
+  const texVer = getAnimeTextureVersion();
+  if (cachedCitadelBackdrop && cachedCitadelTexVer === texVer) {
+    return cachedCitadelBackdrop;
+  }
 
   const off = document.createElement('canvas');
   off.width = CITADEL_W;
@@ -124,166 +152,241 @@ function getCitadelBackdrop(): HTMLCanvasElement | null {
   if (!ctx) return null;
   const rand = seededRand(88123);
 
-  // 1. Warm compacted courtyard earth base
-  const bg = ctx.createRadialGradient(
-    CITADEL_W * 0.48,
-    CITADEL_H * 0.5,
-    120,
-    CITADEL_W * 0.5,
-    CITADEL_H * 0.5,
-    CITADEL_W * 0.65
-  );
-  bg.addColorStop(0, '#5a4332');
-  bg.addColorStop(0.55, '#413024');
-  bg.addColorStop(1, '#261b14');
-  ctx.fillStyle = bg;
+  // 1. Warm sunlit Anime meadow grass base across Citadel grounds
+  const grassPat = getAnimeTilePattern(ctx, 'citadel_grass', 0.88);
+  if (grassPat) {
+    ctx.fillStyle = grassPat;
+    ctx.fillRect(0, 0, CITADEL_W, CITADEL_H);
+  } else {
+    const bg = ctx.createRadialGradient(
+      CITADEL_W * 0.48,
+      CITADEL_H * 0.5,
+      120,
+      CITADEL_W * 0.5,
+      CITADEL_H * 0.5,
+      CITADEL_W * 0.68
+    );
+    bg.addColorStop(0, '#7c9f52');
+    bg.addColorStop(0.6, '#658842');
+    bg.addColorStop(1, '#4c6d32');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, CITADEL_W, CITADEL_H);
+  }
+
+  // Warm sunlight golden wash from top-left for cohesive daylight mood
+  const sunWash = ctx.createLinearGradient(0, 0, CITADEL_W, CITADEL_H);
+  sunWash.addColorStop(0, 'rgba(255, 244, 200, 0.20)');
+  sunWash.addColorStop(0.55, 'rgba(255, 232, 175, 0.05)');
+  sunWash.addColorStop(1, 'rgba(56, 44, 32, 0.16)');
+  ctx.fillStyle = sunWash;
   ctx.fillRect(0, 0, CITADEL_W, CITADEL_H);
 
-  // Subtle dirt speckles & warm mossy courtyard patches
-  for (let i = 0; i < 420; i++) {
-    const px = rand() * CITADEL_W;
-    const py = rand() * CITADEL_H;
-    const r = 10 + rand() * 34;
-    ctx.fillStyle =
-      rand() > 0.5
-        ? 'rgba(116, 86, 62, 0.12)'
-        : 'rgba(30, 20, 14, 0.16)';
-    ctx.beginPath();
-    ctx.ellipse(px, py, r, r * 0.65, rand() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 2. Central warm stone courtyard plaza
-  const cx = 760;
-  const cy = CITADEL_H / 2;
-  ctx.save();
-  ctx.fillStyle = '#5c554c';
-  ctx.strokeStyle = '#2d261f';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.roundRect(cx - 260, cy - 220, 520, 440, 28);
-  ctx.fill();
-  ctx.stroke();
-
-  // Warm cut flagstones inside plaza
-  for (let py = cy - 196; py <= cy + 196; py += 44) {
-    for (let px = cx - 236; px <= cx + 236; px += 52) {
-      const shade = 86 + Math.round((rand() - 0.5) * 18);
-      ctx.fillStyle = `rgb(${shade + 8}, ${shade + 2}, ${shade - 8})`;
-      ctx.strokeStyle = '#332c24';
-      ctx.lineWidth = 1.6;
+  // Subtle sunlit wildflower tufts & clover clusters scattered in grass
+  for (let i = 0; i < 190; i++) {
+    const px = 64 + rand() * (CITADEL_W - 128);
+    const py = 64 + rand() * (CITADEL_H - 128);
+    if (rand() > 0.72) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(254, 240, 138, 0.75)' : 'rgba(255, 250, 240, 0.72)';
       ctx.beginPath();
-      ctx.roundRect(px - 23, py - 19, 46, 38, 5);
+      ctx.arc(px, py, 2.2 + rand() * 1.4, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
+    } else {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(134, 184, 78, 0.18)' : 'rgba(52, 82, 34, 0.16)';
+      ctx.beginPath();
+      ctx.ellipse(px, py, 10 + rand() * 18, 6 + rand() * 10, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
-  // Decorative inner ring around brazier
-  ctx.strokeStyle = 'rgba(251, 191, 36, 0.25)';
-  ctx.lineWidth = 3;
+
+  // 2. Central sunlit stone courtyard plaza (using seamless anime cobblestone pattern)
+  const cx = 760;
+  const cy = CITADEL_H / 2;
+  const plazaX = cx - 260;
+  const plazaY = cy - 220;
+  const plazaW = 520;
+  const plazaH = 440;
+  const stonePat = getAnimeTilePattern(ctx, 'citadel_stone', 0.72);
+
+  ctx.save();
+  // Soft outer grass/moss transition border
+  ctx.fillStyle = 'rgba(72, 102, 46, 0.36)';
+  ctx.beginPath();
+  ctx.roundRect(plazaX - 16, plazaY - 14, plazaW + 32, plazaH + 30, 36);
+  ctx.fill();
+
+  // Subtle 2.5D plaza elevation shadow on south/east side
+  ctx.fillStyle = 'rgba(34, 26, 18, 0.28)';
+  ctx.beginPath();
+  ctx.roundRect(plazaX + 6, plazaY + 8, plazaW, plazaH, 28);
+  ctx.fill();
+
+  // Plaza stone base fill
+  ctx.beginPath();
+  ctx.roundRect(plazaX, plazaY, plazaW, plazaH, 28);
+  ctx.fillStyle = stonePat ?? '#b7afa0';
+  ctx.fill();
+
+  // Warm daylight bevel glaze on plaza
+  const plazaGlaze = ctx.createLinearGradient(plazaX, plazaY, plazaX + plazaW, plazaY + plazaH);
+  plazaGlaze.addColorStop(0, 'rgba(255, 248, 224, 0.18)');
+  plazaGlaze.addColorStop(0.5, 'rgba(235, 220, 195, 0.04)');
+  plazaGlaze.addColorStop(1, 'rgba(64, 52, 38, 0.14)');
+  ctx.fillStyle = plazaGlaze;
+  ctx.fill();
+
+  // Hand-inked carved stone curb border
+  ctx.strokeStyle = '#4e4234';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 248, 222, 0.42)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(plazaX + 6, plazaY + 6, plazaW - 12, plazaH - 12, 24);
+  ctx.stroke();
+
+  // Decorative sunlit sandstone compass medallion around the Goddess Statue
+  ctx.fillStyle = 'rgba(244, 232, 200, 0.32)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 118, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(180, 134, 62, 0.48)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 118, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 246, 200, 0.48)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(cx, cy, 92, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
-  // 3. Rustic wooden plank walkway leading from center to right exit gate
-  for (let x = cx + 260; x <= CITADEL_W - 44; x += 28) {
-    const shade = 82 + Math.round((rand() - 0.5) * 14);
-    ctx.fillStyle = `rgb(${shade + 28}, ${shade}, ${shade - 26})`;
-    ctx.strokeStyle = '#24170e';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(x, cy - 68, 25, 136, 3);
-    ctx.fill();
-    ctx.stroke();
-    // Plank nail dots
-    ctx.fillStyle = '#2b221c';
-    ctx.beginPath();
-    ctx.arc(x + 12, cy - 56, 2, 0, Math.PI * 2);
-    ctx.arc(x + 12, cy + 56, 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  // Soft moss tufts softening plaza-to-grass edges
+  drawSoftBorderMossPuffs(ctx, plazaX + 18, plazaY, plazaX + plazaW - 18, plazaY, 'rgba(92, 134, 56, 0.62)', 38, 11);
+  drawSoftBorderMossPuffs(ctx, plazaX + 18, plazaY + plazaH, plazaX + plazaW - 18, plazaY + plazaH, 'rgba(72, 112, 46, 0.64)', 38, 12);
+  drawSoftBorderMossPuffs(ctx, plazaX, plazaY + 20, plazaX, plazaY + plazaH - 20, 'rgba(84, 126, 52, 0.6)', 38, 13);
+  drawSoftBorderMossPuffs(ctx, plazaX + plazaW, plazaY + 20, plazaX + plazaW, plazaY + plazaH - 20, 'rgba(76, 116, 48, 0.6)', 38, 14);
 
-  // Side plank walkways to upper/lower courtyard areas
-  for (let y = 175; y <= CITADEL_H - 175; y += 26) {
-    if (y > cy - 220 && y < cy + 220) continue;
-    const shade = 78 + Math.round((rand() - 0.5) * 14);
-    ctx.fillStyle = `rgb(${shade + 24}, ${shade - 2}, ${shade - 24})`;
-    ctx.strokeStyle = '#24170e';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.roundRect(cx - 56, y, 112, 23, 3);
-    ctx.fill();
-    ctx.stroke();
-  }
+  // 3. Textured cobblestone & warm cedar walkway leading from center to right exit gate
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(cx + 256, cy - 68, CITADEL_W - 44 - (cx + 256), 136, 8);
+  ctx.fillStyle = stonePat ?? '#b2a896';
+  ctx.fill();
+  ctx.strokeStyle = '#4e4234';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.restore();
+  drawSoftBorderMossPuffs(ctx, cx + 260, cy - 68, CITADEL_W - 50, cy - 68, 'rgba(84, 126, 52, 0.58)', 36, 21);
+  drawSoftBorderMossPuffs(ctx, cx + 260, cy + 68, CITADEL_W - 50, cy + 68, 'rgba(68, 108, 44, 0.62)', 36, 22);
+  // Subtle sunlit stone steps at east plaza exit
+  drawAnimeStaircase25D(ctx, cx + 252, cy - 58, 32, 116, 3, {
+    topColor: '#d9d0be',
+    riserColor: '#9c907c',
+    outline: '#4a3e30',
+    horizontal: true,
+  });
 
-  // West porch floorboards near left wall
-  for (let x = 86; x < cx - 260; x += 28) {
-    const shade = 74 + Math.round((rand() - 0.5) * 12);
-    ctx.fillStyle = `rgb(${shade + 22}, ${shade - 4}, ${shade - 26})`;
-    ctx.strokeStyle = '#24170e';
-    ctx.lineWidth = 1.4;
+  // Side stone walkways north & south from plaza
+  for (const [sy, sh] of [
+    [168, cy - 220 - 168],
+    [cy + 220, CITADEL_H - 168 - (cy + 220)],
+  ] as const) {
+    ctx.save();
     ctx.beginPath();
-    ctx.roundRect(x, cy - 54, 25, 108, 3);
+    ctx.roundRect(cx - 56, sy, 112, sh, 8);
+    ctx.fillStyle = stonePat ?? '#afa695';
     ctx.fill();
+    ctx.strokeStyle = '#4e4234';
+    ctx.lineWidth = 2.6;
     ctx.stroke();
+    ctx.restore();
   }
+  drawAnimeStaircase25D(ctx, cx - 54, cy - 228, 108, 28, 3, {
+    topColor: '#d9d0be',
+    riserColor: '#9c907c',
+    outline: '#4a3e30',
+  });
+  drawAnimeStaircase25D(ctx, cx - 54, cy + 200, 108, 28, 3, {
+    topColor: '#d9d0be',
+    riserColor: '#9c907c',
+    outline: '#4a3e30',
+  });
 
-  // Flagstone path branching north from main walkway up to the Blacksmith Shop
-  for (let py = BLACKSMITH_DOOR_Y + 28; py <= cy - 72; py += 36) {
-    for (let ox = -34; ox <= 34; ox += 34) {
-      const shade = 80 + Math.round((rand() - 0.5) * 16);
-      ctx.fillStyle = `rgb(${shade + 8}, ${shade + 2}, ${shade - 6})`;
-      ctx.strokeStyle = '#2b221a';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(BLACKSMITH_DOOR_X + ox - 15, py - 15, 30, 28, 5);
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
-  // Stone apron underneath Blacksmith Shop footprint
-  ctx.fillStyle = '#474039';
-  ctx.strokeStyle = '#231d17';
+  // West stone porch path near left Citadel wall
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(56, cy - 54, cx - 260 - 56, 108, 8);
+  ctx.fillStyle = stonePat ?? '#b2a896';
+  ctx.fill();
+  ctx.strokeStyle = '#4e4234';
   ctx.lineWidth = 2.6;
+  ctx.stroke();
+  ctx.restore();
+  drawSoftBorderMossPuffs(ctx, 64, cy - 54, cx - 264, cy - 54, 'rgba(84, 126, 52, 0.56)', 36, 25);
+  drawSoftBorderMossPuffs(ctx, 64, cy + 54, cx - 264, cy + 54, 'rgba(72, 110, 44, 0.6)', 36, 26);
+
+  // Flagstone path branching north to Blacksmith Shop
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(BLACKSMITH_DOOR_X - 48, BLACKSMITH_DOOR_Y + 12, 96, cy - 68 - (BLACKSMITH_DOOR_Y + 12), 10);
+  ctx.fillStyle = stonePat ?? '#aaa190';
+  ctx.fill();
+  ctx.strokeStyle = '#4e4234';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+  ctx.restore();
+
+  // Warm stone apron underneath Blacksmith Shop footprint
+  ctx.save();
+  ctx.fillStyle = 'rgba(34, 24, 16, 0.28)';
+  ctx.beginPath();
+  ctx.roundRect(BLACKSMITH_X - 144, BLACKSMITH_Y - 64, 296, 178, 14);
+  ctx.fill();
+  ctx.fillStyle = stonePat ?? '#8c8375';
+  ctx.strokeStyle = '#42362a';
+  ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.roundRect(BLACKSMITH_X - 148, BLACKSMITH_Y - 72, 296, 178, 12);
   ctx.fill();
   ctx.stroke();
+  ctx.restore();
 
-  // Rustic earthen farm path branching bottom-left toward the Farm Gate
+  // Warm earthen farm path branching bottom-left toward the Farm Gate
   ctx.save();
-  ctx.strokeStyle = '#6f5136';
-  ctx.lineWidth = 76;
+  ctx.strokeStyle = 'rgba(84, 118, 48, 0.45)';
+  ctx.lineWidth = 92;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
   ctx.moveTo(cx - 240, cy + 165);
   ctx.quadraticCurveTo(330, 740, FARM_GATE_CITADEL_X, CITADEL_H - 36);
   ctx.stroke();
-  ctx.strokeStyle = '#8b6847';
-  ctx.lineWidth = 48;
+  ctx.strokeStyle = '#b48d5e';
+  ctx.lineWidth = 72;
+  ctx.stroke();
+  ctx.strokeStyle = '#cfae7e';
+  ctx.lineWidth = 44;
   ctx.stroke();
   ctx.restore();
 
-  // Stone forge path branching top-left toward the Thợ Rèn portal
+  // Cobblestone forge path branching top-left toward the Thợ Rèn portal
   ctx.save();
-  ctx.strokeStyle = '#4f463e';
-  ctx.lineWidth = 72;
+  ctx.strokeStyle = '#5c5043';
+  ctx.lineWidth = 74;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
   ctx.moveTo(cx - 235, cy - 160);
   ctx.quadraticCurveTo(320, 225, SMITHY_GATE_CITADEL_X, 42);
   ctx.stroke();
-  ctx.strokeStyle = '#685c51';
-  ctx.lineWidth = 44;
+  ctx.strokeStyle = stonePat ?? '#9c9282';
+  ctx.lineWidth = 60;
   ctx.stroke();
   ctx.restore();
 
-  // 4. Perimeter rustic wooden palisade log walls (with exit gates on RIGHT edge, BOTTOM-LEFT Farm gate, and TOP-LEFT Thợ Rèn portal)
+  // 4. Perimeter 2.5D Anime stone fortress walls (keeping all exit openings exact)
   const wt = 34;
-  // Top wall split around top-left Thợ Rèn portal opening
   drawWoodenLogWall(ctx, 22, 24, SMITHY_GATE_CITADEL_X - SMITHY_GATE_HALF_W, 24, wt);
   drawWoodenLogWall(
     ctx,
@@ -293,7 +396,6 @@ function getCitadelBackdrop(): HTMLCanvasElement | null {
     24,
     wt
   );
-  // Bottom wall split around bottom-left Farm Gate opening
   drawWoodenLogWall(ctx, 22, CITADEL_H - 24, FARM_GATE_CITADEL_X - FARM_GATE_HALF_W, CITADEL_H - 24, wt);
   drawWoodenLogWall(
     ctx,
@@ -304,7 +406,6 @@ function getCitadelBackdrop(): HTMLCanvasElement | null {
     wt
   );
   drawWoodenLogWall(ctx, 24, 24, 24, CITADEL_H - 24, wt);
-  // Right wall split around gate opening
   drawWoodenLogWall(ctx, CITADEL_W - 24, 24, CITADEL_W - 24, CITADEL_GATE_Y - GATE_HALF_H, wt);
   drawWoodenLogWall(
     ctx,
@@ -315,39 +416,56 @@ function getCitadelBackdrop(): HTMLCanvasElement | null {
     wt
   );
 
-  // Corner wooden watch platforms
+  // Corner 2.5D stone watchtowers
   const corners: [number, number][] = [
     [64, 64],
     [CITADEL_W - 64, 64],
     [64, CITADEL_H - 64],
     [CITADEL_W - 64, CITADEL_H - 64],
   ];
-  for (const [tx, ty] of corners) {
-    ctx.fillStyle = '#5f402a';
-    ctx.strokeStyle = '#1b110b';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.roundRect(tx - 38, ty - 38, 76, 76, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 220, 170, 0.16)';
-    ctx.lineWidth = 1.6;
-    ctx.strokeRect(tx - 29, ty - 29, 58, 58);
+  for (let i = 0; i < corners.length; i++) {
+    const [tx, ty] = corners[i];
+    drawAnimeStoneBlock25D(ctx, tx - 38, ty - 38, 76, 70, 20, {
+      topColor: '#d0c8b6',
+      topHighlight: '#f2ebdb',
+      frontColor: '#918778',
+      frontDark: '#63594b',
+      outline: '#3a2e22',
+      mossColor: '#6f9246',
+      mossChance: 0.7,
+      seed: 300 + i,
+      radius: 8,
+      showCrest: true,
+    });
   }
 
-  // Rustic warm banner rugs along the north wall
+  // Sunlit crimson-gold royal banners draped along the north stone wall
   const banners = [400, 760, 1120];
   for (const bx of banners) {
-    ctx.fillStyle = '#7f1d1d';
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 1.8;
+    ctx.fillStyle = 'rgba(28, 20, 14, 0.28)';
     ctx.beginPath();
-    ctx.roundRect(bx - 16, 44, 32, 42, 4);
+    ctx.roundRect(bx - 13, 46, 32, 46, 4);
+    ctx.fill();
+    ctx.fillStyle = '#991b1b';
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(bx - 16, 42);
+    ctx.lineTo(bx + 16, 42);
+    ctx.lineTo(bx + 16, 78);
+    ctx.lineTo(bx, 88);
+    ctx.lineTo(bx - 16, 78);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(bx, 60, 5.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   cachedCitadelBackdrop = off;
+  cachedCitadelTexVer = texVer;
   return off;
 }
 
@@ -560,310 +678,163 @@ export function drawCitadelProp2D(
   ctx.translate(prop.x, prop.y);
   ctx.scale(prop.scale, prop.scale);
 
-  // Soft contact shadow
-  ctx.fillStyle = 'rgba(15, 10, 6, 0.52)';
-  ctx.beginPath();
-  ctx.ellipse(3, 12, prop.radius * 1.25, prop.radius * 0.62, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Directional sunlit contact shadow
+  drawAnimeLongShadow(
+    ctx,
+    0,
+    8,
+    prop.radius * 1.18,
+    prop.radius * 0.56,
+    8,
+    6,
+    'rgba(32, 24, 14, 0.34)'
+  );
 
   if (prop.kind === 'crypt') {
-    // Majestic Goddess Statue of Restoration (Bức tượng Nữ Thần Hồi Phục)
-    // 1. Multi-tiered marble pedestal
-    // Bottom plinth step
-    ctx.fillStyle = '#94a3b8';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.ellipse(0, 10, 34, 15, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Anime 2D Goddess Statue of Restoration (Bức tượng Nữ Thần Hồi Phục)
+    const ink = '#3b4252';
+    const statueImg = requestQueuedImage('/assets/aistudio/1000013585_6e8925aa.png', 3);
 
-    ctx.fillStyle = '#cbd5e1';
+    // 1. Ground contact shadow directly on plaza floor
+    ctx.fillStyle = 'rgba(15, 10, 5, 0.48)';
     ctx.beginPath();
-    ctx.ellipse(0, 7, 34, 15, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 3, 36, 14, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Middle pedestal tier with gold trim
-    ctx.fillStyle = '#e2e8f0';
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.roundRect(-24, -14, 48, 22, 5);
-    ctx.fill();
-    ctx.stroke();
-
-    // Gold filigree band on pedestal
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(-24, -6, 48, 3.5);
-    ctx.fillStyle = '#fde68a';
-    ctx.fillRect(-24, -5, 48, 1.2);
-
-    // Relief carved life leaf on pedestal front
-    ctx.fillStyle = '#10b981';
-    ctx.beginPath();
-    ctx.arc(0, -3, 3, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Top pedestal slab
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(0, -14, 22, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // 2. Sculpted wings (outstretched majestically in white alabaster)
-    const wingFlap = Math.sin(elapsed * 1.4) * 1.5;
+    // 2. Floor blessing magic circle / rune ring on ground plaza
     ctx.save();
-    // Left Wing
-    ctx.fillStyle = '#f1f5f9';
-    ctx.strokeStyle = '#94a3b8';
+    ctx.translate(0, 0);
+    ctx.scale(1, 0.38);
+    ctx.rotate(elapsed * 0.75);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 36, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(-10, -34);
-    ctx.bezierCurveTo(-26, -42, -44, -58 + wingFlap, -42, -74 + wingFlap);
-    ctx.bezierCurveTo(-38, -66, -30, -56, -22, -50);
-    ctx.bezierCurveTo(-32, -44, -28, -36, -14, -28);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Left feather lines
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(-36, -66 + wingFlap);
-    ctx.lineTo(-24, -48);
-    ctx.moveTo(-28, -52);
-    ctx.lineTo(-18, -38);
-    ctx.stroke();
-
-    // Right Wing
-    ctx.fillStyle = '#f1f5f9';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(10, -34);
-    ctx.bezierCurveTo(26, -42, 44, -58 + wingFlap, 42, -74 + wingFlap);
-    ctx.bezierCurveTo(38, -66, 30, -56, 22, -50);
-    ctx.bezierCurveTo(32, -44, 28, -36, 14, -28);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Right feather lines
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(36, -66 + wingFlap);
-    ctx.lineTo(24, -48);
-    ctx.moveTo(28, -52);
-    ctx.lineTo(18, -38);
+    ctx.arc(0, 0, 26, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
-    // 3. Flowing Alabaster Robes & Body
-    // Lower draped skirt
-    ctx.fillStyle = '#e2e8f0';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(-14, -14);
-    ctx.lineTo(-10, -42);
-    ctx.lineTo(10, -42);
-    ctx.lineTo(14, -14);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    // 3. Scaled up 1.42x majestic statue & halo group (grounded at y = 0)
+    ctx.save();
+    ctx.translate(0, 0);
+    ctx.scale(1.42, 1.42);
 
-    // Front draped cloth folds
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.moveTo(-7, -40);
-    ctx.lineTo(-11, -14);
-    ctx.lineTo(0, -13);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(7, -40);
-    ctx.lineTo(11, -14);
-    ctx.lineTo(0, -13);
-    ctx.closePath();
-    ctx.fill();
-
-    // Robe fold shadow lines
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(-4, -38);
-    ctx.lineTo(-5, -14);
-    ctx.moveTo(4, -38);
-    ctx.lineTo(5, -14);
-    ctx.stroke();
-
-    // Gold waist sash
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(-9, -43, 18, 3.2);
-
-    // Torso & graceful chest
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.roundRect(-8, -55, 16, 14, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    // 4. Serene Head, Crown & Golden Halo
-    // Serene head
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(0, -62, 7.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Wavy marble hair locks
-    ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath();
-    ctx.ellipse(-6, -60, 3, 7, 0.2, 0, Math.PI * 2);
-    ctx.ellipse(6, -60, 3, 7, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Golden tiara / crown
-    ctx.fillStyle = '#f59e0b';
-    ctx.beginPath();
-    ctx.moveTo(-5, -67);
-    ctx.lineTo(-2, -71);
-    ctx.lineTo(0, -68);
-    ctx.lineTo(2, -71);
-    ctx.lineTo(5, -67);
-    ctx.closePath();
-    ctx.fill();
-
-    // Golden Radiant Halo hovering behind head
-    const haloGlow = ctx.createRadialGradient(0, -65, 4, 0, -65, 20);
-    haloGlow.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
-    haloGlow.addColorStop(0.5, 'rgba(250, 204, 21, 0.45)');
-    haloGlow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    // Radiant divine halo behind head
+    const haloPulse = 0.88 + 0.16 * Math.sin(elapsed * 2.2);
+    const haloGlow = ctx.createRadialGradient(0, -62, 6, 0, -62, 44 * haloPulse);
+    haloGlow.addColorStop(0, 'rgba(254, 240, 138, 0.96)');
+    haloGlow.addColorStop(0.48, 'rgba(250, 204, 21, 0.58)');
+    haloGlow.addColorStop(0.82, 'rgba(56, 189, 248, 0.32)');
+    haloGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
     ctx.fillStyle = haloGlow;
     ctx.beginPath();
-    ctx.arc(0, -65, 20, 0, Math.PI * 2);
+    ctx.arc(0, -62, 44 * haloPulse, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(0, -66, 11, 0, Math.PI * 2);
-    ctx.stroke();
+    if (statueImg && statueImg.complete && statueImg.naturalWidth > 0) {
+      // Render user's attached artwork as Goddess Statue skin standing directly on ground
+      ctx.drawImage(statueImg, -46, -118, 92, 120);
+    } else {
+      // Fallback procedural silhouette while image loads
+      ctx.fillStyle = '#e2e8f0';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(-18, -100, 36, 100, 14);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
 
-    // 5. Outstretched hands holding the Sacred Chalice of Living Water
-    // Outstretched marble arms
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-8, -50);
-    ctx.lineTo(-4, -46);
-    ctx.lineTo(0, -45);
-    ctx.lineTo(4, -46);
-    ctx.lineTo(8, -50);
-    ctx.stroke();
-
-    // Sacred Golden Chalice
-    ctx.fillStyle = '#fbbf24';
-    ctx.strokeStyle = '#d97706';
-    ctx.lineWidth = 1.4;
-    // Chalice stem & base
-    ctx.fillRect(-2, -44, 4, 6);
-    ctx.fillRect(-4, -38, 8, 2);
-    // Chalice cup
-    ctx.beginPath();
-    ctx.moveTo(-5.5, -44);
-    ctx.quadraticCurveTo(0, -40, 5.5, -44);
-    ctx.lineTo(5, -49);
-    ctx.lineTo(-5, -49);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Glowing holy celestial nectar inside chalice
-    const nectarGlow = ctx.createRadialGradient(0, -48, 1, 0, -48, 14);
-    nectarGlow.addColorStop(0, 'rgba(110, 231, 183, 0.95)');
-    nectarGlow.addColorStop(0.5, 'rgba(52, 211, 153, 0.65)');
-    nectarGlow.addColorStop(1, 'rgba(52, 211, 153, 0)');
-    ctx.fillStyle = nectarGlow;
-    ctx.beginPath();
-    ctx.arc(0, -48, 14, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#34d399';
-    ctx.beginPath();
-    ctx.ellipse(0, -49, 4, 1.8, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Floating green crosses (+) and sparkles rising from chalice and statue
-    for (let s = 0; s < 5; s++) {
-      const cycle = (elapsed * 0.45 + s * 0.2) % 1;
-      const sx = Math.sin(elapsed * 2 + s * 1.5) * (10 + s * 4);
-      const sy = -46 - cycle * 38;
-      const alpha = Math.sin(cycle * Math.PI) * 0.9;
+    // 4. Enhanced Divine Blessing Effects (Orbiting lotuses, swirling mist ribbons, sparkling particles) scaled to match
+    for (let l = 0; l < 4; l++) {
+      const angle = elapsed * 1.0 + l * ((Math.PI * 2) / 4);
+      const orbitX = Math.cos(angle) * (52 + Math.sin(elapsed * 1.4 + l) * 7);
+      const orbitY = -68 + Math.sin(angle * 2.2) * 24;
+      const lotusScale = 0.8 + 0.22 * Math.sin(elapsed * 2.8 + l);
 
       ctx.save();
-      ctx.globalAlpha = alpha;
-      if (s % 2 === 0) {
-        ctx.strokeStyle = '#34d399';
-        ctx.lineWidth = 1.8;
+      ctx.translate(orbitX, orbitY);
+      ctx.scale(lotusScale, lotusScale);
+      ctx.fillStyle = '#fef08a';
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 1.2;
+      for (let p = 0; p < 5; p++) {
+        const pa = p * ((Math.PI * 2) / 5);
         ctx.beginPath();
-        ctx.moveTo(sx - 3.5, sy);
-        ctx.lineTo(sx + 3.5, sy);
-        ctx.moveTo(sx, sy - 3.5);
-        ctx.lineTo(sx, sy + 3.5);
+        ctx.ellipse(Math.cos(pa) * 4.5, Math.sin(pa) * 4.5, 5.5, 2.8, pa, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
-      } else {
-        ctx.fillStyle = '#fde047';
+      }
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Swirling golden blessing mist & sparkling particles
+    for (let s = 0; s < 12; s++) {
+      const cycle = (elapsed * 0.5 + s * 0.083) % 1;
+      const sx = Math.sin(elapsed * 2.4 + s * 1.2) * (28 + s * 3.5);
+      const sy = -10 - cycle * 125;
+      const alpha = Math.sin(cycle * Math.PI) * 0.95;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (s % 3 === 0) {
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 2.1;
         ctx.beginPath();
-        ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+        ctx.moveTo(sx - 4.5, sy);
+        ctx.lineTo(sx + 4.5, sy);
+        ctx.moveTo(sx, sy - 4.5);
+        ctx.lineTo(sx, sy + 4.5);
+        ctx.stroke();
+      } else if (s % 3 === 1) {
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 4, 1.8, s, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     }
-
-    // 6. Nameplate / Sacred Title Label
-    ctx.save();
-    ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    // Label backing plate
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(-58, -98, 116, 20, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    // Title text with soft glowing shine
-    ctx.fillStyle = '#fef08a';
-    ctx.fillText('NỮ THẦN HỒI PHỤC', 0, -88);
-    ctx.restore();
+    // Nameplate completely removed per requirement.
   } else if (prop.kind === 'boulder') {
-    // Wooden supply barrel
-    ctx.fillStyle = '#7c4d2e';
-    ctx.strokeStyle = '#1f130c';
-    ctx.lineWidth = 2.2;
+    // Cel-shaded Anime oak supply barrel with wood grain & iron hoops
+    const barrelGrad = ctx.createLinearGradient(-17, -22, 17, 12);
+    barrelGrad.addColorStop(0, '#b97e4c');
+    barrelGrad.addColorStop(0.55, '#8c5832');
+    barrelGrad.addColorStop(1, '#58341c');
+    ctx.fillStyle = barrelGrad;
+    ctx.strokeStyle = '#331d0e';
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
     ctx.roundRect(-17, -22, 34, 34, 10);
     ctx.fill();
     ctx.stroke();
 
+    // Vertical stave grain lines
+    ctx.strokeStyle = 'rgba(46, 26, 12, 0.42)';
+    ctx.lineWidth = 1.1;
+    for (const sx of [-8, 0, 8]) {
+      ctx.beginPath();
+      ctx.moveTo(sx, -18);
+      ctx.lineTo(sx, 10);
+      ctx.stroke();
+    }
+
     // Iron barrel hoops
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#3f4b5b';
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.moveTo(-16, -12);
     ctx.lineTo(16, -12);
@@ -871,56 +842,109 @@ export function drawCitadelProp2D(
     ctx.lineTo(16, 2);
     ctx.stroke();
 
-    // Barrel top rim
-    ctx.fillStyle = '#9a643d';
-    ctx.strokeStyle = '#24170f';
+    // Sunlit barrel lid
+    ctx.fillStyle = '#cc9562';
+    ctx.strokeStyle = '#331d0e';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.ellipse(0, -21, 15, 7, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 240, 205, 0.48)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(-2, -22, 10, 4, 0, Math.PI, Math.PI * 1.85);
+    ctx.stroke();
   } else if (prop.kind === 'tombstone') {
-    // Rustic wooden crate
-    ctx.fillStyle = '#805232';
-    ctx.strokeStyle = '#1f130c';
-    ctx.lineWidth = 2.2;
+    // 2.5D Anime wooden supply crate with sunlit lid & diagonal braces
+    const crateGrad = ctx.createLinearGradient(-20, -24, 20, 12);
+    crateGrad.addColorStop(0, '#c28b57');
+    crateGrad.addColorStop(0.55, '#8e5d34');
+    crateGrad.addColorStop(1, '#5e3a1e');
+    ctx.fillStyle = crateGrad;
+    ctx.strokeStyle = '#331e0f';
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
     ctx.roundRect(-20, -22, 40, 34, 4);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = '#4e301c';
-    ctx.lineWidth = 2;
+    // Sunlit top bevel lid
+    ctx.fillStyle = '#d39f6b';
     ctx.beginPath();
-    ctx.moveTo(-18, -18);
-    ctx.lineTo(18, 8);
-    ctx.moveTo(18, -18);
-    ctx.lineTo(-18, 8);
+    ctx.roundRect(-20, -26, 40, 10, 3);
+    ctx.fill();
     ctx.stroke();
-  } else {
-    // Wooden lantern post
-    ctx.fillStyle = '#4a3222';
-    ctx.strokeStyle = '#1c120c';
-    ctx.lineWidth = 2;
-    ctx.fillRect(-5, -52, 10, 62);
-    ctx.strokeRect(-5, -52, 10, 62);
 
-    ctx.fillRect(-5, -50, 18, 6);
-    const glow = ctx.createRadialGradient(11, -38, 2, 11, -38, 44);
-    glow.addColorStop(0, 'rgba(253, 224, 71, 0.55)');
+    // Diagonal cross planks
+    ctx.strokeStyle = '#5a381d';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-16, -14);
+    ctx.lineTo(16, 9);
+    ctx.moveTo(16, -14);
+    ctx.lineTo(-16, 9);
+    ctx.stroke();
+
+    // Brass corner rivets
+    ctx.fillStyle = '#d4a359';
+    for (const [rx, ry] of [
+      [-15, -13],
+      [15, -13],
+      [-15, 7],
+      [15, 7],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Ornate Anime courtyard lamp post with warm daylight halo
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.ellipse(0, 8, 9, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#5a3b24';
+    ctx.strokeStyle = '#29190e';
+    ctx.lineWidth = 2;
+    ctx.fillRect(-4.5, -52, 9, 60);
+    ctx.strokeRect(-4.5, -52, 9, 60);
+
+    // Curved wrought-iron scroll bracket
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -48);
+    ctx.quadraticCurveTo(10, -54, 14, -44);
+    ctx.stroke();
+
+    const glow = ctx.createRadialGradient(13, -38, 2, 13, -38, 42);
+    glow.addColorStop(0, 'rgba(254, 240, 138, 0.52)');
     glow.addColorStop(1, 'rgba(253, 224, 71, 0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(11, -38, 44, 0, Math.PI * 2);
+    ctx.arc(13, -38, 42, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#fde68a';
-    ctx.strokeStyle = '#1f130c';
+    ctx.fillStyle = '#fef08a';
+    ctx.strokeStyle = '#78350f';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.roundRect(6, -44, 10, 13, 3);
+    ctx.roundRect(7.5, -44, 11, 13, 3);
     ctx.fill();
     ctx.stroke();
+    // Little peaked lantern cap
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.moveTo(5.5, -43);
+    ctx.lineTo(13, -49);
+    ctx.lineTo(20.5, -43);
+    ctx.closePath();
+    ctx.fill();
   }
 
   ctx.restore();

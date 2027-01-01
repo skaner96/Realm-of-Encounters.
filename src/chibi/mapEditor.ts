@@ -1,18 +1,49 @@
+import {
+  CITADEL_TREE_PALETTE,
+  drawAnimeBush25D,
+  drawAnimeOreRock25D,
+  drawAnimeStoneBlock25D,
+  drawAnimeTree25D,
+  getAnimeTilePattern,
+} from './animeTextures.ts';
+import {
+  drawDynamicProp2D,
+  drawDynamicTile2D,
+  getDynamicVisualImageSrc,
+  sanitizeDynamicImageSrc,
+} from './dynamicRenderer.ts';
 import { drawGraveProp2D } from './graveyardRenderer.ts';
+import {
+  CUSTOM_NPC_PARTS_STORAGE_KEY,
+  NPCS_STORAGE_KEY,
+  STARTER_NPCS,
+  extractUsedCustomParts,
+  sanitizeCustomPartsList,
+  sanitizeNpcAppearance,
+  type CustomNpcPart,
+  type GameNpc,
+  type NpcAppearance,
+} from '../components/NpcAvatarSvg.tsx';
+import { npcAppearanceToLegacyCustomAppearance } from './npcBridge.ts';
 import type {
   CharacterGender,
+  DynamicTileSpec,
+  DynamicVisualSpec,
   EditorBrush,
   EditorCategory,
   EditorMapJson,
   EditorMode,
   EditorPlacedItem,
-  FaceStyleId,
   GameZone,
   GraveProp,
-  HairStyleId,
   NpcAccessoryId,
+  NpcBeardStyleId,
   NpcBodyBuildId,
   NpcCustomAppearance,
+  NpcFaceStyleId,
+  NpcHairStyleId,
+  NpcHatStyleId,
+  NpcHeldItemId,
   OutfitStyleId,
   WorldNpc,
 } from './types.ts';
@@ -259,67 +290,90 @@ export function drawBlankMapFloor2D(
   viewTop: number,
   viewRight: number,
   viewBottom: number,
-  tileSize = EDITOR_CELL_SIZE
+  tileSize = EDITOR_CELL_SIZE,
+  dynamicTiles?: DynamicTileSpec[],
+  elapsed = 0
 ) {
-  ctx.fillStyle = '#202b25';
+  // Seamless hand-painted Anime meadow grass base (matching Citadel daylight tone)
+  const grassPat = getAnimeTilePattern(ctx, 'citadel_grass', 0.9);
+  ctx.fillStyle = grassPat ?? '#587842';
   ctx.fillRect(0, 0, worldW, worldH);
 
+  // Subtle warm top-left sunlight gradient
+  const sunWash = ctx.createLinearGradient(0, 0, worldW, worldH);
+  sunWash.addColorStop(0, 'rgba(255, 245, 200, 0.16)');
+  sunWash.addColorStop(0.6, 'rgba(255, 232, 175, 0.03)');
+  sunWash.addColorStop(1, 'rgba(30, 34, 24, 0.2)');
+  ctx.fillStyle = sunWash;
+  ctx.fillRect(0, 0, worldW, worldH);
+
+  // Custom JSON floor / ground tiles (imageBase64, spriteUrl, or procedural Anime patterns)
+  if (dynamicTiles && dynamicTiles.length > 0) {
+    const cs = Math.max(16, tileSize);
+    for (const tile of dynamicTiles) {
+      const tx = tile.c * cs;
+      const ty = tile.r * cs;
+      const tw = (tile.w ?? 1) * cs;
+      const th = (tile.h ?? 1) * cs;
+      if (tx + tw < viewLeft || tx > viewRight || ty + th < viewTop || ty > viewBottom) {
+        continue;
+      }
+      drawDynamicTile2D(ctx, tile, cs, elapsed);
+    }
+  }
+
+  // Soft translucent grid hint so custom map tiles remain cleanly aligned
   const tile = Math.max(16, tileSize);
   const startC = Math.max(0, Math.floor(viewLeft / tile));
   const endC = Math.min(Math.ceil(worldW / tile) - 1, Math.floor(viewRight / tile));
   const startR = Math.max(0, Math.floor(viewTop / tile));
   const endR = Math.min(Math.ceil(worldH / tile) - 1, Math.floor(viewBottom / tile));
 
-  for (let r = startR; r <= endR; r++) {
-    for (let c = startC; c <= endC; c++) {
-      const x = c * tile;
-      const y = r * tile;
-      const checker = (c + r) % 2 === 0;
-      ctx.fillStyle = checker ? '#24312a' : '#212c26';
-      ctx.fillRect(x, y, tile, tile);
-
-      // Subtle deterministic grass speckle
-      const seed = Math.sin(c * 19.31 + r * 57.17) * 43758.5453;
-      const n = seed - Math.floor(seed);
-      if (n > 0.72) {
-        ctx.fillStyle = 'rgba(74, 222, 128, 0.08)';
-        ctx.beginPath();
-        ctx.ellipse(
-          x + tile * 0.3 + (n * tile * 0.35) % (tile * 0.4),
-          y + tile * 0.34 + (n * tile * 0.5) % (tile * 0.35),
-          Math.max(5, tile * 0.14),
-          Math.max(3, tile * 0.075),
-          0.2,
-          0,
-          Math.PI * 2
-        );
-        ctx.fill();
-      }
-    }
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 248, 224, 0.075)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let c = startC; c <= endC + 1; c++) {
+    const x = c * tile;
+    ctx.moveTo(x, startR * tile);
+    ctx.lineTo(x, (endR + 1) * tile);
   }
+  for (let r = startR; r <= endR + 1; r++) {
+    const y = r * tile;
+    ctx.moveTo(startC * tile, y);
+    ctx.lineTo((endC + 1) * tile, y);
+  }
+  ctx.stroke();
+  ctx.restore();
 
-  // Center compass courtyard pad scaled gracefully for small or large maps
+  // Center textured stone compass pad scaled gracefully for small or large maps
   const cx = worldW * 0.5;
   const cy = worldH * 0.5;
   const padRadius = Math.min(118, Math.max(36, Math.min(worldW, worldH) * 0.18));
+  const stonePat = getAnimeTilePattern(ctx, 'citadel_stone', 0.72);
   ctx.save();
-  ctx.fillStyle = '#2f3840';
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-  ctx.lineWidth = 2.5;
+  ctx.fillStyle = 'rgba(30, 24, 16, 0.28)';
+  ctx.beginPath();
+  ctx.arc(cx + 4, cy + 6, padRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = stonePat ?? '#b7afa0';
+  ctx.strokeStyle = '#4e4234';
+  ctx.lineWidth = 3.2;
   ctx.beginPath();
   ctx.arc(cx, cy, padRadius, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(255, 246, 200, 0.42)';
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.arc(cx, cy, padRadius * 0.7, 0, Math.PI * 2);
+  ctx.arc(cx, cy, padRadius * 0.72, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
-  // Outer perimeter stone border
-  const bw = Math.min(16, Math.max(8, Math.round(tile * 0.2)));
-  ctx.strokeStyle = '#3f4b57';
+  // Outer perimeter beveled stone border
+  const bw = Math.min(18, Math.max(8, Math.round(tile * 0.22)));
+  ctx.strokeStyle = '#4a3e30';
   ctx.lineWidth = bw;
   ctx.strokeRect(bw * 0.5, bw * 0.5, worldW - bw, worldH - bw);
 }
@@ -331,91 +385,69 @@ export function drawCustomWallOrTree2D(
   y: number,
   elapsed: number
 ) {
+  const vis = item.visual;
+  const hasImage = Boolean(getDynamicVisualImageSrc(vis));
+  const hasCustomAttrs = Boolean(
+    vis &&
+      (vis.color ||
+        vis.secondaryColor ||
+        vis.glowColor ||
+        vis.shape ||
+        vis.style ||
+        vis.pattern ||
+        vis.size !== undefined ||
+        vis.scale !== undefined ||
+        (vis.accessories && vis.accessories.length > 0))
+  );
+  const knownBuiltInKeys = new Set([
+    'stone_wall',
+    'ore_rock',
+    'pillar',
+    'dead_tree',
+    'bush',
+    'green_tree',
+  ]);
+  const isUnknownRawId = Boolean(
+    vis?.rawId &&
+      !knownBuiltInKeys.has(normalizeMapSlug(vis.rawId)) &&
+      !/^(?:wall|wall_stone|stone_wall|tuong|ore_rock|rock|da_quang|pillar|tombstone|grave|bia|cot|dead_tree|cay_kho|bush|bui_cay|tree|green_tree|cay)$/.test(
+        normalizeMapSlug(vis.rawId)
+      )
+  );
+
+  if (hasImage || hasCustomAttrs || isUnknownRawId) {
+    drawDynamicProp2D(
+      ctx,
+      vis,
+      vis?.rawId || item.name || item.k,
+      x,
+      y,
+      elapsed,
+      item.c * 31 + item.r * 17,
+      item.t
+    );
+    return;
+  }
+
   if (item.t === 'wall') {
     if (item.k === 'stone_wall') {
-      ctx.save();
-      ctx.translate(x, y);
-      // Ground shadow
-      ctx.fillStyle = 'rgba(4, 7, 12, 0.55)';
-      ctx.beginPath();
-      ctx.roundRect(-36, -24, 76, 68, 8);
-      ctx.fill();
-
-      // Thick stone wall block
-      ctx.fillStyle = '#475569';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.roundRect(-38, -42, 76, 76, 7);
-      ctx.fill();
-      ctx.stroke();
-
-      // Top parapet lighter bevel
-      ctx.fillStyle = '#64748b';
-      ctx.beginPath();
-      ctx.roundRect(-34, -38, 68, 42, 5);
-      ctx.fill();
-
-      // Stone brick mortar lines
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-34, -18);
-      ctx.lineTo(34, -18);
-      ctx.moveTo(0, -38);
-      ctx.lineTo(0, -18);
-      ctx.moveTo(-16, -18);
-      ctx.lineTo(-16, 4);
-      ctx.moveTo(16, -18);
-      ctx.lineTo(16, 4);
-      ctx.stroke();
-
-      // Moss patch
-      ctx.fillStyle = 'rgba(74, 124, 76, 0.72)';
-      ctx.beginPath();
-      ctx.ellipse(-20, 22, 10, 4.5, 0.15, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      drawAnimeStoneBlock25D(ctx, x - 38, y - 24, 76, 48, 26, {
+        topColor: '#c9c1b0',
+        topHighlight: '#ece5d6',
+        frontColor: '#918778',
+        frontDark: '#63594b',
+        outline: '#3b3026',
+        mossColor: '#6b9044',
+        mossChance: 0.75,
+        seed: item.c * 31 + item.r * 17,
+        radius: 6,
+      });
       return;
     }
     if (item.k === 'ore_rock') {
       ctx.save();
       ctx.translate(x, y);
-      ctx.fillStyle = 'rgba(4, 7, 12, 0.5)';
-      ctx.beginPath();
-      ctx.ellipse(3, 12, 30, 15, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#3f3b3a';
-      ctx.strokeStyle = '#090d14';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(-26, 8);
-      ctx.lineTo(-22, -20);
-      ctx.lineTo(-4, -32);
-      ctx.lineTo(22, -22);
-      ctx.lineTo(28, 6);
-      ctx.lineTo(8, 16);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Glowing amber ore veins
-      ctx.fillStyle = '#f59e0b';
-      ctx.beginPath();
-      ctx.moveTo(-10, -16);
-      ctx.lineTo(-2, -22);
-      ctx.lineTo(4, -10);
-      ctx.lineTo(-6, -6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(10, -8);
-      ctx.lineTo(18, -12);
-      ctx.lineTo(16, 0);
-      ctx.lineTo(8, 2);
-      ctx.closePath();
-      ctx.fill();
+      drawAnimeOreRock25D(ctx, 1.08, '#f59e0b', item.c * 19 + item.r * 13);
       ctx.restore();
       return;
     }
@@ -451,63 +483,15 @@ export function drawCustomWallOrTree2D(
   if (item.k === 'bush') {
     ctx.save();
     ctx.translate(x, y);
-    ctx.fillStyle = 'rgba(4, 7, 12, 0.42)';
-    ctx.beginPath();
-    ctx.ellipse(2, 8, 24, 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#15803d';
-    ctx.strokeStyle = '#052e16';
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.arc(-10, -4, 14, 0, Math.PI * 2);
-    ctx.arc(10, -3, 13, 0, Math.PI * 2);
-    ctx.arc(0, -12, 16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#22c55e';
-    ctx.beginPath();
-    ctx.arc(-6, -12, 9, 0, Math.PI * 2);
-    ctx.arc(7, -9, 7, 0, Math.PI * 2);
-    ctx.fill();
+    drawAnimeBush25D(ctx, 1.1, CITADEL_TREE_PALETTE, item.c * 13 + item.r * 7, true);
     ctx.restore();
     return;
   }
 
-  // Default: Lush green tree
+  // Default: Lush layered Anime 2D tree with breeze sway
   ctx.save();
   ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(4, 7, 12, 0.48)';
-  ctx.beginPath();
-  ctx.ellipse(3, 11, 30, 14, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Trunk
-  ctx.fillStyle = '#5c4033';
-  ctx.strokeStyle = '#1f140e';
-  ctx.lineWidth = 2.8;
-  ctx.beginPath();
-  ctx.roundRect(-9, -24, 18, 34, 4);
-  ctx.fill();
-  ctx.stroke();
-
-  // Layered canopy
-  ctx.fillStyle = '#166534';
-  ctx.strokeStyle = '#052e16';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(-14, -34, 22, 0, Math.PI * 2);
-  ctx.arc(15, -34, 21, 0, Math.PI * 2);
-  ctx.arc(0, -52, 26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#22c55e';
-  ctx.beginPath();
-  ctx.arc(-8, -48, 16, 0, Math.PI * 2);
-  ctx.arc(11, -40, 13, 0, Math.PI * 2);
-  ctx.fill();
+  drawAnimeTree25D(ctx, 1.05, CITADEL_TREE_PALETTE, elapsed, item.c * 17 + item.r * 23);
   ctx.restore();
 }
 
@@ -753,9 +737,11 @@ export function serializeEditorMapJson(
   worldH: number,
   placedMap: Map<string, EditorPlacedItem> | undefined,
   cellSize = EDITOR_CELL_SIZE,
-  spawn?: { c: number; r: number }
+  spawn?: { c: number; r: number },
+  extraNpcCustomParts?: CustomNpcPart[]
 ): string {
   const items: EditorPlacedItem[] = [];
+  const usedPartsPool: CustomNpcPart[] = [...(extraNpcCustomParts ?? [])];
   if (placedMap) {
     for (const it of placedMap.values()) {
       const compact: EditorPlacedItem = { c: it.c, r: it.r, t: it.t, k: it.k };
@@ -770,16 +756,29 @@ export function serializeEditorMapJson(
         compact.drops = it.drops;
       }
       if (it.t === 'npc') {
+        if (it.npcId) compact.npcId = it.npcId;
+        if (it.shopId) compact.shopId = it.shopId;
         if (Array.isArray(it.dialogues) && it.dialogues.length > 0) {
           compact.dialogues = it.dialogues;
         }
         if (it.npcAppearance) {
           compact.npcAppearance = it.npcAppearance;
         }
+        if (it.svgAppearance) {
+          compact.svgAppearance = it.svgAppearance;
+        }
+        if (Array.isArray(it.customParts) && it.customParts.length > 0) {
+          compact.customParts = it.customParts;
+          usedPartsPool.push(...it.customParts);
+        }
+      }
+      if (it.visual) {
+        compact.visual = it.visual;
       }
       items.push(compact);
     }
   }
+  const cleanNpcCustomParts = sanitizeCustomPartsList(usedPartsPool);
   const payload: EditorMapJson = {
     v: 1,
     m: mode,
@@ -788,6 +787,7 @@ export function serializeEditorMapJson(
     w: worldW,
     h: worldH,
     ...(spawn ? { spawn } : {}),
+    ...(cleanNpcCustomParts.length > 0 ? { npcCustomParts: cleanNpcCustomParts } : {}),
     items,
   };
   return JSON.stringify(payload);
@@ -931,10 +931,58 @@ function parseNpcGender(raw: unknown): CharacterGender | undefined {
   return undefined;
 }
 
-function parseNpcHairStyle(raw: unknown): { hairStyle?: HairStyleId; bald?: boolean } {
+function parseNpcGenderAge(raw: unknown): {
+  gender?: CharacterGender;
+  impliedBuild?: NpcBodyBuildId;
+  rawSlug?: string;
+} {
   if (typeof raw !== 'string') return {};
   const s = normalizeMapSlug(raw);
   if (!s) return {};
+  const isFemale =
+    s.includes('female') ||
+    s.includes('woman') ||
+    s.includes('girl') ||
+    /(?:^|_)(?:nu|co|chi|ba)(?:$|_)/.test(s);
+  const isMale =
+    !isFemale &&
+    (s.includes('male') ||
+      s.includes('man') ||
+      s.includes('boy') ||
+      s.includes('elder') ||
+      s.includes('old') ||
+      /(?:^|_)(?:nam|anh|chu|ong|lao|gia)(?:$|_)/.test(s));
+  const isElder =
+    s.includes('elder') ||
+    s.includes('old') ||
+    /(?:^|_)(?:lao|gia|cu_gia|ong_gia|ba_gia)(?:$|_)/.test(s);
+  const isChild =
+    s.includes('child') ||
+    s.includes('kid') ||
+    s.includes('boy') ||
+    s.includes('girl') ||
+    s.includes('tre_em') ||
+    s.includes('tre_con');
+  return {
+    gender: isFemale ? 'female' : isMale ? 'male' : undefined,
+    impliedBuild: isElder ? 'elder' : isChild ? 'child' : undefined,
+    rawSlug: s,
+  };
+}
+
+function parseNpcHairStyle(raw: unknown): { hairStyle?: NpcHairStyleId; bald?: boolean } {
+  if (typeof raw !== 'string') return {};
+  const s = normalizeMapSlug(raw);
+  if (!s) return {};
+  if (
+    s.includes('side_balding') ||
+    s.includes('balding') ||
+    s.includes('receding') ||
+    s.includes('hoi_dinh') ||
+    s.includes('toc_hai_ben')
+  ) {
+    return { hairStyle: 'side_balding' };
+  }
   if (s === 'bald' || s === 'troc' || s === 'hoi' || s === 'dau_troc' || s === 'none' || s === 'khong') {
     return { bald: true };
   }
@@ -948,10 +996,80 @@ function parseNpcHairStyle(raw: unknown): { hairStyle?: HairStyleId; bald?: bool
   return {};
 }
 
-function parseNpcFaceStyle(raw: unknown): FaceStyleId | undefined {
+function parseNpcBeardStyle(raw: unknown): NpcBeardStyleId | undefined {
   if (typeof raw !== 'string') return undefined;
   const s = normalizeMapSlug(raw);
   if (!s) return undefined;
+  if (s === 'none' || s === 'khong' || s === 'clean') return 'none';
+  if (s.includes('long_elder') || s.includes('elder') || s.includes('rau_dai') || s.includes('long')) {
+    return 'long_elder';
+  }
+  if (s.includes('mustache') || s.includes('moustache') || s.includes('ria')) return 'mustache';
+  if (s.includes('goatee') || s.includes('chin') || s.includes('rau_de')) return 'goatee';
+  if (s.includes('full') || s.includes('thick') || s.includes('beard') || s.includes('rau')) {
+    return 'full';
+  }
+  return undefined;
+}
+
+function parseNpcHatStyle(raw: unknown): NpcHatStyleId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = normalizeMapSlug(raw);
+  if (!s) return undefined;
+  if (s === 'none' || s === 'khong') return 'none';
+  if (
+    s.includes('merchant_cap') ||
+    s.includes('merchant') ||
+    s.includes('noble_cap') ||
+    s.includes('scholar_cap') ||
+    s.includes('mu_thuong_nhan') ||
+    s.includes('mu_quan') ||
+    s.includes('khan_dong')
+  ) {
+    return 'merchant_cap';
+  }
+  if (s.includes('conical') || s.includes('non_la') || s.includes('straw_hat') || s.includes('mu_la')) {
+    return 'conical_hat';
+  }
+  if (s.includes('crown') || s.includes('vuong_mien')) return 'crown';
+  if (s.includes('headband') || s.includes('bang_do')) return 'headband';
+  if (s.includes('ribbon') || s.includes('bow') || /(?:^|_)(?:no|no_toc)(?:$|_)/.test(s)) return 'ribbon';
+  if (s.includes('hat') || s.includes('cap') || /(?:^|_)(?:mu|non)(?:$|_)/.test(s)) return 'hat';
+  return undefined;
+}
+
+function parseNpcHeldItem(raw: unknown): NpcHeldItemId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = normalizeMapSlug(raw);
+  if (!s) return undefined;
+  if (s === 'none' || s === 'khong') return 'none';
+  if (s.includes('lantern') || s.includes('den_long') || s.includes('lamp') || /(?:^|_)den(?:$|_)/.test(s)) {
+    return 'lantern';
+  }
+  if (s.includes('staff') || s.includes('truong') || s.includes('gay_phep')) return 'staff';
+  if (s.includes('cane') || s.includes('walking_stick') || /(?:^|_)gay(?:$|_)/.test(s)) return 'cane';
+  if (s.includes('book') || s.includes('tome') || s.includes('sach')) return 'book';
+  if (s.includes('scroll') || s.includes('cuon_thu') || s.includes('bi_kip')) return 'scroll';
+  if (s.includes('hoe') || s.includes('cuoc')) return 'hoe';
+  if (s.includes('hammer') || s.includes('bua')) return 'hammer';
+  if (s.includes('sword') || s.includes('kiem')) return 'sword';
+  return undefined;
+}
+
+function parseNpcFaceStyle(raw: unknown): NpcFaceStyleId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = normalizeMapSlug(raw);
+  if (!s) return undefined;
+  if (
+    s.includes('wrinkle') ||
+    s.includes('aged') ||
+    s.includes('elder') ||
+    s.includes('nep_nhan') ||
+    s.includes('nhan') ||
+    /(?:^|_)(?:old|gia|lao)(?:$|_)/.test(s)
+  ) {
+    return 'wrinkles';
+  }
   if (s.includes('calm') || s.includes('diem_tinh') || s.includes('hien') || s.includes('smile') || s.includes('cuoi') || s.includes('happy') || s.includes('vui') || s.includes('gentle') || s.includes('kind')) {
     return 'calm';
   }
@@ -1090,7 +1208,18 @@ function parseNpcAppearance(rawObj: Record<string, unknown>): NpcCustomAppearanc
   const out: NpcCustomAppearance = {};
   let hasAny = false;
 
-  const gender = parseNpcGender(merged.gender ?? merged.sex ?? merged.gioiTinh ?? merged.gioi_tinh);
+  const genderAgeInfo = parseNpcGenderAge(
+    merged.genderAge ?? merged.gender_age ?? merged.ageGroup ?? merged.age_group
+  );
+  if (genderAgeInfo.rawSlug) {
+    out.genderAge = genderAgeInfo.rawSlug;
+    hasAny = true;
+  }
+
+  const explicitGender = parseNpcGender(
+    merged.gender ?? merged.sex ?? merged.gioiTinh ?? merged.gioi_tinh
+  );
+  const gender = explicitGender ?? genderAgeInfo.gender;
   if (gender) {
     out.gender = gender;
     hasAny = true;
@@ -1116,6 +1245,14 @@ function parseNpcAppearance(rawObj: Record<string, unknown>): NpcCustomAppearanc
   );
   if (hairColor) {
     out.hairColor = hairColor;
+    hasAny = true;
+  }
+
+  const beardStyle = parseNpcBeardStyle(
+    merged.beardStyle ?? merged.beard_style ?? merged.beard ?? merged.kieuRau ?? merged.rau
+  );
+  if (beardStyle) {
+    out.beardStyle = beardStyle;
     hasAny = true;
   }
 
@@ -1169,7 +1306,9 @@ function parseNpcAppearance(rawObj: Record<string, unknown>): NpcCustomAppearanc
   }
 
   const accentColor = parseNpcColor(
-    merged.accentColor ??
+    merged.outfitAccentColor ??
+      merged.outfit_accent_color ??
+      merged.accentColor ??
       merged.accent_color ??
       merged.secondaryColor ??
       merged.mauPhu ??
@@ -1190,9 +1329,11 @@ function parseNpcAppearance(rawObj: Record<string, unknown>): NpcCustomAppearanc
     hasAny = true;
   }
 
-  const bodyBuild = parseNpcBodyBuild(
+  const explicitBodyBuild = parseNpcBodyBuild(
     merged.bodyBuild ??
       merged.body_build ??
+      merged.bodyShape ??
+      merged.body_shape ??
       merged.bodyType ??
       merged.body_type ??
       merged.body ??
@@ -1203,8 +1344,30 @@ function parseNpcAppearance(rawObj: Record<string, unknown>): NpcCustomAppearanc
       merged.vocDang ??
       merged.voc_dang
   );
+  const bodyBuild = explicitBodyBuild ?? genderAgeInfo.impliedBuild;
   if (bodyBuild) {
     out.bodyBuild = bodyBuild;
+    hasAny = true;
+  }
+
+  const hatStyle = parseNpcHatStyle(
+    merged.hatStyle ?? merged.hat_style ?? merged.hat ?? merged.headwear ?? merged.mu ?? merged.non
+  );
+  if (hatStyle) {
+    out.hatStyle = hatStyle;
+    hasAny = true;
+  }
+
+  const heldItem = parseNpcHeldItem(
+    merged.heldItem ??
+      merged.held_item ??
+      merged.handItem ??
+      merged.hand_item ??
+      merged.itemInHand ??
+      merged.vatCam
+  );
+  if (heldItem) {
+    out.heldItem = heldItem;
     hasAny = true;
   }
 
@@ -1236,12 +1399,205 @@ function parseNpcAppearance(rawObj: Record<string, unknown>): NpcCustomAppearanc
     hasAny = true;
   }
 
+  const rawHeightPct = merged.heightPercent ?? merged.height_percent ?? merged.chieuCao;
+  if (typeof rawHeightPct === 'number' && Number.isFinite(rawHeightPct)) {
+    const pct = Math.max(65, Math.min(150, Math.round(rawHeightPct)));
+    out.heightPercent = pct;
+    out.scale = Number((pct / 100).toFixed(2));
+    hasAny = true;
+  }
+
   if (typeof merged.scale === 'number' && Number.isFinite(merged.scale)) {
     out.scale = Math.max(0.65, Math.min(1.5, Number(merged.scale.toFixed(2))));
     hasAny = true;
   }
 
+  const visual = parseDynamicVisual(rawObj);
+  if (visual) {
+    out.visual = visual;
+    if (visual.imageBase64) out.imageBase64 = visual.imageBase64;
+    if (visual.spriteUrl) out.spriteUrl = visual.spriteUrl;
+    hasAny = true;
+  }
+
   return hasAny ? out : undefined;
+}
+
+export function parseDynamicVisual(
+  rawObj: Record<string, unknown>,
+  rawId?: string
+): DynamicVisualSpec | undefined {
+  const nested = rawObj.visual ?? rawObj.sprite ?? rawObj.render ?? rawObj.appearance;
+  const merged: Record<string, unknown> = { ...rawObj };
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    Object.assign(merged, nested as Record<string, unknown>);
+  }
+
+  const imageBase64 = sanitizeDynamicImageSrc(
+    merged.imageBase64 ?? merged.base64 ?? merged.spriteBase64 ?? merged.imgBase64
+  );
+  const spriteUrl = sanitizeDynamicImageSrc(
+    merged.spriteUrl ??
+      merged.sprite_url ??
+      merged.imageUrl ??
+      merged.image_url ??
+      merged.image ??
+      merged.textureUrl ??
+      merged.texture_url ??
+      merged.texture ??
+      merged.iconUrl ??
+      merged.groundImage
+  );
+
+  const color = parseNpcColor(
+    merged.color ?? merged.primaryColor ?? merged.primary_color ?? merged.mauChinh ?? merged.mau
+  );
+  const secondaryColor = parseNpcColor(
+    merged.secondaryColor ??
+      merged.secondary_color ??
+      merged.accentColor ??
+      merged.accent_color ??
+      merged.mauPhu
+  );
+  const glowColor = parseNpcColor(
+    merged.glowColor ?? merged.glow_color ?? merged.glow ?? merged.auraColor
+  );
+
+  const cleanStr = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.trim().length > 0 ? v.trim().slice(0, 64) : undefined;
+
+  const shape = cleanStr(merged.shape ?? merged.hinhDang ?? merged.kind);
+  const style = cleanStr(merged.style ?? merged.material ?? merged.phongCach);
+  const pattern = cleanStr(merged.pattern ?? merged.hoaVan ?? merged.surface);
+
+  const rawSize = merged.size ?? merged.scale ?? merged.kichThuoc;
+  const numSize =
+    typeof rawSize === 'number' && Number.isFinite(rawSize)
+      ? Math.max(0.4, Math.min(3.5, rawSize))
+      : undefined;
+
+  const accRaw = merged.accessories ?? merged.phuKien ?? merged.decor;
+  let accessories: string[] | undefined;
+  if (Array.isArray(accRaw)) {
+    const list = accRaw
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((s) => s.trim().slice(0, 48))
+      .slice(0, 8);
+    if (list.length > 0) accessories = list;
+  } else if (typeof accRaw === 'string' && accRaw.trim().length > 0) {
+    accessories = accRaw
+      .split(/[,;|]/)
+      .map((s) => s.trim().slice(0, 48))
+      .filter(Boolean)
+      .slice(0, 8);
+  }
+
+  const removeBg = typeof merged.removeBg === 'boolean' ? merged.removeBg : undefined;
+  const cleanRawId = cleanStr(rawId ?? merged.id);
+
+  const hasVisualData = Boolean(
+    imageBase64 ||
+      spriteUrl ||
+      color ||
+      secondaryColor ||
+      glowColor ||
+      shape ||
+      style ||
+      pattern ||
+      numSize !== undefined ||
+      accessories ||
+      removeBg !== undefined
+  );
+
+  if (!hasVisualData && !cleanRawId) return undefined;
+
+  const out: DynamicVisualSpec = {};
+  if (imageBase64) out.imageBase64 = imageBase64;
+  if (spriteUrl) out.spriteUrl = spriteUrl;
+  if (removeBg !== undefined) out.removeBg = removeBg;
+  if (color) out.color = color;
+  if (secondaryColor) out.secondaryColor = secondaryColor;
+  if (glowColor) out.glowColor = glowColor;
+  if (shape) out.shape = shape;
+  if (style) out.style = style;
+  if (pattern) out.pattern = pattern;
+  if (numSize !== undefined) out.size = numSize;
+  if (accessories) out.accessories = accessories;
+  if (cleanRawId) out.rawId = cleanRawId;
+  return out;
+}
+
+function parseDynamicTiles(
+  parsed: Record<string, unknown>,
+  maxCols: number,
+  maxRows: number
+): DynamicTileSpec[] | undefined {
+  const source = parsed.tiles ?? parsed.floor ?? parsed.terrain ?? parsed.groundTiles;
+  if (!Array.isArray(source) || source.length === 0) return undefined;
+
+  const tiles: DynamicTileSpec[] = [];
+
+  // Matrix form: tiles: [[cell, cell, ...], ...]
+  if (Array.isArray(source[0])) {
+    for (let r = 0; r < Math.min(maxRows, source.length); r++) {
+      const row = source[r];
+      if (!Array.isArray(row)) continue;
+      for (let c = 0; c < Math.min(maxCols, row.length); c++) {
+        const entry = row[c];
+        if (!entry) continue;
+        if (typeof entry === 'string') {
+          const k = entry.trim();
+          if (!k || k === 'empty' || k === 'none') continue;
+          tiles.push({ c, r, kind: k, visual: { pattern: k } });
+        } else if (typeof entry === 'object' && !Array.isArray(entry)) {
+          const o = entry as Record<string, unknown>;
+          const kind = typeof o.kind === 'string' ? o.kind.trim() : typeof o.id === 'string' ? o.id.trim() : typeof o.type === 'string' ? o.type.trim() : undefined;
+          const visual = parseDynamicVisual(o, kind);
+          if (visual || kind) tiles.push({ c, r, kind, visual });
+        }
+      }
+    }
+    return tiles.length > 0 ? tiles : undefined;
+  }
+
+  // Sparse list form: [{ c/col, r/row, w?, h?, kind/id/type?, ...visual }]
+  for (const rawEntry of source) {
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+    const o = rawEntry as Record<string, unknown>;
+    const colRaw = typeof o.col === 'number' ? o.col : o.c;
+    const rowRaw = typeof o.row === 'number' ? o.row : o.r;
+    if (
+      typeof colRaw !== 'number' ||
+      typeof rowRaw !== 'number' ||
+      !Number.isFinite(colRaw) ||
+      !Number.isFinite(rowRaw)
+    ) {
+      continue;
+    }
+    const c = Math.max(0, Math.min(maxCols - 1, Math.floor(colRaw)));
+    const r = Math.max(0, Math.min(maxRows - 1, Math.floor(rowRaw)));
+    const w = typeof o.w === 'number' && Number.isFinite(o.w) && o.w >= 1 ? Math.min(maxCols - c, Math.round(o.w)) : undefined;
+    const h = typeof o.h === 'number' && Number.isFinite(o.h) && o.h >= 1 ? Math.min(maxRows - r, Math.round(o.h)) : undefined;
+    const kind =
+      typeof o.kind === 'string' && o.kind.trim()
+        ? o.kind.trim()
+        : typeof o.id === 'string' && o.id.trim()
+          ? o.id.trim()
+          : typeof o.type === 'string' && o.type.trim()
+            ? o.type.trim()
+            : undefined;
+    const visual = parseDynamicVisual(o, kind);
+    tiles.push({
+      c,
+      r,
+      ...(w ? { w } : {}),
+      ...(h ? { h } : {}),
+      ...(kind ? { kind } : {}),
+      ...(visual ? { visual } : {}),
+    });
+  }
+
+  return tiles.length > 0 ? tiles : undefined;
 }
 
 function mapMakerObjectToCategoryAndVariant(
@@ -1322,6 +1678,219 @@ function mapMakerObjectToCategoryAndVariant(
   return { t: 'wall', k: 'pillar' };
 }
 
+const SVG_NPC_APPEARANCE_KEYS = [
+  'genderAge',
+  'bodyShape',
+  'heightPercent',
+  'skinColor',
+  'hairStyle',
+  'hairColor',
+  'beardStyle',
+  'faceStyle',
+  'faceShape',
+  'browStyle',
+  'mouthStyle',
+  'eyeColor',
+  'faceAccessory',
+  'outfitStyle',
+  'outfitColor',
+  'outfitAccentColor',
+  'hatStyle',
+  'heldItem',
+];
+
+function readBrowserCustomNpcParts(): CustomNpcPart[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(CUSTOM_NPC_PARTS_STORAGE_KEY);
+    if (!raw) return [];
+    return sanitizeCustomPartsList(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function readBrowserNpcCatalog(sharedParts: CustomNpcPart[]): GameNpc[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(NPCS_STORAGE_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    const out: GameNpc[] = [];
+    for (const entry of arr) {
+      if (!entry || typeof entry !== 'object') continue;
+      const o = entry as Record<string, unknown>;
+      const id = typeof o.id === 'string' ? o.id.trim() : '';
+      const name = typeof o.name === 'string' ? o.name.trim() : '';
+      if (!id || !name) continue;
+      const itemParts = sanitizeCustomPartsList(o.customParts);
+      const pool = sanitizeCustomPartsList([...sharedParts, ...itemParts]);
+      const appearance = sanitizeNpcAppearance(o.appearance ?? o.npcAppearance, pool);
+      out.push({
+        id,
+        name,
+        dialogue: typeof o.dialogue === 'string' ? o.dialogue : '',
+        ...(typeof o.shopId === 'string' && o.shopId.trim() ? { shopId: o.shopId.trim() } : {}),
+        appearance,
+        ...(itemParts.length > 0 ? { customParts: itemParts } : {}),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function buildMapNpcCatalog(
+  parsed: Record<string, unknown>,
+  sharedParts: CustomNpcPart[]
+): Map<string, GameNpc> {
+  const map = new Map<string, GameNpc>();
+  for (const starter of STARTER_NPCS) {
+    map.set(starter.id, starter);
+  }
+  for (const localNpc of readBrowserNpcCatalog(sharedParts)) {
+    map.set(localNpc.id, localNpc);
+  }
+  const rawList = Array.isArray(parsed.npcs)
+    ? parsed.npcs
+    : Array.isArray(parsed.npcCatalog)
+      ? parsed.npcCatalog
+      : null;
+  if (rawList) {
+    for (const entry of rawList) {
+      if (!entry || typeof entry !== 'object') continue;
+      const o = entry as Record<string, unknown>;
+      const id = typeof o.id === 'string' ? o.id.trim() : '';
+      if (!id) continue;
+      const itemParts = sanitizeCustomPartsList(o.customParts ?? o.npcCustomParts);
+      const pool = sanitizeCustomPartsList([...sharedParts, ...itemParts]);
+      const rawApp = o.svgAppearance ?? o.appearance ?? o.npcAppearance;
+      const appearance = sanitizeNpcAppearance(rawApp, pool);
+      const used = extractUsedCustomParts(appearance, pool, itemParts);
+      const mergedParts = sanitizeCustomPartsList([...used, ...itemParts]);
+      map.set(id, {
+        id,
+        name:
+          typeof o.name === 'string' && o.name.trim()
+            ? o.name.trim()
+            : typeof o.npcName === 'string' && o.npcName.trim()
+              ? o.npcName.trim()
+              : map.get(id)?.name ?? id,
+        dialogue:
+          typeof o.dialogue === 'string'
+            ? o.dialogue
+            : map.get(id)?.dialogue ?? '',
+        ...(typeof o.shopId === 'string' && o.shopId.trim() ? { shopId: o.shopId.trim() } : {}),
+        appearance,
+        ...(mergedParts.length > 0 ? { customParts: mergedParts } : {}),
+      });
+    }
+  }
+  return map;
+}
+
+function pickSvgAppearanceCandidate(
+  rawObj: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  const candidates = [
+    rawObj.svgAppearance,
+    rawObj.npcAppearance,
+    rawObj.appearance,
+    rawObj.customAppearance,
+  ];
+  for (const c of candidates) {
+    if (c && typeof c === 'object' && !Array.isArray(c)) {
+      const rec = c as Record<string, unknown>;
+      if (SVG_NPC_APPEARANCE_KEYS.some((k) => rec[k] !== undefined)) {
+        return rec;
+      }
+    }
+  }
+  if (SVG_NPC_APPEARANCE_KEYS.some((k) => rawObj[k] !== undefined)) {
+    return rawObj;
+  }
+  return undefined;
+}
+
+function enrichNpcItemData(
+  rawObj: Record<string, unknown>,
+  clean: EditorPlacedItem,
+  sharedMapParts: CustomNpcPart[],
+  npcCatalog: Map<string, GameNpc>
+): CustomNpcPart[] {
+  const rawNpcId =
+    typeof rawObj.npcId === 'string' && rawObj.npcId.trim()
+      ? rawObj.npcId.trim()
+      : typeof rawObj.id === 'string' &&
+          rawObj.id.trim() &&
+          !['npc', 'guide', 'farmer', 'blacksmith', 'villager', 'dan_lang', 'nong_dan', 'tho_ren'].includes(
+            normalizeMapSlug(rawObj.id)
+          )
+        ? rawObj.id.trim()
+        : undefined;
+  if (rawNpcId) clean.npcId = rawNpcId;
+
+  const catalogNpc = rawNpcId ? npcCatalog.get(rawNpcId) : undefined;
+  if (!clean.name && catalogNpc?.name) {
+    clean.name = catalogNpc.name;
+  }
+  const shopId =
+    typeof rawObj.shopId === 'string' && rawObj.shopId.trim()
+      ? rawObj.shopId.trim()
+      : catalogNpc?.shopId;
+  if (shopId) clean.shopId = shopId;
+
+  const dialogues = parseNpcDialogues(rawObj);
+  if (dialogues) {
+    clean.dialogues = dialogues;
+  } else if (catalogNpc?.dialogue && catalogNpc.dialogue.trim()) {
+    clean.dialogues = [catalogNpc.dialogue.trim()];
+  }
+
+  const itemParts = sanitizeCustomPartsList(rawObj.customParts ?? rawObj.npcCustomParts);
+  const catalogParts = sanitizeCustomPartsList(catalogNpc?.customParts);
+  const mergedPool = sanitizeCustomPartsList([...sharedMapParts, ...catalogParts, ...itemParts]);
+
+  const svgCandidate = pickSvgAppearanceCandidate(rawObj);
+  const legacyParsed = parseNpcAppearance(rawObj);
+
+  if (svgCandidate || catalogNpc?.appearance) {
+    const combinedRaw: Record<string, unknown> = {
+      ...(catalogNpc?.appearance ?? {}),
+      ...(svgCandidate ?? {}),
+    };
+    const svgAppearance: NpcAppearance = sanitizeNpcAppearance(combinedRaw, mergedPool);
+    const usedParts = extractUsedCustomParts(svgAppearance, mergedPool, [
+      ...catalogParts,
+      ...itemParts,
+    ]);
+    const finalItemParts = sanitizeCustomPartsList([...usedParts, ...itemParts, ...catalogParts]);
+
+    clean.svgAppearance = svgAppearance;
+    if (finalItemParts.length > 0) {
+      clean.customParts = finalItemParts;
+    }
+
+    const derivedLegacy = npcAppearanceToLegacyCustomAppearance(svgAppearance, finalItemParts);
+    if (legacyParsed?.visual) derivedLegacy.visual = legacyParsed.visual;
+    if (legacyParsed?.imageBase64) derivedLegacy.imageBase64 = legacyParsed.imageBase64;
+    if (legacyParsed?.spriteUrl) derivedLegacy.spriteUrl = legacyParsed.spriteUrl;
+    clean.npcAppearance = derivedLegacy;
+    return finalItemParts;
+  }
+
+  if (legacyParsed) {
+    clean.npcAppearance = legacyParsed;
+  }
+  const fallbackParts = sanitizeCustomPartsList([...itemParts, ...catalogParts]);
+  if (fallbackParts.length > 0) {
+    clean.customParts = fallbackParts;
+  }
+  return fallbackParts;
+}
+
 export function parseEditorMapJson(rawText: string): {
   ok: true;
   data: EditorMapJson;
@@ -1334,6 +1903,16 @@ export function parseEditorMapJson(rawText: string): {
     if (!parsed || typeof parsed !== 'object') {
       return { ok: false, error: 'File JSON không đúng định dạng bản đồ.' };
     }
+
+    const jsonCustomParts = sanitizeCustomPartsList(
+      parsed.npcCustomParts ?? parsed.customParts ?? parsed.customNpcParts
+    );
+    const sharedMapParts = sanitizeCustomPartsList([
+      ...readBrowserCustomNpcParts(),
+      ...jsonCustomParts,
+    ]);
+    const npcCatalog = buildMapNpcCatalog(parsed, sharedMapParts);
+    const collectedParts: CustomNpcPart[] = [...jsonCustomParts];
 
     // Format 1: Map Maker schema ({ name?, cols, rows, tileSize?, objects: [...] })
     if (Array.isArray(parsed.objects)) {
@@ -1419,31 +1998,36 @@ export function parseEditorMapJson(rawText: string): {
         }
 
         const mapped = mapMakerObjectToCategoryAndVariant(rawId, o);
+        const visual = parseDynamicVisual(o, rawId);
         const npcName =
           typeof o.npcName === 'string' && o.npcName.trim()
             ? o.npcName.trim()
-            : typeof o.name === 'string' && o.name.trim()
-              ? o.name.trim()
-              : undefined;
+            : typeof o.displayName === 'string' && o.displayName.trim()
+              ? o.displayName.trim()
+              : typeof o.name === 'string' && o.name.trim()
+                ? o.name.trim()
+                : undefined;
         const clean: EditorPlacedItem = {
           c,
           r,
           t: mapped.t,
           k: mapped.k,
           ...(npcName ? { name: npcName } : {}),
+          ...(visual ? { visual } : {}),
         };
         if (mapped.t === 'monster') {
           const drops = parseDropsArray(o.drops);
           if (drops) clean.drops = drops;
         }
         if (mapped.t === 'npc') {
-          const dialogues = parseNpcDialogues(o);
-          if (dialogues) clean.dialogues = dialogues;
-          const npcAppearance = parseNpcAppearance(o);
-          if (npcAppearance) clean.npcAppearance = npcAppearance;
+          const usedNpcParts = enrichNpcItemData(o, clean, sharedMapParts, npcCatalog);
+          collectedParts.push(...usedNpcParts);
         }
         cleanItems.push(clean);
       }
+
+      const tiles = parseDynamicTiles(parsed, cols, rows);
+      const finalNpcCustomParts = sanitizeCustomPartsList(collectedParts);
 
       return {
         ok: true,
@@ -1456,6 +2040,8 @@ export function parseEditorMapJson(rawText: string): {
           h,
           name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : undefined,
           ...(spawn ? { spawn } : {}),
+          ...(tiles ? { tiles } : {}),
+          ...(finalNpcCustomParts.length > 0 ? { npcCustomParts: finalNpcCustomParts } : {}),
           items: cleanItems,
         },
       };
@@ -1502,16 +2088,20 @@ export function parseEditorMapJson(rawText: string): {
       if (seen.has(key)) continue;
       seen.add(key);
 
+      const visual = parseDynamicVisual(ri, typeof ri.k === 'string' ? ri.k : undefined);
       const clean: EditorPlacedItem = {
         c: ri.c,
         r: ri.r,
         t: cat,
         k: vDef.key,
-        ...(typeof ri.name === 'string' && ri.name.trim()
-          ? { name: ri.name.trim() }
-          : typeof ri.npcName === 'string' && ri.npcName.trim()
-            ? { name: ri.npcName.trim() }
-            : {}),
+        ...(typeof ri.npcName === 'string' && ri.npcName.trim()
+          ? { name: ri.npcName.trim() }
+          : typeof ri.displayName === 'string' && ri.displayName.trim()
+            ? { name: ri.displayName.trim() }
+            : typeof ri.name === 'string' && ri.name.trim()
+              ? { name: ri.name.trim() }
+              : {}),
+        ...(visual ? { visual } : {}),
       };
       if (cat === 'portal') {
         const rawTo = typeof ri.to === 'string' ? (ri.to as GameZone) : undefined;
@@ -1527,10 +2117,8 @@ export function parseEditorMapJson(rawText: string): {
         if (drops) clean.drops = drops;
       }
       if (cat === 'npc') {
-        const dialogues = parseNpcDialogues(ri);
-        if (dialogues) clean.dialogues = dialogues;
-        const npcAppearance = parseNpcAppearance(ri);
-        if (npcAppearance) clean.npcAppearance = npcAppearance;
+        const usedNpcParts = enrichNpcItemData(ri, clean, sharedMapParts, npcCatalog);
+        collectedParts.push(...usedNpcParts);
       }
       cleanItems.push(clean);
     }
@@ -1544,6 +2132,8 @@ export function parseEditorMapJson(rawText: string): {
       Number.isFinite(rawSpawn.r)
         ? { c: Math.floor(rawSpawn.c), r: Math.floor(rawSpawn.r) }
         : undefined;
+    const tiles = parseDynamicTiles(parsed, maxCols, maxRows);
+    const finalNpcCustomParts = sanitizeCustomPartsList(collectedParts);
 
     return {
       ok: true,
@@ -1556,6 +2146,8 @@ export function parseEditorMapJson(rawText: string): {
         h,
         name: typeof parsed.name === 'string' ? parsed.name.trim() : undefined,
         ...(spawn ? { spawn } : {}),
+        ...(tiles ? { tiles } : {}),
+        ...(finalNpcCustomParts.length > 0 ? { npcCustomParts: finalNpcCustomParts } : {}),
         items: cleanItems,
       },
     };

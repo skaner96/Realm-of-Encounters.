@@ -1,3 +1,9 @@
+import { requestQueuedImage } from './assetLoader.ts';
+import {
+  getDynamicSprite,
+  getDynamicVisualImageSrc,
+  shouldRemoveBgForVisual,
+} from './dynamicRenderer.ts';
 import type { EquipmentItem, SkillRarity } from './types.ts';
 
 export interface GroundRarityPalette {
@@ -80,6 +86,9 @@ export type DropStampKey = 'red' | 'gold' | 'blue' | 'white';
 
 export const DRAGON_HEAD_SPRITE_URL =
   '/assets/aistudio/file_0000000054449211b37b619b50ac6f85_3a3df58e.png';
+
+export const DRAGON_BODY_SEGMENT_URL =
+  '/assets/aistudio/file_0000000085b89211afc7034238f9c484_54fd0c22.png';
 
 export interface DropDragonStream {
   /** Base orbital angle around the map (radians). */
@@ -470,6 +479,43 @@ export function drawGroundPotion(
   ctx.restore();
 }
 
+function drawGroundCustomSprite(
+  ctx: CanvasRenderingContext2D,
+  src: string,
+  palette: GroundRarityPalette,
+  elapsed: number,
+  phaseOffset: number,
+  maxBox = 40,
+  removeBg = true
+): boolean {
+  const dyn = getDynamicSprite(src, removeBg);
+  if (!dyn || dyn.width <= 0 || dyn.height <= 0) {
+    return false;
+  }
+  const pulse = 0.88 + 0.12 * Math.sin(elapsed * 4.5 + phaseOffset);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, maxBox * 0.62 * pulse);
+  glow.addColorStop(0, '#fef9c3');
+  glow.addColorStop(0.45, palette.glow);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, maxBox * 0.62 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const scale = Math.min(maxBox / dyn.width, maxBox / dyn.height);
+  const drawW = dyn.width * scale;
+  const drawH = dyn.height * scale;
+
+  ctx.save();
+  ctx.drawImage(dyn.canvas, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+  ctx.restore();
+  return true;
+}
+
 export function drawGroundWeaponOrGear(
   ctx: CanvasRenderingContext2D,
   eq: EquipmentItem,
@@ -477,6 +523,24 @@ export function drawGroundWeaponOrGear(
   elapsed: number,
   phaseOffset: number
 ) {
+  const customSrc =
+    eq.groundImage ??
+    eq.image ??
+    getDynamicVisualImageSrc(eq.visual);
+  if (
+    customSrc &&
+    drawGroundCustomSprite(
+      ctx,
+      customSrc,
+      palette,
+      elapsed,
+      phaseOffset,
+      40,
+      shouldRemoveBgForVisual(eq.visual)
+    )
+  ) {
+    return;
+  }
   if (isGroundAncientBook(eq)) {
     drawGroundAncientBook(ctx, palette, elapsed, phaseOffset);
     return;
@@ -936,6 +1000,126 @@ function getDragonHeadSprite(): HTMLCanvasElement | null {
 }
 
 // ============================================================================
+// Uploaded Fire Dragon Body Segment Sprite Cache (auto black-bg strip + crop)
+// ============================================================================
+
+let dragonBodyImgLoading = false;
+let cachedDragonBodyCanvas: HTMLCanvasElement | null = null;
+let dragonBodyLoadPromise: Promise<HTMLCanvasElement | null> | null = null;
+
+/**
+ * Loads the uploaded fiery dragon scale segment PNG once, strips pure black background
+ * noise, trims empty margins around the glowing flames, and caches a crisp 192px offscreen
+ * sprite for smooth 'screen' compositing across 9 dragons × 20 segments at 60 FPS.
+ */
+export function preloadDragonBodySprite(): Promise<HTMLCanvasElement | null> {
+  if (cachedDragonBodyCanvas) return Promise.resolve(cachedDragonBodyCanvas);
+  if (dragonBodyLoadPromise) return dragonBodyLoadPromise;
+  if (typeof Image === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(null);
+  }
+  dragonBodyImgLoading = true;
+  dragonBodyLoadPromise = new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const workW = 256;
+      const workH =
+        Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * workW) || 240;
+      const tmp = document.createElement('canvas');
+      tmp.width = workW;
+      tmp.height = workH;
+      const tg = tmp.getContext('2d', { willReadFrequently: true });
+
+      let minX = 0;
+      let minY = 0;
+      let maxX = workW - 1;
+      let maxY = workH - 1;
+
+      if (tg) {
+        tg.drawImage(img, 0, 0, workW, workH);
+        try {
+          const data = tg.getImageData(0, 0, workW, workH);
+          const px = data.data;
+          let bx0 = workW;
+          let by0 = workH;
+          let bx1 = 0;
+          let by1 = 0;
+          for (let y = 0; y < workH; y++) {
+            const rowOff = y * workW * 4;
+            for (let x = 0; x < workW; x++) {
+              const i = rowOff + x * 4;
+              const maxC = Math.max(px[i], px[i + 1], px[i + 2]);
+              if (maxC <= 14) {
+                px[i] = 0;
+                px[i + 1] = 0;
+                px[i + 2] = 0;
+                px[i + 3] = 0;
+              } else if (maxC < 44) {
+                const t = (maxC - 14) / 30;
+                px[i] = Math.round(px[i] * t);
+                px[i + 1] = Math.round(px[i + 1] * t);
+                px[i + 2] = Math.round(px[i + 2] * t);
+                px[i + 3] = Math.round(px[i + 3] * t);
+              }
+              if (px[i + 3] > 20) {
+                if (x < bx0) bx0 = x;
+                if (x > bx1) bx1 = x;
+                if (y < by0) by0 = y;
+                if (y > by1) by1 = y;
+              }
+            }
+          }
+          tg.putImageData(data, 0, 0);
+          if (bx1 > bx0 && by1 > by0) {
+            const padX = Math.round((bx1 - bx0) * 0.03);
+            const padY = Math.round((by1 - by0) * 0.03);
+            minX = Math.max(0, bx0 - padX);
+            minY = Math.max(0, by0 - padY);
+            maxX = Math.min(workW - 1, bx1 + padX);
+            maxY = Math.min(workH - 1, by1 + padY);
+          }
+        } catch {
+          // Safe fallback if canvas tainting occurs
+        }
+      }
+
+      const cropW = Math.max(1, maxX - minX + 1);
+      const cropH = Math.max(1, maxY - minY + 1);
+      const maxOut = 192;
+      const outScale = Math.min(1, maxOut / Math.max(cropW, cropH));
+      const outW = Math.max(1, Math.round(cropW * outScale));
+      const outH = Math.max(1, Math.round(cropH * outScale));
+
+      const out = document.createElement('canvas');
+      out.width = outW;
+      out.height = outH;
+      const og = out.getContext('2d');
+      if (og) {
+        og.drawImage(tmp, minX, minY, cropW, cropH, 0, 0, outW, outH);
+      }
+
+      cachedDragonBodyCanvas = out;
+      dragonBodyImgLoading = false;
+      resolve(out);
+    };
+    img.onerror = () => {
+      dragonBodyImgLoading = false;
+      resolve(null);
+    };
+    img.src = DRAGON_BODY_SEGMENT_URL;
+  });
+  return dragonBodyLoadPromise;
+}
+
+function getDragonBodySprite(): HTMLCanvasElement | null {
+  if (!cachedDragonBodyCanvas && !dragonBodyImgLoading) {
+    void preloadDragonBodySprite();
+  }
+  return cachedDragonBodyCanvas;
+}
+
+// ============================================================================
 // Offscreen Fireball & Glowing Smoke Stamp Atlas (zero GC churn per frame)
 // ============================================================================
 
@@ -1057,6 +1241,16 @@ function getDropVfxStamps(): DropVfxStampAtlas | null {
 const MAX_TRAIL_NODES = 34;
 const bufX = new Float32Array(MAX_TRAIL_NODES + 1);
 const bufY = new Float32Array(MAX_TRAIL_NODES + 1);
+
+const DRAGON_BODY_SEGMENTS = 20;
+const BODY_SAMPLE_NODES = 64;
+const bodySampleX = new Float32Array(BODY_SAMPLE_NODES + 1);
+const bodySampleY = new Float32Array(BODY_SAMPLE_NODES + 1);
+const bodySampleArc = new Float32Array(BODY_SAMPLE_NODES + 1);
+const segX = new Float32Array(DRAGON_BODY_SEGMENTS);
+const segY = new Float32Array(DRAGON_BODY_SEGMENTS);
+const segAngle = new Float32Array(DRAGON_BODY_SEGMENTS);
+const segSize = new Float32Array(DRAGON_BODY_SEGMENTS);
 
 function smoothstep(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -1265,6 +1459,7 @@ export function drawDropConvergeDragons(
   const vh = Math.max(320, viewBottom - viewTop);
   const stamps = getDropVfxStamps();
   const headSprite = getDragonHeadSprite();
+  const bodySprite = getDragonBodySprite();
 
   // Adaptive trail density based on active dragon count to stay silky at 9+ giant dragons
   let totalDragons = 0;
@@ -1378,98 +1573,204 @@ export function drawDropConvergeDragons(
           ? Math.atan2(hdy, hdx)
           : Math.atan2(bufY[0] - bufY[1], bufX[0] - bufX[1]);
 
+      // Sample dense undulating spine for arc-length placement of 20 scaled fire dragon segments
+      const headSpriteH = headSprite
+        ? 168 * s.scale * (headSprite.height / Math.max(1, headSprite.width))
+        : 112 * s.scale;
+      const bodyTailSeconds = Math.max(s.tailSeconds * 2.15, 2.05);
+      const bodySampleDt = bodyTailSeconds / BODY_SAMPLE_NODES;
+      bodySampleArc[0] = 0;
+      for (let k = 0; k <= BODY_SAMPLE_NODES; k++) {
+        const pt = sampleDragonWorldPos(
+          ev,
+          s,
+          ev.elapsed - k * bodySampleDt,
+          centerX,
+          centerY,
+          spanScaleX,
+          spanScaleY
+        );
+        if (k > 0) {
+          const frac = k / BODY_SAMPLE_NODES;
+          // Smooth undulating serpentine wave fading gracefully at neck & tail tip
+          const slither =
+            Math.sin(elapsed * 8.2 - frac * 11.5 + s.phaseOffset) *
+            (20 * s.scale * Math.sin(frac * Math.PI));
+          const prevX = bodySampleX[k - 1];
+          const prevY = bodySampleY[k - 1];
+          const tx = pt.x - prevX;
+          const ty = pt.y - prevY;
+          const segLen = Math.hypot(tx, ty) || 1;
+          bodySampleX[k] = pt.x + (-ty / segLen) * slither;
+          bodySampleY[k] = pt.y + (tx / segLen) * slither;
+          const dx = bodySampleX[k] - prevX;
+          const dy = bodySampleY[k] - prevY;
+          bodySampleArc[k] = bodySampleArc[k - 1] + Math.hypot(dx, dy);
+        } else {
+          bodySampleX[0] = pt.x;
+          bodySampleY[0] = pt.y;
+        }
+      }
+
+      // Compute positions & sizes of the 20 tightly overlapping segments (first ≈ 80% of head size, tapering smoothly to pointed tail)
+      const firstSegSize = headSpriteH * 0.8;
+      const maxAvailArc = bodySampleArc[BODY_SAMPLE_NODES];
+      let targetArc = 28 * s.scale; // First segment tucks cleanly behind the golden dragon head neck
+      let cursor = 0;
+      for (let idx = 0; idx < DRAGON_BODY_SEGMENTS; idx++) {
+        const t = idx / (DRAGON_BODY_SEGMENTS - 1);
+        const curSize = firstSegSize * (1 - 0.8 * Math.pow(t, 0.9));
+        segSize[idx] = curSize;
+        if (idx > 0) {
+          const avgSize = (segSize[idx - 1] + curSize) * 0.5;
+          targetArc += avgSize * 0.5;
+        }
+
+        if (targetArc <= maxAvailArc) {
+          while (cursor < BODY_SAMPLE_NODES - 1 && bodySampleArc[cursor + 1] < targetArc) {
+            cursor++;
+          }
+          const a0 = bodySampleArc[cursor];
+          const a1 = bodySampleArc[cursor + 1];
+          const f = a1 > a0 ? (targetArc - a0) / (a1 - a0) : 0;
+          segX[idx] = bodySampleX[cursor] + (bodySampleX[cursor + 1] - bodySampleX[cursor]) * f;
+          segY[idx] = bodySampleY[cursor] + (bodySampleY[cursor + 1] - bodySampleY[cursor]) * f;
+        } else {
+          // Extrapolate smoothly past end of sampled curve if a turn shrinks available length
+          const extra = targetArc - maxAvailArc;
+          const tailDx = bodySampleX[BODY_SAMPLE_NODES] - bodySampleX[BODY_SAMPLE_NODES - 1];
+          const tailDy = bodySampleY[BODY_SAMPLE_NODES] - bodySampleY[BODY_SAMPLE_NODES - 1];
+          const tLen = Math.hypot(tailDx, tailDy) || 1;
+          segX[idx] = bodySampleX[BODY_SAMPLE_NODES] + (tailDx / tLen) * extra;
+          segY[idx] = bodySampleY[BODY_SAMPLE_NODES] + (tailDy / tLen) * extra;
+        }
+
+        if (idx === 0) {
+          segAngle[0] = headAngle;
+        } else {
+          const dtx = segX[idx - 1] - segX[idx];
+          const dty = segY[idx - 1] - segY[idx];
+          segAngle[idx] = dtx * dtx + dty * dty > 0.01 ? Math.atan2(dty, dtx) : segAngle[idx - 1];
+        }
+      }
+
       // Layer 1: Dark-warm smoke undertone beneath the body so fire pops richly against any floor
       if (stamps) {
         ctx.save();
         ctx.globalAlpha = fadeAlpha * 0.34;
-        for (let k = trailNodes; k >= 1; k -= 2) {
-          const frac = k / trailNodes;
-          const size = (86 * (1 - frac * 0.72) + 18) * s.scale;
-          ctx.drawImage(stamps.inkPuff, bufX[k] - size * 0.5, bufY[k] - size * 0.5, size, size);
+        for (let idx = DRAGON_BODY_SEGMENTS - 1; idx >= 0; idx -= 2) {
+          const t = idx / (DRAGON_BODY_SEGMENTS - 1);
+          const size = segSize[idx] * (1.28 - t * 0.25);
+          ctx.drawImage(stamps.inkPuff, segX[idx] - size * 0.5, segY[idx] - size * 0.5, size, size);
         }
         ctx.restore();
       }
 
-      // Layer 2: Lush tapered golden-orange fireballs & glowing fiery smoke (tail -> neck, zero blunt cutoff)
+      // Layer 2: Soft billowing fiery smoke wake + 20-segment scaled fire dragon body (or glowing fallback)
       if (stamps) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
 
         // 2a. Soft billowing glowing fiery smoke trail tapering naturally to the tail tip
-        for (let k = trailNodes; k >= 1; k -= 2) {
-          const frac = k / trailNodes;
-          const flicker = 0.92 + 0.14 * Math.sin(elapsed * 12 + k * 1.4 + s.phaseOffset);
-          const smokeSize = (122 * Math.pow(1 - frac, 0.78) + 18) * s.scale * flicker;
-          ctx.globalAlpha = fadeAlpha * (1 - frac * 0.76) * 0.42 * additiveAtten;
+        for (let idx = DRAGON_BODY_SEGMENTS - 1; idx >= 1; idx -= 2) {
+          const frac = idx / (DRAGON_BODY_SEGMENTS - 1);
+          const flicker = 0.92 + 0.14 * Math.sin(elapsed * 12 + idx * 1.4 + s.phaseOffset);
+          const smokeSize = segSize[idx] * 1.52 * flicker;
+          ctx.globalAlpha = fadeAlpha * (1 - frac * 0.72) * (bodySprite ? 0.12 : 0.42) * additiveAtten;
           ctx.drawImage(
             stamps.fireSmoke,
-            bufX[k] - smokeSize * 0.5,
-            bufY[k] - smokeSize * 0.5,
+            segX[idx] - smokeSize * 0.5,
+            segY[idx] - smokeSize * 0.5,
             smokeSize,
             smokeSize
           );
         }
 
-        // 2b. Dense tapered golden-orange fireball chain with adaptive gap filling during fast sweeps/dives
-        for (let k = trailNodes; k >= 0; k--) {
-          const frac = k / trailNodes; // 0 = neck directly behind dragon head, 1 = tail tip
-          const pulse = 0.95 + 0.09 * Math.sin(elapsed * 15 - k * 0.7 + s.phaseOffset);
-          const orbSize = (94 * Math.pow(1 - frac, 0.88) + 10) * s.scale * pulse;
-          const orbAlpha = fadeAlpha * (1 - frac * 0.68) * 0.52 * additiveAtten;
-
-          // Automatically interpolate intermediate fireballs whenever fast motion stretches adjacent nodes
-          if (k < trailNodes) {
-            const dx = bufX[k] - bufX[k + 1];
-            const dy = bufY[k] - bufY[k + 1];
-            const dist = Math.hypot(dx, dy);
-            const maxGap = Math.max(10, orbSize * 0.24);
-            if (dist > maxGap) {
-              const steps = Math.min(4, Math.floor(dist / maxGap));
-              ctx.globalAlpha = orbAlpha * 0.86;
-              for (let m = 1; m <= steps; m++) {
-                const f = m / (steps + 1);
-                const ix = bufX[k + 1] + dx * f;
-                const iy = bufY[k + 1] + dy * f;
-                const isz = orbSize * (0.88 + 0.12 * f);
-                ctx.drawImage(stamps.fireOrb, ix - isz * 0.5, iy - isz * 0.5, isz, isz);
-              }
+        if (!bodySprite) {
+          // Temporary fallback glow trail while body sprite finishes loading on first millisecond
+          for (let k = trailNodes; k >= 0; k--) {
+            const frac = k / trailNodes;
+            const pulse = 0.95 + 0.09 * Math.sin(elapsed * 15 - k * 0.7 + s.phaseOffset);
+            const orbSize = (94 * Math.pow(1 - frac, 0.88) + 10) * s.scale * pulse;
+            const orbAlpha = fadeAlpha * (1 - frac * 0.68) * 0.52 * additiveAtten;
+            ctx.globalAlpha = orbAlpha;
+            ctx.drawImage(
+              stamps.fireOrb,
+              bufX[k] - orbSize * 0.5,
+              bufY[k] - orbSize * 0.5,
+              orbSize,
+              orbSize
+            );
+            if (k % 2 === 0 && frac < 0.72) {
+              const coreSize = orbSize * 0.52;
+              ctx.globalAlpha = fadeAlpha * (1 - frac * 0.88) * 0.4 * additiveAtten;
+              ctx.drawImage(
+                stamps.fireCore,
+                bufX[k] - coreSize * 0.5,
+                bufY[k] - coreSize * 0.5,
+                coreSize,
+                coreSize
+              );
             }
           }
-
-          ctx.globalAlpha = orbAlpha;
-          ctx.drawImage(
-            stamps.fireOrb,
-            bufX[k] - orbSize * 0.5,
-            bufY[k] - orbSize * 0.5,
-            orbSize,
-            orbSize
-          );
-
-          // Hot cream-gold luminous inner core along front 72% of dragon body
-          if (k % 2 === 0 && frac < 0.72) {
-            const coreSize = orbSize * 0.52;
-            ctx.globalAlpha = fadeAlpha * (1 - frac * 0.88) * 0.4 * additiveAtten;
+        } else {
+          // Subtle warm under-glow beneath scaled segments so the dragon spine glows continuously
+          for (let idx = DRAGON_BODY_SEGMENTS - 1; idx >= 0; idx -= 2) {
+            const frac = idx / (DRAGON_BODY_SEGMENTS - 1);
+            const underSize = segSize[idx] * 1.18;
+            ctx.globalAlpha = fadeAlpha * (1 - frac * 0.65) * 0.08 * additiveAtten;
             ctx.drawImage(
-              stamps.fireCore,
-              bufX[k] - coreSize * 0.5,
-              bufY[k] - coreSize * 0.5,
-              coreSize,
-              coreSize
+              stamps.fireOrb,
+              segX[idx] - underSize * 0.5,
+              segY[idx] - underSize * 0.5,
+              underSize,
+              underSize
             );
           }
         }
 
-        // 2d. Drifting golden ember sparks peeling off along the fiery wake
-        for (let k = 2; k < trailNodes; k += 3) {
-          const frac = k / trailNodes;
-          const jitter = Math.sin(elapsed * 9 + k * 2.3 + s.phaseOffset) * (30 * s.scale);
-          const fx = bufX[k] + jitter;
-          const fy = bufY[k] + Math.cos(elapsed * 7.5 + k * 1.9 + s.phaseOffset) * (22 * s.scale);
-          const fs = (15 + (k % 3) * 4) * s.scale * (1 - frac * 0.55);
-          ctx.globalAlpha = fadeAlpha * 0.74 * additiveAtten;
+        ctx.restore();
+      }
+
+      // Layer 2c: 20-segment undulating scaled fire dragon body chain (tail -> neck, 'screen' blend)
+      if (bodySprite) {
+        const aspectH = bodySprite.height / Math.max(1, bodySprite.width);
+        ctx.save();
+        for (let idx = DRAGON_BODY_SEGMENTS - 1; idx >= 0; idx--) {
+          const frac = idx / (DRAGON_BODY_SEGMENTS - 1);
+          const breathe = 0.96 + 0.05 * Math.sin(elapsed * 13 - idx * 0.65 + s.phaseOffset);
+          const drawW = segSize[idx] * breathe;
+          const drawH = drawW * aspectH;
+          const waveRot =
+            segAngle[idx] + Math.sin(elapsed * 9.5 - idx * 0.55 + s.phaseOffset) * 0.08;
+
+          ctx.save();
+          ctx.translate(segX[idx], segY[idx]);
+          ctx.rotate(waveRot);
+
+          // Normal blending (0.75-0.85 opacity) so each fiery scale layer stays crisp with zero white glare
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = Math.min(1, fadeAlpha * (0.85 - frac * 0.1));
+          ctx.drawImage(bodySprite, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // Layer 2d: Drifting golden ember sparks peeling off along the fiery wake
+      if (stamps) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let idx = 2; idx < DRAGON_BODY_SEGMENTS; idx += 3) {
+          const frac = idx / (DRAGON_BODY_SEGMENTS - 1);
+          const jitter = Math.sin(elapsed * 9 + idx * 2.3 + s.phaseOffset) * (28 * s.scale);
+          const fx = segX[idx] + jitter;
+          const fy = segY[idx] + Math.cos(elapsed * 7.5 + idx * 1.9 + s.phaseOffset) * (20 * s.scale);
+          const fs = (15 + (idx % 3) * 4) * s.scale * (1 - frac * 0.55);
+          ctx.globalAlpha = fadeAlpha * 0.72 * additiveAtten;
           ctx.drawImage(stamps.goldFleck, fx - fs * 0.5, fy - fs * 0.5, fs, fs);
         }
-
         ctx.restore();
       }
 

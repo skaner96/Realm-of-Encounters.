@@ -1,6 +1,8 @@
+import { sanitizeDynamicImageSrc } from './dynamicRenderer.ts';
 import { registerDynamicSkillTemplate, RARITY_INFO } from './skills.ts';
 import type {
   DropVfxProfile,
+  DynamicVisualSpec,
   EquipSlotKey,
   EquipmentIcon,
   EquipmentItem,
@@ -12,6 +14,9 @@ import type {
   SkillId,
   SkillRarity,
   SkillTemplate,
+  SubSkillBehaviorType,
+  SubSkillDef,
+  SubSkillUnlockCondition,
   WeaponKind,
 } from './types.ts';
 
@@ -40,9 +45,12 @@ export interface CatalogItemDef {
   handedness?: Handedness;
   rarity: SkillRarity;
   image?: string;
+  groundImage?: string;
+  visual?: DynamicVisualSpec;
   stats?: CatalogItemStats;
   description: string;
   dropVfx?: string;
+  subSkills?: SubSkillDef[];
 }
 
 const catalogMap = new Map<string, CatalogItemDef>();
@@ -101,6 +109,65 @@ const TAG_COLORS: Record<KeywordVfxTag, { primary: string; secondary: string; gl
   wind: { primary: '#22d3ee', secondary: '#a5f3fc', glow: '#ecfeff' },
 };
 
+const COLOR_KEYWORDS_VI: { pattern: RegExp; color: string }[] = [
+  { pattern: /\b(vang|kim|hoang)\b/, color: '#facc15' },
+  { pattern: /\b(xanh duong|xanh lam|lam|bang|thien thanh|thien)\b/, color: '#38bdf8' },
+  { pattern: /\b(xanh luc|xanh la|luc|ngoc|doc)\b/, color: '#22c55e' },
+  { pattern: /\b(xanh)\b/, color: '#38bdf8' },
+  { pattern: /\b(do|huyet|hoa|lua|hong lien)\b/, color: '#ef4444' },
+  { pattern: /\b(cam|nham thach)\b/, color: '#f97316' },
+  { pattern: /\b(tim|tu|huyen|am)\b/, color: '#c084fc' },
+  { pattern: /\b(trang|bach|tuyet|ngan)\b/, color: '#f8fafc' },
+  { pattern: /\b(den|hac)\b/, color: '#94a3b8' },
+];
+
+function extractVietnameseColors(norm: string): string[] {
+  const found: string[] = [];
+  for (const rule of COLOR_KEYWORDS_VI) {
+    if (rule.pattern.test(norm) && !found.includes(rule.color)) {
+      found.push(rule.color);
+    }
+  }
+  return found;
+}
+
+function extractProjectileCount(norm: string): number | undefined {
+  const dragonCount = parseDragonCountFromVietnamese(norm);
+  if (dragonCount > 0) return dragonCount;
+  const m = norm.match(
+    /(\d+)\s*(?:luong|tia|mui|kiem khi|kiem|chuong|linh thu|qua cau|vien|con|dao|phong|luot)/
+  );
+  if (m) {
+    const n = parseInt(m[1], 10);
+    if (Number.isFinite(n) && n >= 1) return Math.min(8, n);
+  }
+  return undefined;
+}
+
+function extractDurationSeconds(norm: string): number | undefined {
+  const m = norm.match(/(\d+(?:[.,]\d+)?)\s*(?:giay|s\b)/);
+  if (m) {
+    const val = parseFloat(m[1].replace(',', '.'));
+    if (Number.isFinite(val) && val >= 0.8 && val <= 30) return val;
+  }
+  return undefined;
+}
+
+function extractPercentAfterKeywords(norm: string, keywords: string[], fallback: number): number {
+  for (const kw of keywords) {
+    const idx = norm.indexOf(kw);
+    if (idx === -1) continue;
+    const windowStr = norm.slice(Math.max(0, idx - 18), Math.min(norm.length, idx + 32));
+    const m = windowStr.match(/(\d+)\s*%/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > 0) return Math.min(120, n);
+    }
+    return fallback;
+  }
+  return 0;
+}
+
 export function parseVfxFromVietnameseDesc(description: string, title = ''): KeywordVfxProfile {
   const norm = normalizeVietnamese(`${title} ${description}`);
   const tags: KeywordVfxTag[] = [];
@@ -136,7 +203,7 @@ export function parseVfxFromVietnameseDesc(description: string, title = ''): Key
   let delivery: KeywordVfxDelivery = 'area_burst';
   if (hasHeal && !hasSwordQi && !hasThunder) {
     delivery = 'heal_nova';
-  } else if (hasSwordQi || (hasDragon && !isAreaWording && !hasPoison) || norm.includes('lao thang') || norm.includes('phong ra')) {
+  } else if (hasSwordQi || (hasDragon && !isAreaWording && !hasPoison) || norm.includes('lao thang') || norm.includes('phong ra') || norm.includes('ban ra') || norm.includes('truy duoi')) {
     delivery = 'projectile';
   } else if (hasThunder) {
     delivery = 'strike';
@@ -166,13 +233,55 @@ export function parseVfxFromVietnameseDesc(description: string, title = ''): Key
 
   const pPalette = TAG_COLORS[primaryTag];
   const sPalette = TAG_COLORS[secondaryTag];
+  const parsedColors = extractVietnameseColors(norm);
+
+  const primaryColor = parsedColors[0] ?? pPalette.primary;
+  const secondaryColor =
+    parsedColors[1] ?? (secondaryTag !== primaryTag ? sPalette.primary : pPalette.secondary);
+  const glowColor = parsedColors[0] ? `${parsedColors[0]}` : pPalette.glow;
+
+  const atkPct = extractPercentAfterKeywords(
+    norm,
+    ['sat thuong', 'cong kich', 'atk', 'uy luc', 'chi mang'],
+    22
+  );
+  const atkSpdPct = extractPercentAfterKeywords(
+    norm,
+    ['toc danh', 'xuat chieu', 'nhanh hon', 'cuong phong'],
+    25
+  );
+  const spdPct = extractPercentAfterKeywords(
+    norm,
+    ['toc chay', 'toc do di chuyen', 'than phap', 'nhe nhang'],
+    20
+  );
+  const lifestealPct = extractPercentAfterKeywords(
+    norm,
+    ['hut mau', 'hut sinh luc', 'huyet', 'hoi sinh luc'],
+    12
+  );
+
+  const summonKind: 'clone' | 'spirit' =
+    norm.includes('phan than') || norm.includes('ban sao') || norm.includes('hinh bong')
+      ? 'clone'
+      : 'spirit';
 
   return {
     tags,
     delivery,
-    primaryColor: pPalette.primary,
-    secondaryColor: secondaryTag !== primaryTag ? sPalette.primary : pPalette.secondary,
-    glowColor: pPalette.glow,
+    primaryColor,
+    secondaryColor,
+    glowColor,
+    colors: parsedColors.length > 0 ? parsedColors : [primaryColor, secondaryColor],
+    projectileCount: extractProjectileCount(norm),
+    durationSec: extractDurationSeconds(norm),
+    summonKind,
+    buffStats: {
+      atkPct: atkPct || (atkSpdPct === 0 && spdPct === 0 && lifestealPct === 0 ? 20 : 0),
+      atkSpdPct,
+      spdPct,
+      lifestealPct,
+    },
     appliesSlow: hasIce || hasWind || norm.includes('lam cham') || norm.includes('dong bang'),
     appliesPoison: hasPoison,
     appliesKnockback: hasPalm || hasDragon || norm.includes('day lui') || norm.includes('xung kich'),
@@ -326,6 +435,141 @@ function stripBookPrefix(name: string): string {
   return name.replace(/^Bí\s*kíp\s*[:\-–]\s*/i, '').trim() || name;
 }
 
+const VALID_BEHAVIOR_TYPES = new Set<SubSkillBehaviorType>([
+  'homing_projectiles',
+  'flight_dash',
+  'aoe_summon',
+  'buff',
+]);
+
+function normalizeBehaviorType(raw: unknown, vfxDesc: string): SubSkillBehaviorType {
+  if (typeof raw === 'string') {
+    const clean = raw.trim().toLowerCase() as SubSkillBehaviorType;
+    if (VALID_BEHAVIOR_TYPES.has(clean)) return clean;
+  }
+  const norm = normalizeVietnamese(vfxDesc);
+  if (norm.includes('bay len') || norm.includes('khong trung') || norm.includes('luot nhanh') || norm.includes('xuyen dia hinh')) {
+    return 'flight_dash';
+  }
+  if (norm.includes('trieu hoi') || norm.includes('phan than') || norm.includes('linh thu') || norm.includes('dien rong')) {
+    return 'aoe_summon';
+  }
+  if (norm.includes('toc danh') || norm.includes('hut mau') || norm.includes('cuong hoa') || norm.includes('vong sang')) {
+    return 'buff';
+  }
+  return 'homing_projectiles';
+}
+
+function parseUnlockCondition(raw: unknown, fallbackIndex: number): SubSkillUnlockCondition {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    const lvlRaw = obj.skill_level ?? obj.skillLevel ?? obj.level;
+    const castsRaw = obj.casts ?? obj.cast_count ?? obj.castCount ?? obj.uses;
+    const labelRaw = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined;
+    const skillLevel =
+      typeof lvlRaw === 'number' && Number.isFinite(lvlRaw) && lvlRaw >= 1
+        ? Math.floor(lvlRaw)
+        : undefined;
+    const casts =
+      typeof castsRaw === 'number' && Number.isFinite(castsRaw) && castsRaw >= 1
+        ? Math.floor(castsRaw)
+        : undefined;
+    if (skillLevel !== undefined || casts !== undefined) {
+      return { skillLevel, casts, label: labelRaw };
+    }
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const label = raw.trim();
+    const norm = normalizeVietnamese(label);
+    const lvMatch = norm.match(/(?:cap|lv\.?|level)\s*(\d+)/);
+    const castMatch = norm.match(/(\d+)\s*(?:lan|thi trien|chieu|cast)/);
+    const skillLevel = lvMatch ? Math.max(1, parseInt(lvMatch[1], 10)) : undefined;
+    const casts = castMatch ? Math.max(1, parseInt(castMatch[1], 10)) : undefined;
+    return {
+      ...(skillLevel !== undefined ? { skillLevel } : {}),
+      ...(casts !== undefined ? { casts } : {}),
+      label,
+    };
+  }
+  // Sensible progressive fallback if omitted
+  return fallbackIndex === 0 ? { skillLevel: 1 } : { casts: fallbackIndex * 3 };
+}
+
+export function formatSubSkillUnlockCondition(cond: SubSkillUnlockCondition): string {
+  if (cond.label) return cond.label;
+  const parts: string[] = [];
+  if (cond.skillLevel && cond.skillLevel > 1) parts.push(`Đạt Lv.${cond.skillLevel}`);
+  if (cond.casts && cond.casts > 0) parts.push(`Thi triển ${cond.casts} lần`);
+  if (parts.length === 0) return 'Mở khóa ngay ở Lv.1';
+  return parts.join(' hoặc ');
+}
+
+export function evaluateSubSkillUnlock(
+  cond: SubSkillUnlockCondition,
+  skillLevel: number,
+  castCount: number
+): { unlocked: boolean; progressText: string } {
+  const reqLevel = cond.skillLevel ?? null;
+  const reqCasts = cond.casts ?? null;
+  if (reqLevel === null && reqCasts === null) {
+    return { unlocked: true, progressText: 'Đã mở khóa' };
+  }
+  if (reqLevel === 1 && reqCasts === null) {
+    return { unlocked: true, progressText: 'Đã mở khóa' };
+  }
+  const byLevel = reqLevel !== null && skillLevel >= reqLevel;
+  const byCasts = reqCasts !== null && castCount >= reqCasts;
+  const unlocked = byLevel || byCasts;
+  if (unlocked) {
+    return { unlocked: true, progressText: 'Đã mở khóa' };
+  }
+  const progressParts: string[] = [];
+  if (reqLevel !== null && reqLevel > 1) progressParts.push(`Lv.${skillLevel}/${reqLevel}`);
+  if (reqCasts !== null) progressParts.push(`${Math.min(castCount, reqCasts)}/${reqCasts} lần`);
+  return {
+    unlocked: false,
+    progressText: `${formatSubSkillUnlockCondition(cond)} (${progressParts.join(' · ')})`,
+  };
+}
+
+function parseSubSkillsList(raw: unknown, parentId: string): SubSkillDef[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const result: SubSkillDef[] = [];
+  raw.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const obj = entry as Record<string, unknown>;
+    const rawId = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `${parentId}_sub_${idx + 1}`;
+    const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : `Chiêu phụ ${idx + 1}`;
+    const vfxDescription =
+      typeof (obj.vfx_description ?? obj.vfxDescription ?? obj.description) === 'string'
+        ? String(obj.vfx_description ?? obj.vfxDescription ?? obj.description).trim()
+        : name;
+    const behaviorType = normalizeBehaviorType(obj.behavior_type ?? obj.behaviorType, vfxDescription);
+    const cooldownRaw = Number(obj.cooldown ?? obj.cd);
+    const mpRaw = Number(obj.mp_cost ?? obj.mpCost ?? obj.mp);
+    const dmgMultRaw = Number(obj.damage_multiplier ?? obj.damageMultiplier ?? obj.dmgMult);
+    const cooldown = Number.isFinite(cooldownRaw) && cooldownRaw > 0 ? Math.min(60, cooldownRaw) : 8.0;
+    const mpCost = Number.isFinite(mpRaw) && mpRaw >= 0 ? Math.round(mpRaw) : 25;
+    const damageMultiplier =
+      Number.isFinite(dmgMultRaw) && dmgMultRaw >= 0
+        ? dmgMultRaw
+        : behaviorType === 'buff' || behaviorType === 'flight_dash'
+          ? 0.4
+          : 1.25;
+    result.push({
+      id: rawId,
+      name,
+      unlockCondition: parseUnlockCondition(obj.unlock_condition ?? obj.unlockCondition, idx),
+      behaviorType,
+      cooldown,
+      mpCost,
+      damageMultiplier,
+      vfxDescription,
+    });
+  });
+  return result.length > 0 ? result : undefined;
+}
+
 function registerSkillFromCatalogItem(def: CatalogItemDef) {
   const skillId = getSkillIdForBook(def.id);
   const cleanName = stripBookPrefix(def.name);
@@ -351,6 +595,7 @@ function registerSkillFromCatalogItem(def: CatalogItemDef) {
           ? 0
           : 64,
     range: typeof stats.range === 'number' && stats.range > 0 ? stats.range : 280,
+    subSkills: def.subSkills,
     icon: chooseSkillIcon(vfx),
   });
 }
@@ -383,6 +628,67 @@ export async function loadItemsCatalog(): Promise<CatalogItemDef[]> {
         const obj = entry as Record<string, unknown>;
         const id = typeof obj.id === 'string' ? obj.id.trim() : '';
         if (!id) continue;
+        const imgRaw = sanitizeDynamicImageSrc(
+          obj.imageBase64 ?? obj.base64 ?? obj.spriteUrl ?? obj.imageUrl ?? obj.image ?? obj.iconUrl
+        );
+        const groundRaw = sanitizeDynamicImageSrc(
+          obj.groundImageBase64 ?? obj.groundImage ?? obj.dropImage ?? obj.spriteUrl ?? imgRaw
+        );
+        const nestedVis =
+          obj.visual && typeof obj.visual === 'object' && !Array.isArray(obj.visual)
+            ? (obj.visual as Record<string, unknown>)
+            : undefined;
+        const visColor =
+          typeof (nestedVis?.color ?? obj.color) === 'string'
+            ? String(nestedVis?.color ?? obj.color).trim()
+            : undefined;
+        const visSecondary =
+          typeof (nestedVis?.secondaryColor ?? obj.secondaryColor ?? obj.accentColor) === 'string'
+            ? String(nestedVis?.secondaryColor ?? obj.secondaryColor ?? obj.accentColor).trim()
+            : undefined;
+        const visGlow =
+          typeof (nestedVis?.glowColor ?? obj.glowColor ?? obj.glow) === 'string'
+            ? String(nestedVis?.glowColor ?? obj.glowColor ?? obj.glow).trim()
+            : undefined;
+        const visShape =
+          typeof (nestedVis?.shape ?? obj.shape) === 'string'
+            ? String(nestedVis?.shape ?? obj.shape).trim()
+            : undefined;
+        const visStyle =
+          typeof (nestedVis?.style ?? obj.style) === 'string'
+            ? String(nestedVis?.style ?? obj.style).trim()
+            : undefined;
+        const visPattern =
+          typeof (nestedVis?.pattern ?? obj.pattern) === 'string'
+            ? String(nestedVis?.pattern ?? obj.pattern).trim()
+            : undefined;
+        const visSize =
+          typeof (nestedVis?.size ?? obj.size ?? obj.scale) === 'number' &&
+          Number.isFinite(Number(nestedVis?.size ?? obj.size ?? obj.scale))
+            ? Number(nestedVis?.size ?? obj.size ?? obj.scale)
+            : undefined;
+        const visRemoveBg =
+          typeof (nestedVis?.removeBg ?? obj.removeBg) === 'boolean'
+            ? Boolean(nestedVis?.removeBg ?? obj.removeBg)
+            : undefined;
+        const visAccRaw = nestedVis?.accessories ?? obj.accessories;
+        const visAcc = Array.isArray(visAccRaw)
+          ? visAccRaw.filter((a): a is string => typeof a === 'string' && a.trim().length > 0).map((a) => a.trim())
+          : undefined;
+        const visual: DynamicVisualSpec = {
+          ...(imgRaw ? { spriteUrl: imgRaw } : {}),
+          ...(typeof obj.imageBase64 === 'string' ? { imageBase64: sanitizeDynamicImageSrc(obj.imageBase64) } : {}),
+          ...(visRemoveBg !== undefined ? { removeBg: visRemoveBg } : {}),
+          ...(visColor ? { color: visColor } : {}),
+          ...(visSecondary ? { secondaryColor: visSecondary } : {}),
+          ...(visGlow ? { glowColor: visGlow } : {}),
+          ...(visShape ? { shape: visShape } : {}),
+          ...(visStyle ? { style: visStyle } : {}),
+          ...(visPattern ? { pattern: visPattern } : {}),
+          ...(visSize !== undefined ? { size: visSize } : {}),
+          ...(visAcc && visAcc.length > 0 ? { accessories: visAcc } : {}),
+          rawId: id,
+        };
         const def: CatalogItemDef = {
           id,
           name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : id,
@@ -393,7 +699,9 @@ export async function loadItemsCatalog(): Promise<CatalogItemDef[]> {
           handedness:
             obj.handedness === '2h' ? '2h' : obj.handedness === '1h' ? '1h' : undefined,
           rarity: normalizeRarity(typeof obj.rarity === 'string' ? obj.rarity : undefined),
-          image: typeof obj.image === 'string' && obj.image.trim() ? obj.image.trim() : undefined,
+          image: imgRaw,
+          groundImage: groundRaw,
+          visual,
           stats:
             obj.stats && typeof obj.stats === 'object'
               ? (obj.stats as CatalogItemStats)
@@ -401,11 +709,17 @@ export async function loadItemsCatalog(): Promise<CatalogItemDef[]> {
           description: typeof obj.description === 'string' ? obj.description : '',
           dropVfx: (() => {
             const candidate =
-              obj.dropVfx ?? obj['Drop VFX'] ?? obj['drop_vfx'] ?? obj['dropVFX'];
+              obj.drop_vfx_description ??
+              obj.dropVfxDescription ??
+              obj.dropVfx ??
+              obj['Drop VFX'] ??
+              obj['drop_vfx'] ??
+              obj['dropVFX'];
             return typeof candidate === 'string' && candidate.trim()
               ? candidate.trim()
               : undefined;
           })(),
+          subSkills: parseSubSkillsList(obj.sub_skills ?? obj.subSkills, id),
         };
         catalogMap.set(id, def);
         if (isSkillBookId(id) || def.type === 'skill_book') {
@@ -634,10 +948,12 @@ export function createEquipmentFromCatalog(itemId: string): EquipmentItem | null
     statLabel: buildStatLabel(def, isBook, isConsumable),
     icon,
     visualId: `catalog_${def.id}`,
-    primaryColor: isBook ? vfx.primaryColor : rInfo.color,
-    accentColor: isBook ? vfx.glowColor : '#f8fafc',
+    primaryColor: def.visual?.color ?? (isBook ? vfx.primaryColor : rInfo.color),
+    accentColor: def.visual?.secondaryColor ?? (isBook ? vfx.glowColor : '#f8fafc'),
     catalogItemId: def.id,
     image: def.image,
+    groundImage: def.groundImage,
+    visual: def.visual,
     description: def.description,
     dropVfx: def.dropVfx,
     itemType: def.type,
@@ -662,7 +978,8 @@ export async function loadPublicMapsIndex(forceReload = false): Promise<PublicMa
     return mapsIndexCache;
   }
   try {
-    const res = await fetch('/maps/index.json', { cache: 'no-cache' });
+    const url = forceReload ? `/maps/index.json?_t=${Date.now()}` : '/maps/index.json';
+    const res = await fetch(url, { cache: forceReload ? 'no-store' : 'no-cache' });
     if (!res.ok) return [];
     const raw = (await res.json()) as { maps?: unknown[] } | unknown[];
     const list = Array.isArray(raw) ? raw : Array.isArray(raw?.maps) ? raw.maps : [];

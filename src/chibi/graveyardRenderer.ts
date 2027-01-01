@@ -1,3 +1,9 @@
+import {
+  drawAnimeLongShadow,
+  drawSoftBorderMossPuffs,
+  getAnimeTextureVersion,
+  getAnimeTilePattern,
+} from './animeTextures.ts';
 import { requestQueuedImage } from './assetLoader.ts';
 import type { GraveProp, MonsterCorpse, MonsterState } from './types.ts';
 
@@ -868,6 +874,7 @@ const SKEL_SPRITES: Record<MonsterState['tier'], SkelEntry> = {
 let cachedBackdrop: HTMLCanvasElement | null = null;
 let cachedW = 0;
 let cachedH = 0;
+let cachedGraveyardTexVer = -1;
 
 function seededRand(seed: number) {
   let s = seed >>> 0;
@@ -1055,7 +1062,13 @@ function drawOverhangingBorderTree(
 
 function getGraveyardBackdropCanvas(worldW: number, worldH: number, tiles: TileDeco[]): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  if (cachedBackdrop && cachedW === worldW && cachedH === worldH) {
+  const texVer = getAnimeTextureVersion();
+  if (
+    cachedBackdrop &&
+    cachedW === worldW &&
+    cachedH === worldH &&
+    cachedGraveyardTexVer === texVer
+  ) {
     return cachedBackdrop;
   }
 
@@ -1067,12 +1080,26 @@ function getGraveyardBackdropCanvas(worldW: number, worldH: number, tiles: TileD
 
   const rand = seededRand(9142026);
 
-  // 1. Dark Damp Graveyard Earth Base
-  const baseGrad = ctx.createRadialGradient(worldW * 0.5, worldH * 0.5, 80, worldW * 0.5, worldH * 0.5, worldW * 0.65);
-  baseGrad.addColorStop(0, '#2a332a');
-  baseGrad.addColorStop(0.55, '#202821');
-  baseGrad.addColorStop(1, '#121817');
-  ctx.fillStyle = baseGrad;
+  // 1. Hand-painted moonlit Graveyard Earth base texture (cool blue-violet mood)
+  const earthPat = getAnimeTilePattern(ctx, 'graveyard_earth', 0.92);
+  if (earthPat) {
+    ctx.fillStyle = earthPat;
+    ctx.fillRect(0, 0, worldW, worldH);
+  } else {
+    const baseGrad = ctx.createRadialGradient(worldW * 0.5, worldH * 0.5, 80, worldW * 0.5, worldH * 0.5, worldW * 0.65);
+    baseGrad.addColorStop(0, '#2a3342');
+    baseGrad.addColorStop(0.55, '#1d2432');
+    baseGrad.addColorStop(1, '#101420');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, worldW, worldH);
+  }
+
+  // Mystic blue-violet moonlight atmospheric tint
+  const moonWash = ctx.createRadialGradient(worldW * 0.5, worldH * 0.48, 120, worldW * 0.5, worldH * 0.5, worldW * 0.68);
+  moonWash.addColorStop(0, 'rgba(139, 155, 224, 0.14)');
+  moonWash.addColorStop(0.55, 'rgba(88, 92, 168, 0.12)');
+  moonWash.addColorStop(1, 'rgba(18, 22, 42, 0.36)');
+  ctx.fillStyle = moonWash;
   ctx.fillRect(0, 0, worldW, worldH);
 
   // 2. Patchy Moss & Damp Mud Texture across Ground
@@ -1116,23 +1143,46 @@ function getGraveyardBackdropCanvas(worldW: number, worldH: number, tiles: TileD
     drawPuddle(ctx, px, py, rx, ry, rot);
   }
 
-  // 4. Winding / Cross-Shaped Mossy Stone Flagstone Avenue
-  // Vertical avenue stones
-  for (let y = 44; y <= worldH - 44; y += 38) {
+  // 4. Seamless Anime slate-stone avenues with feathered moss borders
+  const slatePat = getAnimeTilePattern(ctx, 'graveyard_slate', 0.76);
+  ctx.save();
+  // Vertical main avenue slab band
+  ctx.fillStyle = slatePat ?? '#3a4254';
+  ctx.strokeStyle = 'rgba(22, 26, 40, 0.72)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(worldW * 0.5 - 98, 24, 196, worldH - 48, 20);
+  ctx.fill();
+  ctx.stroke();
+
+  // Horizontal main avenue slab band
+  ctx.beginPath();
+  ctx.roundRect(24, worldH * 0.5 - 74, worldW - 48, 148, 20);
+  ctx.fill();
+  ctx.stroke();
+
+  // Subtle cool moonlit bevel glaze across slate roads
+  ctx.fillStyle = 'rgba(148, 168, 232, 0.08)';
+  ctx.fillRect(worldW * 0.5 - 96, 26, 192, worldH - 52);
+  ctx.fillRect(26, worldH * 0.5 - 72, worldW - 52, 144);
+  ctx.restore();
+
+  drawSoftBorderMossPuffs(ctx, worldW * 0.5 - 98, 48, worldW * 0.5 - 98, worldH - 48, 'rgba(66, 94, 88, 0.45)', 52, 41);
+  drawSoftBorderMossPuffs(ctx, worldW * 0.5 + 98, 48, worldW * 0.5 + 98, worldH - 48, 'rgba(62, 84, 96, 0.45)', 52, 42);
+  drawSoftBorderMossPuffs(ctx, 48, worldH * 0.5 - 74, worldW - 48, worldH * 0.5 - 74, 'rgba(66, 94, 88, 0.45)', 52, 43);
+  drawSoftBorderMossPuffs(ctx, 48, worldH * 0.5 + 74, worldW - 48, worldH * 0.5 + 74, 'rgba(62, 84, 96, 0.45)', 52, 44);
+
+  // Accent weathered flagstones layered softly along avenue spine for hand-painted rhythm
+  for (let y = 72; y <= worldH - 72; y += 92) {
     const waveX = Math.sin(y * 0.011) * 18;
-    for (let xOff = -88; xOff <= 88; xOff += 44) {
-      if (Math.abs(xOff) > 65 && rand() > 0.65) continue;
-      drawFlagstone(ctx, worldW * 0.5 + waveX + xOff, y, 39 + rand() * 8, 33 + rand() * 6, rand);
-    }
+    drawFlagstone(ctx, worldW * 0.5 + waveX - 42, y, 42 + rand() * 8, 34 + rand() * 6, rand);
+    drawFlagstone(ctx, worldW * 0.5 + waveX + 42, y + 26, 40 + rand() * 8, 32 + rand() * 6, rand);
   }
-  // Horizontal avenue stones
-  for (let x = 44; x <= worldW - 44; x += 42) {
-    if (Math.abs(x - worldW * 0.5) < 92) continue;
+  for (let x = 72; x <= worldW - 72; x += 96) {
+    if (Math.abs(x - worldW * 0.5) < 116) continue;
     const waveY = Math.cos(x * 0.009) * 14;
-    for (let yOff = -66; yOff <= 66; yOff += 38) {
-      if (Math.abs(yOff) > 48 && rand() > 0.62) continue;
-      drawFlagstone(ctx, x, worldH * 0.5 + waveY + yOff, 39 + rand() * 8, 33 + rand() * 6, rand);
-    }
+    drawFlagstone(ctx, x, worldH * 0.5 + waveY - 26, 42 + rand() * 8, 32 + rand() * 6, rand);
+    drawFlagstone(ctx, x + 32, worldH * 0.5 + waveY + 28, 38 + rand() * 8, 30 + rand() * 6, rand);
   }
 
   // 5. Open Dug Grave Mounds near Tombstones
@@ -1226,6 +1276,7 @@ function getGraveyardBackdropCanvas(worldW: number, worldH: number, tiles: TileD
   cachedBackdrop = off;
   cachedW = worldW;
   cachedH = worldH;
+  cachedGraveyardTexVer = texVer;
   return off;
 }
 
@@ -1700,7 +1751,27 @@ export function drawSkeleton2D(opts: DrawSkeletonOpts) {
   const spriteEntry = SKEL_SPRITES[tier];
 
   ctx.save();
-  ctx.scale(scale * facing, scale);
+  ctx.scale(scale, scale);
+  // Unified directional moonlight contact shadow anchoring every skeleton cleanly to the ground
+  drawAnimeLongShadow(
+    ctx,
+    0,
+    2,
+    isBoss ? 30 : 21,
+    isBoss ? 12 : 8.5,
+    facing * 6,
+    5,
+    'rgba(10, 12, 26, 0.54)'
+  );
+  // Subtle cool blue-violet moonlit rim aura uniting PNG sprites with Graveyard palette
+  if (!isMinion && tier !== 'boss' && tier !== 'sub_boss') {
+    const rimColor = tier === 'elite' ? 'rgba(139, 92, 246, 0.22)' : 'rgba(129, 140, 248, 0.16)';
+    ctx.fillStyle = rimColor;
+    ctx.beginPath();
+    ctx.ellipse(0, -34, 24, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.scale(facing, 1);
 
   // Subtle hover for Boss Ghost Skeleton
   const hoverOffset = isBoss ? -12 + Math.sin(elapsed * 4.2) * 5 : 0;

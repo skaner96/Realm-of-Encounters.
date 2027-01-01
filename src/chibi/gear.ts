@@ -3,11 +3,14 @@ import type {
   CharacterGender,
   EquipSlotKey,
   EquipmentItem,
-  FaceStyleId,
-  HairStyleId,
   HeroPose,
   NpcAccessoryId,
+  NpcBeardStyleId,
   NpcBodyBuildId,
+  NpcFaceStyleId,
+  NpcHairStyleId,
+  NpcHatStyleId,
+  NpcHeldItemId,
   OutfitStyleId,
   PlayerState,
   PlayerStatsBreakdown,
@@ -17,7 +20,6 @@ import {
   DEFAULT_APPEARANCE_FEMALE,
   DEFAULT_APPEARANCE_MALE,
 } from './types.ts';
-import { requestQueuedImage } from './assetLoader.ts';
 import { rollRarity } from './skills.ts';
 import {
   BONE_TIER_META,
@@ -433,46 +435,13 @@ export function computeEffectiveStats(
   };
 }
 
-// ==================== ORIGINAL ANIME-CHIBI HERO SPRITE ASSETS ====================
-interface SpriteEntry {
-  img: HTMLImageElement;
-  ready: boolean;
-}
+// ==================== UNIFIED ANIME CHIBI 2D V-LINE RIG (1:2.5) ====================
+const INK_WARM = '#4a3228'; // Mực nâu đậm ấm cho da, tóc và trang phục vải
+const INK_COOL = '#2f3848'; // Mực xám đậm cho giáp sắt, vũ khí và phụ kiện lạnh
+const INK_HAIR_STROKE = '#3d2822'; // Mực nâu trầm cho viền tóc mềm mại
 
-const spriteListeners = new Set<() => void>();
-
-function loadHeroAsset(src: string, priority: number): SpriteEntry {
-  const entry: SpriteEntry = {
-    img: {} as HTMLImageElement,
-    ready: false,
-  };
-  if (typeof Image !== 'undefined') {
-    entry.img = requestQueuedImage(src, priority, (ok) => {
-      if (ok) {
-        entry.ready = true;
-        spriteListeners.forEach((fn) => fn());
-      }
-    });
-  }
-  return entry;
-}
-
-const HERO_FULL_POSES: Record<HeroPose, SpriteEntry> = {
-  idle: loadHeroAsset('/sprites/test_hero.png', 0),
-  run: loadHeroAsset('/sprites/hero_run.png', 1),
-  windup: loadHeroAsset('/sprites/hero_windup.png', 1),
-  strike: loadHeroAsset('/sprites/hero_strike.png', 1),
-  cast: loadHeroAsset('/sprites/hero_cast.png', 1),
-};
-
-const HERO_HEAD_IDLE = loadHeroAsset('/sprites/hero_head_idle.png', 0);
-const HERO_HEAD_RUN = loadHeroAsset('/sprites/hero_head_run.png', 1);
-
-export function subscribeHeroSpritesLoaded(cb: () => void): () => void {
-  spriteListeners.add(cb);
-  return () => {
-    spriteListeners.delete(cb);
-  };
+export function subscribeHeroSpritesLoaded(_cb: () => void): () => void {
+  return () => {};
 }
 
 export interface DrawLayeredHeroOpts {
@@ -489,6 +458,11 @@ export interface DrawLayeredHeroOpts {
   isClone?: boolean;
   gender?: CharacterGender;
   appearance?: CharacterAppearance;
+  npcHairStyle?: NpcHairStyleId;
+  npcFaceStyle?: NpcFaceStyleId;
+  beardStyle?: NpcBeardStyleId;
+  hatStyle?: NpcHatStyleId;
+  heldItem?: NpcHeldItemId;
   bodyBuild?: NpcBodyBuildId;
   accessory?: NpcAccessoryId;
   accessories?: NpcAccessoryId[];
@@ -496,6 +470,7 @@ export interface DrawLayeredHeroOpts {
   skinColor?: string;
   accentColor?: string;
   isNpc?: boolean;
+  strictCustomAppearance?: boolean;
 }
 
 interface BodyMetrics {
@@ -518,18 +493,18 @@ function getBodyMetrics(build?: NpcBodyBuildId): BodyMetrics {
   switch (build) {
     case 'slim':
       return {
-        shoulderHalfW: 7.4,
-        waistHalfW: 6.9,
-        midHalfW: 7.6,
+        shoulderHalfW: 7.2,
+        waistHalfW: 6.8,
+        midHalfW: 7.4,
         bellyBulge: 0.2,
-        legSpacing: 4.1,
-        legWidthScale: 0.84,
-        armOffsetX: 8.3,
+        legSpacing: 4.0,
+        legWidthScale: 0.85,
+        armOffsetX: 8.1,
         armWidthScale: 0.86,
         bodyScaleX: 0.94,
-        bodyScaleY: 1.04,
+        bodyScaleY: 1.03,
         headOffsetXExtra: 0,
-        headOffsetYExtra: -2,
+        headOffsetYExtra: -1.5,
         headScale: 0.98,
       };
     case 'athletic':
@@ -614,30 +589,30 @@ function getBodyMetrics(build?: NpcBodyBuildId): BodyMetrics {
       };
     case 'child':
       return {
-        shoulderHalfW: 8.4,
-        waistHalfW: 8.4,
-        midHalfW: 9.2,
+        shoulderHalfW: 8.2,
+        waistHalfW: 8.2,
+        midHalfW: 8.8,
         bellyBulge: 1.0,
-        legSpacing: 4.4,
-        legWidthScale: 0.9,
-        armOffsetX: 9.1,
-        armWidthScale: 0.9,
-        bodyScaleX: 0.8,
-        bodyScaleY: 0.78,
+        legSpacing: 4.3,
+        legWidthScale: 0.88,
+        armOffsetX: 8.8,
+        armWidthScale: 0.88,
+        bodyScaleX: 0.82,
+        bodyScaleY: 0.8,
         headOffsetXExtra: 0,
-        headOffsetYExtra: 2.5,
-        headScale: 1.0,
+        headOffsetYExtra: 2.0,
+        headScale: 1.04,
       };
     default:
       return {
-        shoulderHalfW: 9.5,
-        waistHalfW: 9.4,
-        midHalfW: 10.8,
+        shoulderHalfW: 9.2,
+        waistHalfW: 9.1,
+        midHalfW: 10.4,
         bellyBulge: 0,
-        legSpacing: 5.3,
-        legWidthScale: 1.0,
-        armOffsetX: 10.3,
-        armWidthScale: 1.0,
+        legSpacing: 5.1,
+        legWidthScale: 0.98,
+        armOffsetX: 9.9,
+        armWidthScale: 0.98,
         bodyScaleX: 1.0,
         bodyScaleY: 1.0,
         headOffsetXExtra: 0,
@@ -661,136 +636,123 @@ function collectNpcAccessories(
   return out;
 }
 
-function drawHeroHairBack(
+function drawAnimeChibiHairBack(
   ctx: CanvasRenderingContext2D,
+  headOffsetX: number,
+  headOffsetY: number,
+  headTilt: number,
+  headScale: number,
+  hairColor: string,
+  hairStyle: NpcHairStyleId | undefined,
+  bald: boolean,
   elapsed: number,
-  isRunning: boolean,
-  breathe: number,
-  headOffsetX = 0,
-  appearance?: CharacterAppearance,
-  isFemale = false
+  isRunning: boolean
 ) {
-  const app = appearance ?? (isFemale ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE);
-  const hairColor = app.hairColor || '#1f1726';
-  const outline = '#0f0b14';
-  const sway = Math.sin(elapsed * (isRunning ? 9 : 2.6)) * (isRunning ? 5.5 : 2.4);
-  const trailX = isRunning ? -10 : -2;
+  if (bald || !hairStyle || hairStyle === 'side_balding') return;
+
+  const outline = INK_HAIR_STROKE;
+  const sway = Math.sin(elapsed * (isRunning ? 9 : 2.6)) * (isRunning ? 4.0 : 1.5);
+  const trailX = isRunning ? -6.5 : -0.8;
 
   ctx.save();
-  ctx.translate(headOffsetX, breathe);
-  ctx.fillStyle = hairColor;
+  ctx.translate(headOffsetX, headOffsetY);
+  ctx.rotate(headTilt);
+  ctx.scale(headScale, headScale);
+  ctx.fillStyle = hairColor || '#1f1726';
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.25;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
-  if (app.hairStyle === 'ponytail') {
-    // Flowing anime ponytail trailing back
+  if (hairStyle === 'long') {
+    // Tóc sau bồng bềnh tách lớp rõ ràng, uốn nhẹ theo nhịp chuyển động
     ctx.beginPath();
-    ctx.moveTo(-10, -78);
-    ctx.quadraticCurveTo(-24 + trailX, -62, -21 + sway + trailX, -30);
-    ctx.quadraticCurveTo(-15 + sway + trailX, -20, -7 + sway * 0.6, -26);
-    ctx.quadraticCurveTo(-10, -48, -6, -68);
+    ctx.moveTo(-19.5, -75);
+    ctx.bezierCurveTo(-26 + trailX * 0.5, -56, -26 + sway * 0.7 + trailX, -36, -21 + sway, -22);
+    ctx.lineTo(-14.5 + sway * 0.7, -29);
+    ctx.lineTo(-9.5 + sway * 0.6, -20);
+    ctx.lineTo(-3 + sway * 0.35, -28);
+    ctx.lineTo(3.5 + sway * 0.3, -20);
+    ctx.lineTo(9.5 + sway * 0.4, -29);
+    ctx.lineTo(15.5 + sway * 0.5, -22);
+    ctx.bezierCurveTo(24 + sway * 0.3, -38, 24, -58, 19.5, -75);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Opposite side lock
+    // Lớp bóng đổ cel-shading bên trong đuôi tóc sau
+    ctx.fillStyle = 'rgba(18, 12, 24, 0.22)';
     ctx.beginPath();
-    ctx.moveTo(9, -76);
-    ctx.quadraticCurveTo(19, -58, 16 + sway * 0.45, -36);
-    ctx.quadraticCurveTo(11, -30, 8, -42);
+    ctx.moveTo(-15, -56);
+    ctx.quadraticCurveTo(0, -48, 15, -56);
+    ctx.lineTo(13 + sway * 0.4, -26);
+    ctx.lineTo(0 + sway * 0.3, -24);
+    ctx.lineTo(-13 + sway * 0.6, -26);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
 
-    // Sheen highlight
+    // Sợi sáng nhấn lớp tóc sau
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.05;
     ctx.beginPath();
-    ctx.moveTo(-13, -72);
-    ctx.quadraticCurveTo(-20 + trailX * 0.6, -56, -16 + sway * 0.7 + trailX * 0.6, -36);
+    ctx.moveTo(-15.5, -54);
+    ctx.quadraticCurveTo(-19.5 + sway * 0.4, -40, -16 + sway * 0.6, -28);
     ctx.stroke();
-  } else if (app.hairStyle === 'long') {
-    // Long cascading locks falling past shoulders
+  } else if (hairStyle === 'ponytail') {
     ctx.beginPath();
-    ctx.moveTo(-12, -76);
-    ctx.quadraticCurveTo(-28 + trailX, -50, -24 + sway * 1.2 + trailX, -16);
-    ctx.quadraticCurveTo(-16 + sway, -10, -10 + sway * 0.5, -20);
-    ctx.quadraticCurveTo(-14, -46, -8, -68);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(10, -76);
-    ctx.quadraticCurveTo(24, -50, 20 + sway * 0.9, -16);
-    ctx.quadraticCurveTo(14 + sway * 0.5, -10, 8, -20);
-    ctx.quadraticCurveTo(12, -46, 6, -68);
+    ctx.moveTo(-11.5, -81);
+    ctx.bezierCurveTo(-27 + trailX * 0.8, -69, -29 + sway + trailX, -48, -22 + sway * 1.15 + trailX, -31);
+    ctx.lineTo(-16.5 + sway * 0.8 + trailX * 0.5, -39);
+    ctx.lineTo(-12 + sway * 0.7, -34);
+    ctx.bezierCurveTo(-10, -52, -10, -64, -6, -75);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
     ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
-    ctx.moveTo(-16, -70);
-    ctx.quadraticCurveTo(-22, -48, -18 + sway, -24);
+    ctx.moveTo(-17 + trailX * 0.4, -65);
+    ctx.quadraticCurveTo(-22 + sway * 0.6 + trailX * 0.5, -51, -18 + sway * 0.8 + trailX * 0.5, -39);
     ctx.stroke();
-  } else if (app.hairStyle === 'spiky') {
-    // Wild jagged anime spikes flaring outward
+  } else if (hairStyle === 'spiky') {
     ctx.beginPath();
-    ctx.moveTo(-10, -74);
-    ctx.lineTo(-24 + trailX, -66);
-    ctx.lineTo(-18 + trailX * 0.6, -56);
-    ctx.lineTo(-26 + trailX * 0.8 + sway * 0.4, -44);
-    ctx.lineTo(-16, -42);
-    ctx.lineTo(-20 + sway * 0.5, -30);
-    ctx.lineTo(-9, -38);
+    ctx.moveTo(-15, -73);
+    ctx.lineTo(-25.5 + trailX * 0.6, -64);
+    ctx.lineTo(-18, -57);
+    ctx.lineTo(-24 + sway * 0.3, -46);
+    ctx.lineTo(-12.5, -50);
+    ctx.lineTo(0, -45.5);
+    ctx.lineTo(12.5, -50);
+    ctx.lineTo(24, -46);
+    ctx.lineTo(18, -57);
+    ctx.lineTo(25.5, -64);
+    ctx.lineTo(15, -73);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-
+  } else if (hairStyle === 'bun') {
+    // Lọn tóc gáy mềm nhẹ sau tai cho kiểu tóc búi
     ctx.beginPath();
-    ctx.moveTo(10, -74);
-    ctx.lineTo(24, -64);
-    ctx.lineTo(18, -54);
-    ctx.lineTo(26 + sway * 0.3, -42);
-    ctx.lineTo(15, -40);
+    ctx.moveTo(-16.5, -69);
+    ctx.quadraticCurveTo(-19.5, -57, -14.5, -52);
+    ctx.lineTo(-7, -54);
+    ctx.lineTo(0, -49.5);
+    ctx.lineTo(7, -54);
+    ctx.lineTo(14.5, -52);
+    ctx.quadraticCurveTo(19.5, -57, 16.5, -69);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-  } else if (app.hairStyle === 'bun') {
-    // High warrior topknot / bun with hairpin
+  } else if (hairStyle === 'classic') {
     ctx.beginPath();
-    ctx.arc(0, -96 + sway * 0.2, 9.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Hairpin
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(-16, -98);
-    ctx.lineTo(16, -93);
-    ctx.stroke();
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.arc(-16, -98, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    // Classic short: neat nape silhouette
-    ctx.beginPath();
-    ctx.moveTo(-10, -72);
-    ctx.quadraticCurveTo(-18 + trailX * 0.4, -58, -14, -48);
-    ctx.lineTo(-8, -49);
-    ctx.quadraticCurveTo(-10, -60, -6, -68);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(9, -72);
-    ctx.quadraticCurveTo(16, -58, 13, -48);
-    ctx.lineTo(7, -49);
+    ctx.moveTo(-17.5, -69);
+    ctx.lineTo(-20.5 + trailX * 0.3, -53.5);
+    ctx.lineTo(-11.5, -55);
+    ctx.lineTo(0, -48.5);
+    ctx.lineTo(11.5, -55);
+    ctx.lineTo(20.5, -53.5);
+    ctx.lineTo(17.5, -69);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -799,215 +761,580 @@ function drawHeroHairBack(
   ctx.restore();
 }
 
-function drawHeroHairFront(
+function drawAnimeChibiHead(
   ctx: CanvasRenderingContext2D,
+  headOffsetX: number,
+  headOffsetY: number,
+  headTilt: number,
+  headScale: number,
+  skinColor: string,
+  hairColor: string,
+  faceStyle: NpcFaceStyleId | undefined,
+  hairStyle: NpcHairStyleId | undefined,
+  bald: boolean,
+  isFemale: boolean,
   elapsed: number,
   isRunning: boolean,
-  breathe: number,
-  headOffsetX = 0,
-  headTilt = 0,
-  appearance?: CharacterAppearance,
-  isFemale = false
+  hideCrownHair = false
 ) {
-  const app = appearance ?? (isFemale ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE);
-  const hairColor = app.hairColor || '#1f1726';
-  const outline = '#0f0b14';
-  const flutter = Math.sin(elapsed * (isRunning ? 10 : 3.2)) * (isRunning ? 4.2 : 1.8);
+  const outline = INK_WARM;
+  const hairOutline = INK_HAIR_STROKE;
+  const lashInk = '#34221d';
+  const flutter = Math.sin(elapsed * (isRunning ? 9 : 2.6)) * (isRunning ? 2.2 : 0.85);
+  const hairCol = hairColor || '#1f1726';
+  const isElderFace = faceStyle === 'wrinkles';
+  const hasHair = !bald && Boolean(hairStyle) && !hideCrownHair;
+  const lowerHair = hairCol.toLowerCase();
+  const isLightHair =
+    lowerHair === '#f8fafc' ||
+    lowerHair === '#e5e7eb' ||
+    lowerHair === '#e2e8f0' ||
+    lowerHair === '#ffffff' ||
+    lowerHair === '#fef3c7';
+
+  // Tỷ lệ Anime Chibi 1:2.5: Đầu rộng cân đối (40x40), má bầu bĩnh tự nhiên & cằm V-line mềm mại
+  const templeX = isFemale ? 18.6 : 19.0;
+  const cheekBulgeX = isFemale ? 19.8 : 20.1;
+  const jawCornerX = isFemale ? 13.6 : 14.2;
+  const jawCornerY = -57.2;
+  const chinY = isFemale ? -51.0 : -51.3;
 
   ctx.save();
-  ctx.translate(headOffsetX, breathe);
+  ctx.translate(headOffsetX, headOffsetY);
   ctx.rotate(headTilt);
+  ctx.scale(headScale, headScale);
 
-  // Ponytail ribbon (if ponytail)
-  if (app.hairStyle === 'ponytail') {
-    ctx.fillStyle = isFemale ? '#e11d48' : '#3b82f6';
+  // 1. Tai Anime Chibi mềm mại hai bên má
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = skinColor;
     ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.3;
-    // Loops
+    ctx.lineWidth = 1.25;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(-11, -83);
-    ctx.quadraticCurveTo(-23, -92, -21, -78);
-    ctx.quadraticCurveTo(-17, -75, -11, -83);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(-11, -83);
-    ctx.quadraticCurveTo(-4, -95, 2, -85);
-    ctx.quadraticCurveTo(-3, -79, -11, -83);
-    ctx.fill();
-    ctx.stroke();
-
-    // Tails
-    ctx.beginPath();
-    ctx.moveTo(-12, -81);
-    ctx.quadraticCurveTo(-24, -71, -28 + flutter, -58);
-    ctx.lineTo(-22 + flutter, -61);
-    ctx.quadraticCurveTo(-17, -70, -10, -80);
+    ctx.moveTo(side * (templeX - 1.2), -69.5);
+    ctx.quadraticCurveTo(side * (templeX + 4.8), -69.0, side * (templeX + 4.1), -63.0);
+    ctx.quadraticCurveTo(side * (templeX + 2.8), -58.8, side * (jawCornerX + 2.6), -59.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(130, 68, 48, 0.34)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(side * (templeX + 0.4), -66.6);
+    ctx.quadraticCurveTo(side * (templeX + 2.6), -64.4, side * (templeX + 1.0), -61.5);
+    ctx.stroke();
   }
 
-  // Front bangs / locks tinted with chosen hairColor
-  ctx.fillStyle = hairColor;
+  // 2. Khuôn mặt Anime Chibi: má bầu bĩnh tự nhiên ôm về cằm V-line mềm
+  ctx.fillStyle = skinColor;
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-
-  if (hairColor.toLowerCase() !== '#1f1726') {
-    ctx.save();
-    ctx.globalAlpha = 0.58;
-    ctx.fillStyle = hairColor;
-    ctx.beginPath();
-    ctx.moveTo(-18, -74);
-    ctx.quadraticCurveTo(-18, -94, 0, -94);
-    ctx.quadraticCurveTo(18, -94, 18, -74);
-    ctx.quadraticCurveTo(9, -80, 0, -73);
-    ctx.quadraticCurveTo(-9, -80, -18, -74);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  if (app.hairStyle === 'spiky') {
-    ctx.beginPath();
-    ctx.moveTo(-14, -84);
-    ctx.lineTo(-10, -73);
-    ctx.lineTo(-5, -81);
-    ctx.lineTo(0, -71);
-    ctx.lineTo(5, -80);
-    ctx.lineTo(11, -72);
-    ctx.lineTo(15, -83);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (app.hairStyle === 'long' || isFemale) {
-    // Face-framing side bangs
-    ctx.beginPath();
-    ctx.moveTo(-18, -82);
-    ctx.quadraticCurveTo(-23, -68, -21, -54);
-    ctx.quadraticCurveTo(-17, -59, -15, -74);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(16, -82);
-    ctx.quadraticCurveTo(21, -68, 19, -54);
-    ctx.quadraticCurveTo(15, -59, 13, -74);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (app.hairStyle === 'bun') {
-    // Samurai sideburns
-    ctx.beginPath();
-    ctx.moveTo(-16, -78);
-    ctx.lineTo(-18, -60);
-    ctx.lineTo(-14, -64);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(16, -78);
-    ctx.lineTo(18, -60);
-    ctx.lineTo(14, -64);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else {
-    // Classic neat bangs tips
-    ctx.beginPath();
-    ctx.moveTo(-14, -82);
-    ctx.quadraticCurveTo(-11, -74, -8, -72);
-    ctx.quadraticCurveTo(-7, -78, -5, -82);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(14, -82);
-    ctx.quadraticCurveTo(11, -74, 8, -72);
-    ctx.quadraticCurveTo(7, -78, 5, -82);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Subtle hair highlight
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.35;
+  ctx.lineJoin = 'round';
   ctx.beginPath();
-  ctx.arc(0, -84, 8, -0.6, 0.4);
+  ctx.moveTo(-templeX, -74.5);
+  ctx.bezierCurveTo(-templeX - 0.5, -87.5, -10.5, -91.0, 0, -91.2);
+  ctx.bezierCurveTo(10.5, -91.0, templeX + 0.5, -87.5, templeX, -74.5);
+  ctx.bezierCurveTo(cheekBulgeX + 0.4, -67.2, cheekBulgeX - 0.4, -61.4, jawCornerX, jawCornerY);
+  ctx.quadraticCurveTo(7.4, -52.2, 0, chinY);
+  ctx.quadraticCurveTo(-7.4, -52.2, -jawCornerX, jawCornerY);
+  ctx.bezierCurveTo(-(cheekBulgeX - 0.4), -61.4, -(cheekBulgeX + 0.4), -67.2, -templeX, -74.5);
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
 
-  ctx.restore();
-}
-
-function drawHeroFaceAccent(
-  ctx: CanvasRenderingContext2D,
-  breathe: number,
-  headOffsetX = 0,
-  headTilt = 0,
-  faceStyle: FaceStyleId = 'resolute'
-) {
+  // 3. Cel-shading nhẹ trên khuôn mặt (bóng hàm mềm & bóng tóc mái đổ xuống trán)
   ctx.save();
-  ctx.translate(headOffsetX, breathe);
-  ctx.rotate(headTilt);
-
-  const eyeColor =
-    faceStyle === 'calm'
-      ? '#38bdf8'
-      : faceStyle === 'sharp'
-      ? '#f59e0b'
-      : faceStyle === 'mystic'
-      ? '#c084fc'
-      : faceStyle === 'fierce'
-      ? '#10b981'
-      : '#ef4444'; // resolute / crimson default
-
-  // Eye iris vibrant glow
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = eyeColor;
-  ctx.globalAlpha = 0.55;
-
-  // Left eye iris
+  ctx.clip();
+  ctx.fillStyle = 'rgba(148, 78, 56, 0.11)';
   ctx.beginPath();
-  ctx.ellipse(-14.5, -63.5, 4.2, 5.2, -0.08, 0, Math.PI * 2);
+  ctx.moveTo(-jawCornerX - 1.5, jawCornerY - 1.0);
+  ctx.quadraticCurveTo(-7.0, -53.8, 0, chinY - 2.3);
+  ctx.quadraticCurveTo(7.0, -53.8, jawCornerX + 1.5, jawCornerY - 1.0);
+  ctx.lineTo(jawCornerX + 3, chinY + 4);
+  ctx.lineTo(-jawCornerX - 3, chinY + 4);
+  ctx.closePath();
   ctx.fill();
 
-  // Right eye iris
-  ctx.beginPath();
-  ctx.ellipse(14.5, -63.5, 4.2, 5.2, 0.08, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Mystic rune mark or sharp glint
-  if (faceStyle === 'mystic') {
-    ctx.fillStyle = '#e879f9';
-    ctx.globalAlpha = 0.7;
+  if (hasHair && hairStyle !== 'side_balding') {
+    ctx.fillStyle = 'rgba(92, 46, 56, 0.11)';
     ctx.beginPath();
-    ctx.arc(0, -70, 2.2, 0, Math.PI * 2);
+    ctx.moveTo(-templeX - 1, -76);
+    ctx.lineTo(-11, -70);
+    ctx.lineTo(-3.5, -73);
+    ctx.lineTo(3.5, -69.5);
+    ctx.lineTo(11, -72.5);
+    ctx.lineTo(templeX + 1, -76);
+    ctx.lineTo(templeX + 1, -94);
+    ctx.lineTo(-templeX - 1, -94);
+    ctx.closePath();
     ctx.fill();
-  } else if (faceStyle === 'fierce') {
-    // Battle scar mark on cheek
-    ctx.restore();
-    ctx.strokeStyle = '#b91c1c';
-    ctx.lineWidth = 1.3;
+  }
+
+  if (bald || hairStyle === 'side_balding') {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
     ctx.beginPath();
-    ctx.moveTo(11, -58);
-    ctx.lineTo(17, -54);
-    ctx.stroke();
-    ctx.save();
+    ctx.moveTo(-9.5, -82.5);
+    ctx.quadraticCurveTo(-4, -86.5, 2, -83.8);
+    ctx.quadraticCurveTo(-3.5, -81.8, -8, -79.8);
+    ctx.closePath();
+    ctx.fill();
   }
   ctx.restore();
 
-  // Sharp pupil glint
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(-16, -65, 1.3, 0, Math.PI * 2);
-  ctx.arc(13, -65, 1.3, 0, Math.PI * 2);
-  ctx.fill();
+  // 4. Chi tiết ngũ quan Anime Chibi (Tôn trọng tuyệt đối JSON nếu faceStyle === undefined)
+  if (faceStyle) {
+    // Má hồng nhẹ nhàng tạo cảm giác bầu bĩnh tự nhiên
+    ctx.fillStyle = isElderFace ? 'rgba(217, 119, 6, 0.13)' : 'rgba(244, 114, 182, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(-11.4, -59.0, 3.8, 2.0, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(11.4, -59.0, 3.8, 2.0, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!isElderFace) {
+      ctx.strokeStyle = 'rgba(236, 72, 153, 0.35)';
+      ctx.lineWidth = 0.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-12.3, -58.3);
+      ctx.lineTo(-11.5, -59.6);
+      ctx.moveTo(-10.3, -58.3);
+      ctx.lineTo(-9.5, -59.6);
+      ctx.moveTo(10.3, -58.3);
+      ctx.lineTo(11.1, -59.6);
+      ctx.moveTo(12.3, -58.3);
+      ctx.lineTo(13.1, -59.6);
+      ctx.stroke();
+    }
+
+    if (isElderFace) {
+      ctx.strokeStyle = 'rgba(104, 66, 42, 0.42)';
+      ctx.lineWidth = 0.95;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-6.5, -77.5);
+      ctx.quadraticCurveTo(0, -79.0, 6.5, -77.5);
+      ctx.moveTo(-4.5, -74.8);
+      ctx.quadraticCurveTo(0, -75.8, 4.5, -74.8);
+      ctx.moveTo(-14.2, -65.2);
+      ctx.lineTo(-16.6, -66.4);
+      ctx.moveTo(-14.2, -63.6);
+      ctx.lineTo(-16.6, -63.2);
+      ctx.moveTo(14.2, -65.2);
+      ctx.lineTo(16.6, -66.4);
+      ctx.moveTo(14.2, -63.6);
+      ctx.lineTo(16.6, -63.2);
+      ctx.moveTo(-9.2, -59.4);
+      ctx.quadraticCurveTo(-10.6, -57.2, -9.6, -55.4);
+      ctx.moveTo(9.2, -59.4);
+      ctx.quadraticCurveTo(10.6, -57.2, 9.6, -55.4);
+      ctx.stroke();
+    }
+
+    // Lông mày mảnh mềm mại theo biểu cảm
+    ctx.strokeStyle = isLightHair ? '#78716c' : hairOutline;
+    ctx.lineWidth = isElderFace ? 2.1 : 1.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (faceStyle === 'fierce') {
+      ctx.moveTo(-12.8, -72.8);
+      ctx.lineTo(-4.2, -69.6);
+      ctx.moveTo(12.8, -72.8);
+      ctx.lineTo(4.2, -69.6);
+    } else if (faceStyle === 'sharp') {
+      ctx.moveTo(-12.6, -72.2);
+      ctx.lineTo(-4.4, -70.0);
+      ctx.moveTo(12.6, -72.2);
+      ctx.lineTo(4.4, -70.0);
+    } else if (isElderFace) {
+      ctx.moveTo(-13.2, -71.2);
+      ctx.quadraticCurveTo(-8.6, -73.8, -4.0, -70.8);
+      ctx.moveTo(13.2, -71.2);
+      ctx.quadraticCurveTo(8.6, -73.8, 4.0, -70.8);
+    } else {
+      ctx.moveTo(-12.2, -71.6);
+      ctx.quadraticCurveTo(-8.0, -73.4, -4.2, -71.4);
+      ctx.moveTo(12.2, -71.6);
+      ctx.quadraticCurveTo(8.0, -73.4, 4.2, -71.4);
+    }
+    ctx.stroke();
+
+    // Đôi mắt Anime Chibi lớn có chiều sâu: tròng chuyển sắc, tròng đen, bóng mí & đa điểm phản chiếu
+    const irisTop =
+      faceStyle === 'calm'
+        ? '#0c4a6e'
+        : faceStyle === 'sharp'
+          ? '#78350f'
+          : faceStyle === 'mystic'
+            ? '#581c87'
+            : faceStyle === 'fierce'
+              ? '#064e3b'
+              : isElderFace
+                ? '#451a03'
+                : '#1e293b';
+    const irisMid =
+      faceStyle === 'calm'
+        ? '#0284c7'
+        : faceStyle === 'sharp'
+          ? '#d97706'
+          : faceStyle === 'mystic'
+            ? '#9333ea'
+            : faceStyle === 'fierce'
+              ? '#059669'
+              : isElderFace
+                ? '#78350f'
+                : '#334155';
+    const irisBot =
+      faceStyle === 'calm'
+        ? '#7dd3fc'
+        : faceStyle === 'sharp'
+          ? '#fcd34d'
+          : faceStyle === 'mystic'
+            ? '#e879f9'
+            : faceStyle === 'fierce'
+              ? '#34d399'
+              : isElderFace
+                ? '#b45309'
+                : '#64748b';
+
+    const eyeH = faceStyle === 'sharp' || faceStyle === 'fierce' ? 4.6 : isElderFace ? 4.0 : 5.3;
+    for (const side of [-1, 1]) {
+      const ex = side * 8.1;
+      const ey = -64.5;
+
+      // Mí mắt kép (nếp mí trên mảnh)
+      ctx.strokeStyle = 'rgba(104, 62, 46, 0.36)';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(ex - side * 3.2, ey - eyeH - 1.1);
+      ctx.quadraticCurveTo(ex, ey - eyeH - 2.3, ex + side * 4.2, ey - eyeH * 0.65 - 0.9);
+      ctx.stroke();
+
+      // Tròng trắng bầu tự nhiên
+      ctx.fillStyle = '#fffdfb';
+      ctx.strokeStyle = 'rgba(74, 50, 40, 0.45)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(ex - side * 4.1, ey + 0.5);
+      ctx.bezierCurveTo(ex - side * 3.4, ey - eyeH - 0.4, ex + side * 2.2, ey - eyeH - 0.5, ex + side * 4.8, ey - 0.3);
+      ctx.bezierCurveTo(ex + side * 4.2, ey + eyeH * 0.85, ex - side * 2.6, ey + eyeH * 0.9, ex - side * 4.1, ey + 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.save();
+      ctx.clip();
+
+      // Bóng râm nhẹ phía trên tròng trắng dưới hàng mi
+      ctx.fillStyle = 'rgba(100, 116, 139, 0.16)';
+      ctx.fillRect(ex - 6, ey - eyeH - 1, 12, eyeH * 0.52);
+
+      // Tròng mắt lớn tròn đầy có chiều sâu
+      const irisX = ex - side * 0.25;
+      const irisGrad = ctx.createLinearGradient(irisX, ey - eyeH * 0.88, irisX, ey + eyeH * 0.92);
+      irisGrad.addColorStop(0, irisTop);
+      irisGrad.addColorStop(0.55, irisMid);
+      irisGrad.addColorStop(1, irisBot);
+      ctx.fillStyle = irisGrad;
+      ctx.beginPath();
+      ctx.ellipse(irisX, ey + 0.2, 3.2, eyeH * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Viền độ sâu trên tròng mắt
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(irisX, ey - eyeH * 0.45, 3.2, eyeH * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tròng đen (con ngươi) đậm rõ
+      ctx.fillStyle = '#121324';
+      ctx.beginPath();
+      ctx.ellipse(irisX, ey + 0.15, 1.5, 2.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Vầng sáng phản chiếu đáy tròng mắt
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.arc(irisX, ey + 0.5, 2.25, 0.22 * Math.PI, 0.78 * Math.PI);
+      ctx.stroke();
+
+      // Điểm sáng phản chiếu chính (góc trên)
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(irisX - 1.15, ey - 1.65, 1.25, 1.05, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Điểm sáng phản chiếu phụ lấp lánh (góc dưới)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.beginPath();
+      ctx.arc(irisX + 1.15, ey + 1.45, 0.65, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+
+      // Hàng mi trên cong mềm, viền nâu sẫm thanh thoát
+      ctx.strokeStyle = lashInk;
+      ctx.lineWidth = isFemale ? 2.15 : 1.75;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - side * 4.2, ey + 0.4);
+      ctx.bezierCurveTo(
+        ex - side * 2.8,
+        ey - eyeH - 0.6,
+        ex + side * 2.2,
+        ey - eyeH - 0.7,
+        ex + side * (isFemale ? 5.6 : 4.9),
+        ey - 0.8
+      );
+      ctx.stroke();
+
+      // Đuôi mi dưới mảnh tạo chiều sâu ánh nhìn
+      ctx.strokeStyle = 'rgba(74, 50, 40, 0.48)';
+      ctx.lineWidth = isFemale ? 1.0 : 0.8;
+      ctx.beginPath();
+      ctx.moveTo(ex + side * 3.8, ey + 1.8);
+      ctx.quadraticCurveTo(ex + side * 1.4, ey + eyeH * 0.82, ex - side * 1.6, ey + eyeH * 0.78);
+      ctx.stroke();
+    }
+
+    if (faceStyle === 'mystic') {
+      ctx.fillStyle = '#d946ef';
+      ctx.beginPath();
+      ctx.moveTo(0, -76.5);
+      ctx.lineTo(2.2, -73.6);
+      ctx.lineTo(0, -70.6);
+      ctx.lineTo(-2.2, -73.6);
+      ctx.closePath();
+      ctx.fill();
+    } else if (faceStyle === 'fierce') {
+      ctx.strokeStyle = '#b91c1c';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(9.4, -59.0);
+      ctx.lineTo(13.6, -55.4);
+      ctx.stroke();
+    }
+
+    // Sống mũi Chibi thanh tú
+    ctx.strokeStyle = 'rgba(130, 68, 48, 0.5)';
+    ctx.lineWidth = 1.05;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0.3, -59.4);
+    ctx.lineTo(-0.7, -57.8);
+    ctx.stroke();
+
+    // Miệng nhỏ xinh cân đối trên cằm V-line
+    ctx.strokeStyle = '#6d4031';
+    ctx.lineWidth = 1.25;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (faceStyle === 'fierce') {
+      ctx.moveTo(-3.4, -54.6);
+      ctx.lineTo(1.1, -55.1);
+      ctx.lineTo(3.8, -56.0);
+    } else if (faceStyle === 'sharp' || faceStyle === 'resolute') {
+      ctx.moveTo(-3.0, -54.9);
+      ctx.quadraticCurveTo(0, -54.0, 3.2, -55.0);
+    } else {
+      ctx.moveTo(-3.4, -55.2);
+      ctx.quadraticCurveTo(0, -52.6, 3.4, -55.2);
+    }
+    ctx.stroke();
+  }
+
+  // 5. Tóc phồng tách lớp mái - mai - đỉnh đầu (Tôn trọng tuyệt đối JSON nếu bald hoặc undefined)
+  if (hasHair && hairStyle) {
+    ctx.fillStyle = hairCol;
+    ctx.strokeStyle = hairOutline;
+    ctx.lineWidth = 1.25;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    if (hairStyle === 'side_balding') {
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(side * (templeX - 0.5), -77.5);
+        ctx.lineTo(side * (templeX + 5.6), -72.5);
+        ctx.lineTo(side * (templeX + 4.4), -64.0);
+        ctx.lineTo(side * (templeX + 6.0), -59.2);
+        ctx.lineTo(side * (jawCornerX + 2.4), -57.2);
+        ctx.lineTo(side * (templeX - 1.2), -66.0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (hairStyle === 'spiky') {
+      ctx.beginPath();
+      ctx.moveTo(-templeX - 1.2, -70);
+      ctx.lineTo(-24.8, -81.5);
+      ctx.lineTo(-17.5, -84.5);
+      ctx.lineTo(-14.5, -99.0);
+      ctx.lineTo(-5.5, -91.5);
+      ctx.lineTo(2.0, -101.2);
+      ctx.lineTo(9.2, -91.0);
+      ctx.lineTo(17.5, -98.5);
+      ctx.lineTo(17.0, -84.5);
+      ctx.lineTo(24.8, -81.0);
+      ctx.lineTo(templeX + 1.2, -70);
+      ctx.lineTo(15.2, -60.5);
+      ctx.lineTo(12.6, -71.5);
+      ctx.lineTo(8.5, -68.0);
+      ctx.lineTo(5.0, -76.5);
+      ctx.lineTo(0.2, -67.8);
+      ctx.lineTo(-4.8, -76.8);
+      ctx.lineTo(-8.5, -68.5);
+      ctx.lineTo(-12.6, -72.2);
+      ctx.lineTo(-15.2, -60.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (hairStyle === 'ponytail') {
+      ctx.beginPath();
+      ctx.moveTo(-templeX - 1.2, -68);
+      ctx.bezierCurveTo(-22.5, -91, -11.5, -96.5, 0, -96.8);
+      ctx.bezierCurveTo(11.5, -96.5, 22.5, -91, templeX + 1.2, -68);
+      ctx.lineTo(15.0, -57.5);
+      ctx.lineTo(12.6, -71.5);
+      ctx.lineTo(7.4, -69.5);
+      ctx.lineTo(4.0, -76.8);
+      ctx.lineTo(-0.5, -68.5);
+      ctx.lineTo(-4.8, -76.8);
+      ctx.lineTo(-7.8, -70.0);
+      ctx.lineTo(-12.6, -72.0);
+      ctx.lineTo(-15.0, -57.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isFemale ? '#e11d48' : '#3b82f6';
+      ctx.beginPath();
+      ctx.moveTo(-15.0, -83.5);
+      ctx.lineTo(-22.8, -90.2);
+      ctx.lineTo(-20.4, -80.8);
+      ctx.lineTo(-15.0, -83.5);
+      ctx.lineTo(-10.5, -91.8);
+      ctx.lineTo(-6.8, -84.0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = hairCol;
+      ctx.beginPath();
+      ctx.moveTo(-16.0, -82);
+      ctx.bezierCurveTo(-28.5, -73, -27.5 + flutter, -58, -22.5 + flutter, -49.5);
+      ctx.lineTo(-18.5 + flutter * 0.7, -58.5);
+      ctx.lineTo(-14.0, -72.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (hairStyle === 'long') {
+      ctx.beginPath();
+      ctx.moveTo(-templeX - 1.5, -72.5);
+      ctx.bezierCurveTo(-23.0, -91.5, -11.5, -97.0, 0, -97.2);
+      ctx.bezierCurveTo(11.5, -97.0, 23.0, -91.5, templeX + 1.5, -72.5);
+      ctx.bezierCurveTo(22.4, -60.5, 20.5, -49.5, 16.0, -42.5);
+      ctx.lineTo(13.8, -53.5);
+      ctx.lineTo(12.6, -71.5);
+      ctx.lineTo(7.6, -69.0);
+      ctx.lineTo(4.0, -76.5);
+      ctx.lineTo(-0.2, -68.2);
+      ctx.lineTo(-4.4, -76.5);
+      ctx.lineTo(-7.8, -69.5);
+      ctx.lineTo(-12.6, -72.0);
+      ctx.lineTo(-13.8, -53.5);
+      ctx.lineTo(-16.0, -42.5);
+      ctx.bezierCurveTo(-20.5, -49.5, -22.4, -60.5, -templeX - 1.5, -72.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (hairStyle === 'bun') {
+      ctx.beginPath();
+      ctx.moveTo(-8.4, -91.5);
+      ctx.bezierCurveTo(-10.0, -100.5, -4.8, -104.0, 0, -104.5);
+      ctx.bezierCurveTo(4.8, -104.0, 10.0, -100.5, 8.4, -91.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.moveTo(-14.5, -97.0);
+      ctx.lineTo(14.5, -93.8);
+      ctx.stroke();
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.moveTo(-15.0, -99.8);
+      ctx.lineTo(-12.6, -97.0);
+      ctx.lineTo(-15.0, -94.2);
+      ctx.lineTo(-17.4, -97.0);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = hairCol;
+      ctx.strokeStyle = hairOutline;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(-templeX - 1.2, -69);
+      ctx.bezierCurveTo(-22.2, -90.5, -11.0, -96.2, 0, -96.5);
+      ctx.bezierCurveTo(11.0, -96.2, 22.2, -90.5, templeX + 1.2, -69);
+      ctx.lineTo(14.5, -59.5);
+      ctx.lineTo(12.2, -72.0);
+      ctx.lineTo(6.4, -70.2);
+      ctx.lineTo(0, -76.8);
+      ctx.lineTo(-6.4, -70.2);
+      ctx.lineTo(-12.2, -72.0);
+      ctx.lineTo(-14.5, -59.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(-templeX - 1.3, -69);
+      ctx.bezierCurveTo(-22.4, -91.0, -11.2, -96.6, 0, -96.8);
+      ctx.bezierCurveTo(11.2, -96.6, 22.4, -91.0, templeX + 1.3, -69);
+      ctx.lineTo(14.8, -58.5);
+      ctx.lineTo(12.4, -72.0);
+      ctx.lineTo(7.2, -69.0);
+      ctx.lineTo(3.4, -76.5);
+      ctx.lineTo(-0.4, -68.4);
+      ctx.lineTo(-4.8, -76.5);
+      ctx.lineTo(-8.2, -69.5);
+      ctx.lineTo(-12.4, -72.0);
+      ctx.lineTo(-14.8, -58.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Nếp tách lọn tóc mái mảnh & vầng sáng bóng tóc Anime (cel sheen)
+    if (hairStyle !== 'side_balding') {
+      ctx.strokeStyle = isLightHair ? 'rgba(100, 116, 139, 0.35)' : 'rgba(15, 10, 22, 0.28)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-6.8, -81.5);
+      ctx.quadraticCurveTo(-7.8, -75.5, -7.8, -70.5);
+      ctx.moveTo(0.2, -82.5);
+      ctx.quadraticCurveTo(0.2, -75.5, -0.2, -69.5);
+      ctx.moveTo(7.0, -81.5);
+      ctx.quadraticCurveTo(7.8, -75.5, 7.6, -70.2);
+      ctx.stroke();
+
+      ctx.strokeStyle = isLightHair ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.36)';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(-11.0, -84.2);
+      ctx.quadraticCurveTo(-4.2, -87.4, 2.2, -84.8);
+      ctx.moveTo(6.2, -84.0);
+      ctx.quadraticCurveTo(9.8, -85.2, 12.2, -83.2);
+      ctx.stroke();
+    }
+  }
 
   ctx.restore();
 }
@@ -1022,7 +1349,8 @@ function drawNoviceOrCustomOutfit(
   skinShadow: string,
   appearance?: CharacterAppearance,
   metrics?: BodyMetrics,
-  accentColor?: string
+  accentColor?: string,
+  armor?: EquipmentItem | null
 ) {
   const app = appearance ?? (isFemale ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE);
   const outfitStyle = app.outfitStyle || 'novice';
@@ -1048,42 +1376,61 @@ function drawNoviceOrCustomOutfit(
     ctx.translate(lx, ly);
     ctx.scale(m.legWidthScale, 1);
     ctx.fillStyle = isBack ? skinShadow : skinColor;
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = armor ? INK_COOL : outline;
+    ctx.lineWidth = 1.25;
+    ctx.lineJoin = 'round';
 
-    if (outfitStyle === 'hunter' || outfitStyle === 'noble') {
-      // High leather boots
+    if (armor) {
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.roundRect(-3.4, 0, 6.8, 14, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.fillRect(0.8, 1, 2.4, 12);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(-2.8, 1, 5.6, 3.5);
+      ctx.strokeRect(-2.8, 1, 5.6, 3.5);
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.roundRect(-3.8, 9, 8.4, 5.2, 2.2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (outfitStyle === 'hunter' || outfitStyle === 'noble') {
       ctx.fillStyle = outfitStyle === 'noble' ? '#1e1b24' : '#451a03';
       ctx.beginPath();
       ctx.roundRect(-3.4, 0, 6.8, 14, 2.5);
       ctx.fill();
       ctx.stroke();
-      // Buckle
+      // Nếp gấp cổ ủng da
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-2.6, 7.2);
+      ctx.quadraticCurveTo(0, 8.2, 2.6, 7.0);
+      ctx.stroke();
       ctx.strokeStyle = accentColor || '#f59e0b';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.1;
       ctx.strokeRect(-2.8, 3, 5.6, 2.5);
     } else if (outfitStyle === 'wanderer' || outfitStyle === 'ronin') {
-      // Shin wraps / martial gaiters
       ctx.beginPath();
       ctx.roundRect(-2.8, 1, 5.6, 10, 2.5);
       ctx.fill();
       ctx.stroke();
       ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 1.0;
       for (let yb = 3; yb <= 9; yb += 3) {
         ctx.beginPath();
         ctx.moveTo(-2.6, yb);
         ctx.lineTo(2.6, yb + 1);
         ctx.stroke();
       }
-      // Martial sandal
       ctx.fillStyle = '#27232b';
       ctx.beginPath();
       ctx.roundRect(-3.6, 9, 8.2, 5, 2.2);
       ctx.fill();
       ctx.stroke();
     } else {
-      // Novice bare calf & athletic shoe
       ctx.beginPath();
       ctx.roundRect(-2.8, 1, 5.6, 10, 2.5);
       ctx.fill();
@@ -1095,10 +1442,16 @@ function drawNoviceOrCustomOutfit(
       ctx.stroke();
     }
 
-    // Trousers/shorts cuff
-    ctx.fillStyle = isBack ? shadeColor : mainColor;
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.7;
+    // Ống quần / gấu quần với bóng đổ cel-shading & nếp gấp vải
+    ctx.fillStyle = armor
+      ? isBack
+        ? '#1e293b'
+        : armor.primaryColor || '#334155'
+      : isBack
+      ? shadeColor
+      : mainColor;
+    ctx.strokeStyle = armor ? INK_COOL : outline;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.moveTo(-4.8, -6.5);
     ctx.lineTo(4.8, -6.5);
@@ -1107,19 +1460,52 @@ function drawNoviceOrCustomOutfit(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    if (!isBack) {
+      ctx.fillStyle = 'rgba(20, 24, 38, 0.14)';
+      ctx.fillRect(1.2, -6, 3.6, 8.8);
+      ctx.strokeStyle = 'rgba(30, 27, 46, 0.24)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-1.2, -4.5);
+      ctx.quadraticCurveTo(-0.4, -0.5, -1.6, 2.2);
+      ctx.stroke();
+    }
     ctx.restore();
   };
 
   drawLeg(leftLegX, leftLegY, true);
   drawLeg(rightLegX, rightLegY, false);
 
-  // 2. Waistband / Skirt / Sash
+  // 2. Đai lưng / Váy xếp ly / Giáp hông có cel-shading & nếp gấp
   const wHW = m.waistHalfW;
   const bellyDrop = m.bellyBulge > 3 ? 2.4 : 0;
-  if (isFemale && outfitStyle === 'novice') {
+  if (armor) {
+    ctx.fillStyle = armor.primaryColor || '#475569';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(-wHW * 0.9, -24.5 + bellyDrop + breathe);
+    ctx.lineTo(-wHW * 0.8, -13 + breathe);
+    ctx.lineTo(wHW * 0.8, -13 + breathe);
+    ctx.lineTo(wHW * 0.9, -24.5 + bellyDrop + breathe);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.2)';
+    ctx.fillRect(wHW * 0.28, -24 + bellyDrop + breathe, wHW * 0.52, 10.5);
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(-wHW * 0.3, -24 + bellyDrop + breathe);
+    ctx.lineTo(-wHW * 0.3, -13 + breathe);
+    ctx.moveTo(wHW * 0.3, -24 + bellyDrop + breathe);
+    ctx.lineTo(wHW * 0.3, -13 + breathe);
+    ctx.stroke();
+  } else if (isFemale && outfitStyle === 'novice') {
     ctx.fillStyle = mainColor;
     ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.7;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(-wHW * 0.96, -26 + breathe);
     ctx.lineTo(wHW * 0.96, -26 + breathe);
@@ -1127,34 +1513,45 @@ function drawNoviceOrCustomOutfit(
     ctx.quadraticCurveTo(0, -11 + bellyDrop + breathe, -wHW * 1.4, -14 + breathe);
     ctx.closePath();
     ctx.fill();
+    // Cel shadow dưới thắt lưng & bên phải váy
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = 'rgba(30, 27, 46, 0.14)';
+    ctx.fillRect(-wHW * 1.5, -26 + breathe, wHW * 3, 3.8);
+    ctx.fillRect(wHW * 0.45, -26 + breathe, wHW * 1.1, 16);
+    ctx.restore();
     ctx.stroke();
-    // Pleat lines
+    // Nếp xếp ly váy mảnh tự nhiên
     ctx.strokeStyle = accentColor || '#f472b6';
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
-    ctx.moveTo(-wHW * 0.52, -24 + breathe);
-    ctx.lineTo(-wHW * 0.72, -14 + breathe);
+    ctx.moveTo(-wHW * 0.54, -24 + breathe);
+    ctx.lineTo(-wHW * 0.76, -13.8 + breathe);
     ctx.moveTo(0, -24 + breathe);
-    ctx.lineTo(0, -13.5 + bellyDrop + breathe);
-    ctx.moveTo(wHW * 0.52, -24 + breathe);
-    ctx.lineTo(wHW * 0.72, -14 + breathe);
+    ctx.lineTo(0, -13.2 + bellyDrop + breathe);
+    ctx.moveTo(wHW * 0.54, -24 + breathe);
+    ctx.lineTo(wHW * 0.76, -13.8 + breathe);
     ctx.stroke();
   } else if (outfitStyle === 'wanderer' || outfitStyle === 'ronin') {
-    // Wide Obi sash belt
     ctx.fillStyle = accentColor || (outfitStyle === 'ronin' ? '#0f172a' : '#78350f');
     ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.roundRect(-(wHW + 0.4), -27 + breathe, (wHW + 0.4) * 2, 9 + bellyDrop * 0.5, 3 + bellyDrop * 0.4);
     ctx.fill();
     ctx.stroke();
-    // Sash knot & hanging cord
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-wHW * 0.6, -24.5 + breathe);
+    ctx.quadraticCurveTo(0, -23.2 + breathe, wHW * 0.6, -24.5 + breathe);
+    ctx.stroke();
     ctx.fillStyle = '#f59e0b';
     ctx.beginPath();
-    ctx.arc(0, -23 + breathe + bellyDrop * 0.4, 3.2, 0, Math.PI * 2);
+    ctx.arc(0, -23 + breathe + bellyDrop * 0.4, 2.9, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(0, -20 + breathe + bellyDrop * 0.4);
     ctx.lineTo(-3, -11 + breathe);
@@ -1162,14 +1559,15 @@ function drawNoviceOrCustomOutfit(
     ctx.lineTo(2, -9 + breathe);
     ctx.stroke();
   } else {
-    // Waistband
     ctx.fillStyle = accentColor || mainColor;
     ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.7;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.roundRect(-(wHW - 0.2), -26 + breathe, (wHW - 0.2) * 2, 8 + bellyDrop * 0.4, 3);
     ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = 'rgba(20, 24, 38, 0.14)';
+    ctx.fillRect(-(wHW - 0.5), -21 + breathe, (wHW - 0.5) * 2, 2.5);
   }
 }
 
@@ -1181,7 +1579,8 @@ function drawCustomTorso(
   isFemale: boolean,
   appearance?: CharacterAppearance,
   metrics?: BodyMetrics,
-  accentColor?: string
+  accentColor?: string,
+  armor?: EquipmentItem | null
 ) {
   const app = appearance ?? (isFemale ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE);
   const outfitStyle = app.outfitStyle || 'novice';
@@ -1191,21 +1590,23 @@ function drawCustomTorso(
   ctx.save();
   ctx.translate(0, breathe);
 
-  // Neck
+  // Cổ + bóng râm dưới cằm
   ctx.fillStyle = skinShadow;
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  const neckHW = m.bellyBulge >= 7 ? 4.2 : 3.2;
-  ctx.fillRect(-neckHW, -59, neckHW * 2, 8);
-  ctx.strokeRect(-neckHW, -59, neckHW * 2, 8);
+  ctx.lineWidth = 1.15;
+  const neckHW = m.bellyBulge >= 7 ? 4.0 : 3.0;
+  ctx.fillRect(-neckHW, -60, neckHW * 2, 9);
+  ctx.strokeRect(-neckHW, -60, neckHW * 2, 9);
+  ctx.fillStyle = 'rgba(120, 62, 42, 0.22)';
+  ctx.fillRect(-neckHW + 0.5, -59.5, neckHW * 2 - 1, 3.2);
 
-  // Main Tunic / Coat Body (supports slim / athletic / chubby / belly / fat silhouettes)
+  // Thân áo / Áo khoác với viền mảnh & cel-shading + nếp gấp vải
   ctx.fillStyle = mainColor;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = armor ? INK_COOL : outline;
+  ctx.lineWidth = 1.3;
+  ctx.lineJoin = 'round';
   ctx.beginPath();
   if (m.bellyBulge > 2.5) {
-    // Rounded potbelly / chubby / fat torso curve
     const sW = m.shoulderHalfW;
     const midW = m.midHalfW;
     const wW = m.waistHalfW;
@@ -1226,27 +1627,164 @@ function drawCustomTorso(
     ctx.closePath();
   }
   ctx.fill();
+
+  // Cel-shading 2 tông & nếp gấp trang phục bên trong viền thân áo
+  if (!armor) {
+    ctx.save();
+    ctx.clip();
+    // Mảng bóng cel bên phải và gấu áo
+    ctx.fillStyle = 'rgba(20, 24, 38, 0.13)';
+    ctx.beginPath();
+    ctx.moveTo(m.shoulderHalfW * 0.35, -55);
+    ctx.lineTo(m.shoulderHalfW + 14, -55);
+    ctx.lineTo(m.waistHalfW + 14, -18);
+    ctx.lineTo(-m.waistHalfW - 14, -18);
+    ctx.lineTo(-m.waistHalfW - 14, -27.5);
+    ctx.quadraticCurveTo(0, -26.2, m.waistHalfW * 0.45, -28.5);
+    ctx.quadraticCurveTo(m.midHalfW * 0.55, -39, m.shoulderHalfW * 0.35, -55);
+    ctx.closePath();
+    ctx.fill();
+
+    // Viền sáng cel phía vai trái
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.beginPath();
+    ctx.ellipse(-m.shoulderHalfW * 0.45, -49.5, m.shoulderHalfW * 0.42, 3.2, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Các nếp gấp vải tinh tế từ nách & eo
+    ctx.strokeStyle = 'rgba(35, 30, 48, 0.22)';
+    ctx.lineWidth = 0.9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-m.shoulderHalfW * 0.72, -45.5);
+    ctx.quadraticCurveTo(-m.midHalfW * 0.35, -41.5, -1.5, -37.5);
+    ctx.moveTo(m.shoulderHalfW * 0.7, -44.5);
+    ctx.quadraticCurveTo(m.midHalfW * 0.32, -40.5, 2.0, -37.0);
+    ctx.moveTo(-m.waistHalfW * 0.46, -26.0);
+    ctx.quadraticCurveTo(-m.waistHalfW * 0.32, -31.0, -m.waistHalfW * 0.18, -33.5);
+    ctx.moveTo(m.waistHalfW * 0.44, -26.0);
+    ctx.quadraticCurveTo(m.waistHalfW * 0.3, -30.5, m.waistHalfW * 0.15, -33.0);
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.stroke();
 
-  // Subtle belly contour highlight & bottom crease for pronounced belly / fat builds
+  // Đường nhấn bụng cho vóc dáng tròn trịa / mập
   if (m.bellyBulge >= 5.5) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(58, 38, 32, 0.2)';
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
     ctx.arc(0, -34, m.midHalfW * 0.62, 0.38, Math.PI - 0.38);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
     ctx.beginPath();
     ctx.ellipse(-2.5, -37, m.midHalfW * 0.34, 4.6, -0.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  if (outfitStyle === 'wanderer') {
-    // Cross-lapel martial collar
+  if (armor) {
+    const steelBase = armor.primaryColor || '#475569';
+    const steelHigh = '#94a3b8';
+    const acc = accentColor || armor.accentColor || '#ef4444';
+
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.arc(0, -52, 5.2, 0, Math.PI);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = steelBase;
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-m.shoulderHalfW * 0.9, -51);
+    ctx.quadraticCurveTo(0, -53, m.shoulderHalfW * 0.9, -51);
+    ctx.lineTo(m.midHalfW * 0.95, -35);
+    ctx.lineTo(m.waistHalfW * 0.9, -25);
+    ctx.lineTo(-m.waistHalfW * 0.9, -25);
+    ctx.lineTo(-m.midHalfW * 0.95, -35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.fillRect(0, -54, m.shoulderHalfW + 4, 32);
+    ctx.restore();
+    ctx.stroke();
+
+    ctx.strokeStyle = steelHigh;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -52);
+    ctx.lineTo(0, -26);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(-m.shoulderHalfW * 0.6, -49);
+    ctx.lineTo(-1.5, -34);
+    ctx.moveTo(m.shoulderHalfW * 0.6, -49);
+    ctx.lineTo(1.5, -34);
+    ctx.stroke();
+
+    ctx.strokeStyle = acc;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(-m.shoulderHalfW * 0.85, -50);
+    ctx.lineTo(m.waistHalfW * 0.8, -25);
+    ctx.stroke();
+
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-m.waistHalfW * 0.95, -27, m.waistHalfW * 1.9, 5.2, 1.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(-2.5, -27.5, 5, 6);
+    ctx.strokeRect(-2.5, -27.5, 5, 6);
+
+    const drawPauldron = (px: number, flip: number) => {
+      ctx.save();
+      ctx.translate(px, -50);
+      ctx.scale(flip, 1);
+      ctx.fillStyle = steelBase;
+      ctx.strokeStyle = INK_COOL;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(-2, -3);
+      ctx.quadraticCurveTo(6, -6, 10, 0);
+      ctx.lineTo(8, 7);
+      ctx.quadraticCurveTo(3, 9, -2, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = acc;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(4, 2, 3.5, -0.6, Math.PI * 0.6);
+      ctx.stroke();
+
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(3.5, 2, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawPauldron(-m.shoulderHalfW * 0.88, -1);
+    drawPauldron(m.shoulderHalfW * 0.88, 1);
+  } else if (outfitStyle === 'wanderer') {
     ctx.strokeStyle = accentColor || '#78350f';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.7;
     ctx.beginPath();
     ctx.moveTo(-m.shoulderHalfW * 0.84, -52);
     ctx.lineTo(2, -34);
@@ -1254,9 +1792,8 @@ function drawCustomTorso(
     ctx.lineTo(-4, -36);
     ctx.stroke();
   } else if (outfitStyle === 'noble') {
-    // Golden button trim
     ctx.strokeStyle = accentColor || '#f59e0b';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(0, -50);
     ctx.lineTo(0, -25);
@@ -1264,13 +1801,12 @@ function drawCustomTorso(
     ctx.fillStyle = accentColor || '#f59e0b';
     for (let by = -46; by <= -28; by += 6) {
       ctx.beginPath();
-      ctx.arc(0, by, 1.8, 0, Math.PI * 2);
+      ctx.arc(0, by, 1.6, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (outfitStyle === 'hunter') {
-    // Cross leather chest strap & buckle
     ctx.strokeStyle = accentColor || '#451a03';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.moveTo(-m.shoulderHalfW * 0.92, -50);
     ctx.lineTo(m.waistHalfW * 0.85, -26);
@@ -1278,8 +1814,9 @@ function drawCustomTorso(
     ctx.fillStyle = '#94a3b8';
     ctx.fillRect(-1.5, -39, 3.5, 3.5);
   } else if (outfitStyle === 'ronin') {
-    // V-neck open collar
     ctx.fillStyle = skinShadow;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
     ctx.moveTo(-4, -52);
     ctx.lineTo(0, -42);
@@ -1288,9 +1825,8 @@ function drawCustomTorso(
     ctx.fill();
     ctx.stroke();
   } else {
-    // Crew neck collar
     ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(0, -52, 4.4, 0.12, Math.PI - 0.12);
     ctx.stroke();
@@ -1340,8 +1876,8 @@ function drawNpcBackAccessories(
     ctx.save();
     ctx.translate(-metrics.shoulderHalfW - 4, -46 + breathe);
     ctx.fillStyle = '#78350f';
-    ctx.strokeStyle = '#1b1418';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.roundRect(-6, 0, 12, 20, 4);
     ctx.fill();
@@ -1368,15 +1904,16 @@ function drawNpcTorsoAccessories(
     ctx.translate(0, breathe);
     const aw = Math.max(8, metrics.waistHalfW * 0.78);
     ctx.fillStyle = '#fef3c7';
-    ctx.strokeStyle = '#1b1418';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.roundRect(-aw, -42, aw * 2, 25, 3.5);
     ctx.fill();
+    ctx.fillStyle = 'rgba(146, 64, 14, 0.1)';
+    ctx.fillRect(aw * 0.25, -41.5, aw * 0.7, 24);
     ctx.stroke();
-    // Apron pocket
     ctx.strokeStyle = '#92400e';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.05;
     ctx.strokeRect(-aw * 0.55, -28, aw * 1.1, 7);
     ctx.restore();
   }
@@ -1386,14 +1923,12 @@ function drawNpcTorsoAccessories(
     ctx.save();
     ctx.translate(0, breathe);
     ctx.fillStyle = accentColor || '#e11d48';
-    ctx.strokeStyle = '#1b1418';
-    ctx.lineWidth = 1.5;
-    // Neck wrap
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.roundRect(-(metrics.shoulderHalfW * 0.72), -54, metrics.shoulderHalfW * 1.44, 7, 3);
     ctx.fill();
     ctx.stroke();
-    // Trailing tail
     ctx.beginPath();
     ctx.moveTo(3, -49);
     ctx.lineTo(11 + flutter * 0.4, -36);
@@ -1401,6 +1936,12 @@ function drawNpcTorsoAccessories(
     ctx.lineTo(0, -47);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(30, 27, 46, 0.22)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(-metrics.shoulderHalfW * 0.42, -51);
+    ctx.quadraticCurveTo(0, -49.5, metrics.shoulderHalfW * 0.42, -51);
     ctx.stroke();
     ctx.restore();
   }
@@ -1415,185 +1956,241 @@ function drawNpcHeadAccessories(
   headScale: number,
   hairColor: string,
   elapsed: number,
-  accentColor?: string
+  accentColor?: string,
+  outfitColor?: string,
+  beardStyle?: NpcBeardStyleId,
+  hatStyle?: NpcHatStyleId
 ) {
   ctx.save();
   ctx.translate(headOffsetX, headOffsetY);
   ctx.rotate(headTilt);
   ctx.scale(headScale, headScale);
 
-  // Glasses
+  // Kính tròn căn đúng tâm hai mắt Anime mới (±8.1, -64.5)
   if (accessories.has('glasses')) {
     ctx.save();
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1.7;
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.25)';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.35;
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.24)';
     ctx.beginPath();
-    ctx.arc(-11.5, -63.5, 5.4, 0, Math.PI * 2);
+    ctx.arc(-8.1, -64.5, 4.9, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(11.5, -63.5, 5.4, 0, Math.PI * 2);
+    ctx.arc(8.1, -64.5, 4.9, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Bridge
     ctx.beginPath();
-    ctx.moveTo(-6, -63.5);
-    ctx.lineTo(6, -63.5);
+    ctx.moveTo(-3.2, -64.5);
+    ctx.lineTo(3.2, -64.5);
     ctx.stroke();
     ctx.restore();
   }
 
-  // Mustache
-  if (accessories.has('mustache')) {
+  // Râu dài / Râu quai nón / Râu dê / Ria mép căn theo cằm V-line (-51..-57)
+  const effectiveBeard: NpcBeardStyleId | undefined =
+    beardStyle && beardStyle !== 'none'
+      ? beardStyle
+      : accessories.has('beard')
+        ? 'full'
+        : accessories.has('mustache')
+          ? 'mustache'
+          : undefined;
+
+  if (effectiveBeard === 'long_elder') {
+    const sway = Math.sin(elapsed * 2.2) * 1.4;
     ctx.save();
-    ctx.fillStyle = hairColor || '#334155';
-    ctx.strokeStyle = '#0f0b14';
+    ctx.fillStyle = hairColor || '#e5e7eb';
+    ctx.strokeStyle = INK_HAIR_STROKE;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(0, -56.5);
-    ctx.quadraticCurveTo(-5, -59, -10.5, -54.5);
-    ctx.quadraticCurveTo(-5.5, -53, 0, -55);
-    ctx.quadraticCurveTo(5.5, -53, 10.5, -54.5);
-    ctx.quadraticCurveTo(5, -59, 0, -56.5);
+    ctx.moveTo(-12.5, -57.5);
+    ctx.quadraticCurveTo(-15, -38, -6 + sway * 0.5, -20);
+    ctx.quadraticCurveTo(0 + sway, -14, 6 + sway * 0.5, -20);
+    ctx.quadraticCurveTo(15, -38, 12.5, -57.5);
+    ctx.quadraticCurveTo(6, -53.2, 0, -54.0);
+    ctx.quadraticCurveTo(-6, -53.2, -12.5, -57.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.42)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-6, -49);
+    ctx.quadraticCurveTo(-7, -35, -3 + sway * 0.4, -24);
+    ctx.moveTo(0, -50);
+    ctx.quadraticCurveTo(0, -34, 0 + sway * 0.5, -20);
+    ctx.moveTo(6, -49);
+    ctx.quadraticCurveTo(7, -35, 3 + sway * 0.4, -24);
+    ctx.stroke();
+    ctx.fillStyle = hairColor || '#e5e7eb';
+    ctx.strokeStyle = INK_HAIR_STROKE;
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(0, -57.2);
+    ctx.quadraticCurveTo(-5.8, -59.8, -11.5, -54.5);
+    ctx.quadraticCurveTo(-5.8, -53.2, 0, -55.2);
+    ctx.quadraticCurveTo(5.8, -53.2, 11.5, -54.5);
+    ctx.quadraticCurveTo(5.8, -59.8, 0, -57.2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-  }
-
-  // Beard
-  if (accessories.has('beard')) {
+  } else if (effectiveBeard === 'full') {
     ctx.save();
     ctx.fillStyle = hairColor || '#cbd5e1';
-    ctx.strokeStyle = '#0f0b14';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = INK_HAIR_STROKE;
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
-    ctx.moveTo(-11, -56);
-    ctx.quadraticCurveTo(-12, -41, 0, -35);
-    ctx.quadraticCurveTo(12, -41, 11, -56);
-    ctx.quadraticCurveTo(5, -51, 0, -52.5);
-    ctx.quadraticCurveTo(-5, -51, -11, -56);
+    ctx.moveTo(-11, -58.2);
+    ctx.quadraticCurveTo(-12, -43.5, 0, -38.5);
+    ctx.quadraticCurveTo(12, -43.5, 11, -58.2);
+    ctx.quadraticCurveTo(5, -53.5, 0, -54.8);
+    ctx.quadraticCurveTo(-5, -53.5, -11, -58.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (effectiveBeard === 'goatee') {
+    ctx.save();
+    ctx.fillStyle = hairColor || '#cbd5e1';
+    ctx.strokeStyle = INK_HAIR_STROKE;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-4.8, -54.5);
+    ctx.quadraticCurveTo(0, -43.5, 4.8, -54.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (effectiveBeard === 'mustache') {
+    ctx.save();
+    ctx.fillStyle = hairColor || '#334155';
+    ctx.strokeStyle = INK_HAIR_STROKE;
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(0, -58.2);
+    ctx.quadraticCurveTo(-5, -60.5, -10.2, -56.2);
+    ctx.quadraticCurveTo(-5.5, -54.8, 0, -56.8);
+    ctx.quadraticCurveTo(5.5, -54.8, 10.2, -56.2);
+    ctx.quadraticCurveTo(5, -60.5, 0, -58.2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
 
-  // Headband
   if (accessories.has('headband')) {
     const sway = Math.sin(elapsed * 4.5) * 3;
     ctx.save();
     ctx.fillStyle = accentColor || '#dc2626';
-    ctx.strokeStyle = '#1b1418';
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
-    ctx.roundRect(-18.5, -81, 37, 5, 2);
+    ctx.roundRect(-19.5, -80.5, 39, 4.8, 2);
     ctx.fill();
     ctx.stroke();
-    // Side knot tails
     ctx.beginPath();
-    ctx.moveTo(-17, -79);
-    ctx.lineTo(-27 + sway * 0.4, -73);
-    ctx.lineTo(-24 + sway * 0.6, -69);
-    ctx.lineTo(-16, -77);
+    ctx.moveTo(-18, -78.5);
+    ctx.lineTo(-27 + sway * 0.4, -72.5);
+    ctx.lineTo(-24 + sway * 0.6, -68.5);
+    ctx.lineTo(-17, -76.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
 
-  // Ribbon
   if (accessories.has('ribbon')) {
     ctx.save();
     ctx.fillStyle = accentColor || '#f43f5e';
-    ctx.strokeStyle = '#1b1418';
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
-    ctx.moveTo(0, -90);
-    ctx.lineTo(-10, -97);
-    ctx.lineTo(-8, -86);
+    ctx.moveTo(0, -90.5);
+    ctx.lineTo(-10, -97.5);
+    ctx.lineTo(-8, -86.5);
     ctx.closePath();
-    ctx.moveTo(0, -90);
-    ctx.lineTo(10, -97);
-    ctx.lineTo(8, -86);
+    ctx.moveTo(0, -90.5);
+    ctx.lineTo(10, -97.5);
+    ctx.lineTo(8, -86.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#fde047';
     ctx.beginPath();
-    ctx.arc(0, -90, 2.8, 0, Math.PI * 2);
+    ctx.moveTo(0, -93.5);
+    ctx.lineTo(2.8, -90.5);
+    ctx.lineTo(0, -87.5);
+    ctx.lineTo(-2.8, -90.5);
+    ctx.closePath();
     ctx.fill();
     ctx.restore();
   }
 
-  // Crown
   if (accessories.has('crown')) {
     ctx.save();
     ctx.fillStyle = '#facc15';
     ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.moveTo(-13, -88);
+    ctx.moveTo(-13, -88.5);
     ctx.lineTo(-14, -101);
-    ctx.lineTo(-6, -94);
+    ctx.lineTo(-6, -94.5);
     ctx.lineTo(0, -105);
-    ctx.lineTo(6, -94);
+    ctx.lineTo(6, -94.5);
     ctx.lineTo(14, -101);
-    ctx.lineTo(13, -88);
+    ctx.lineTo(13, -88.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#e11d48';
     ctx.beginPath();
-    ctx.arc(0, -92.5, 2.3, 0, Math.PI * 2);
+    ctx.moveTo(0, -95.5);
+    ctx.lineTo(2.4, -92.8);
+    ctx.lineTo(0, -90.1);
+    ctx.lineTo(-2.4, -92.8);
+    ctx.closePath();
     ctx.fill();
     ctx.restore();
   }
 
-  // Traveler / villager hat
   if (accessories.has('hat')) {
     ctx.save();
     ctx.fillStyle = accentColor || '#78350f';
-    ctx.strokeStyle = '#1b1418';
-    ctx.lineWidth = 1.6;
-    // Brim
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.ellipse(0, -84, 24, 6.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -84, 24.5, 6.2, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Dome
     ctx.beginPath();
-    ctx.moveTo(-14, -85);
-    ctx.quadraticCurveTo(-13, -103, 0, -103);
-    ctx.quadraticCurveTo(13, -103, 14, -85);
+    ctx.moveTo(-14.5, -85);
+    ctx.quadraticCurveTo(-13.5, -103, 0, -103);
+    ctx.quadraticCurveTo(13.5, -103, 14.5, -85);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Hat band
     ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(-13.5, -89, 27, 3.6);
+    ctx.fillRect(-14, -89, 28, 3.5);
     ctx.restore();
   }
 
-  // Vietnamese conical hat (Nón lá)
   if (accessories.has('conical_hat')) {
     ctx.save();
-    // Chin strap
     ctx.strokeStyle = '#e11d48';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(-12, -80);
-    ctx.quadraticCurveTo(0, -52, 12, -80);
+    ctx.moveTo(-12.5, -80);
+    ctx.quadraticCurveTo(0, -54, 12.5, -80);
     ctx.stroke();
-    // Woven cone
     const coneGrad = ctx.createLinearGradient(0, -106, 0, -80);
     coneGrad.addColorStop(0, '#fef3c7');
     coneGrad.addColorStop(0.55, '#fde68a');
     coneGrad.addColorStop(1, '#d97706');
     ctx.fillStyle = coneGrad;
-    ctx.strokeStyle = '#451a03';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#5c3416';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(-29, -81);
     ctx.lineTo(0, -106);
@@ -1602,9 +2199,8 @@ function drawNpcHeadAccessories(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Bamboo ribs
-    ctx.strokeStyle = 'rgba(120, 53, 15, 0.35)';
-    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = 'rgba(120, 53, 15, 0.32)';
+    ctx.lineWidth = 0.9;
     for (const dx of [-14, -6, 6, 14]) {
       ctx.beginPath();
       ctx.moveTo(0, -106);
@@ -1614,26 +2210,218 @@ function drawNpcHeadAccessories(
     ctx.restore();
   }
 
+  if (hatStyle === 'merchant_cap') {
+    const capBody = outfitColor || '#1e40af';
+    const capTrim = accentColor || '#d97706';
+    ctx.save();
+    ctx.fillStyle = capBody;
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-19.0, -80);
+    ctx.bezierCurveTo(-22.5, -98, -10, -105.5, 0, -104.5);
+    ctx.bezierCurveTo(10, -105.5, 22.5, -98, 19.0, -80);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = capTrim;
+    ctx.beginPath();
+    ctx.moveTo(0, -108.8);
+    ctx.lineTo(3.4, -105.2);
+    ctx.lineTo(0, -101.8);
+    ctx.lineTo(-3.4, -105.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = capTrim;
+    ctx.beginPath();
+    ctx.roundRect(-20.2, -85, 40.4, 7.0, 3.2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.ellipse(0, -78.5, 19.8, 3.5, 0, 0, Math.PI);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.moveTo(0, -84.8);
+    ctx.lineTo(3.5, -81.4);
+    ctx.lineTo(0, -78.0);
+    ctx.lineTo(-3.5, -81.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
 function drawNpcStaffInHand(ctx: CanvasRenderingContext2D, accentColor?: string) {
   ctx.save();
   ctx.strokeStyle = '#5c3a21';
-  ctx.lineWidth = 3.2;
+  ctx.lineWidth = 2.9;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(0, 12);
   ctx.lineTo(0, -28);
   ctx.stroke();
   ctx.fillStyle = accentColor || '#38bdf8';
-  ctx.strokeStyle = '#1b1418';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.1;
   ctx.beginPath();
-  ctx.arc(0, -30, 4.6, 0, Math.PI * 2);
+  ctx.arc(0, -30, 4.4, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.restore();
+}
+
+function drawNpcHeldItemInHand(
+  ctx: CanvasRenderingContext2D,
+  heldItem: NpcHeldItemId,
+  elapsed: number,
+  accentColor?: string
+) {
+  if (heldItem === 'staff') {
+    drawNpcStaffInHand(ctx, accentColor);
+    return;
+  }
+  if (heldItem === 'lantern') {
+    const swing = Math.sin(elapsed * 3.1) * 0.14;
+    ctx.save();
+    ctx.rotate(-0.32 + swing);
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-2, -1);
+    ctx.lineTo(13, -7);
+    ctx.stroke();
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(12, -6.5);
+    ctx.lineTo(12, -1);
+    ctx.stroke();
+    const glow = ctx.createRadialGradient(12, 7.5, 2, 12, 7.5, 20);
+    glow.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+    glow.addColorStop(0.5, 'rgba(245, 158, 11, 0.30)');
+    glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(12, 7.5, 20, 0, Math.PI * 2);
+    ctx.fill();
+    const bodyGrad = ctx.createLinearGradient(5, 0, 19, 15);
+    bodyGrad.addColorStop(0, '#fef08a');
+    bodyGrad.addColorStop(0.6, '#f59e0b');
+    bodyGrad.addColorStop(1, '#b45309');
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(6.5, 0.5, 11, 13.5, 4.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#451a03';
+    ctx.fillRect(8.5, -1, 7, 2.2);
+    ctx.fillRect(8.5, 13.2, 7, 2.2);
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.arc(12, 7.2, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(12, 15.4);
+    ctx.lineTo(12, 21);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (heldItem === 'cane') {
+    ctx.save();
+    ctx.strokeStyle = '#5c3a21';
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 16);
+    ctx.lineTo(0, -14);
+    ctx.arc(-3.5, -14, 3.5, 0, Math.PI, true);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (heldItem === 'book') {
+    ctx.save();
+    ctx.fillStyle = accentColor || '#7f1d1d';
+    ctx.strokeStyle = INK_WARM;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-5, -8, 11, 15, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(-1.5, -4, 4.5, 7);
+    ctx.restore();
+    return;
+  }
+  if (heldItem === 'scroll') {
+    ctx.save();
+    ctx.fillStyle = '#fef3c7';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.roundRect(-4, -10, 8, 18, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(-4, -2, 8, 3);
+    ctx.restore();
+    return;
+  }
+  if (heldItem === 'hammer') {
+    ctx.save();
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 12);
+    ctx.lineTo(0, -14);
+    ctx.stroke();
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.25;
+    ctx.fillRect(-6, -20, 12, 8);
+    ctx.strokeRect(-6, -20, 12, 8);
+    ctx.restore();
+    return;
+  }
+  if (heldItem === 'hoe') {
+    ctx.save();
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 14);
+    ctx.lineTo(0, -18);
+    ctx.stroke();
+    ctx.fillStyle = '#64748b';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -18);
+    ctx.lineTo(10, -14);
+    ctx.lineTo(8, -10);
+    ctx.lineTo(0, -14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
 }
 
 function drawAnimeCape(
@@ -1646,8 +2434,9 @@ function drawAnimeCape(
   const sway = Math.sin(elapsed * 5.2) * 3.8 + (isRunning ? -9 : 0);
   ctx.save();
   ctx.fillStyle = cape.primaryColor;
-  ctx.strokeStyle = '#1b1418';
-  ctx.lineWidth = 1.9;
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.35;
+  ctx.lineJoin = 'round';
   ctx.beginPath();
   ctx.moveTo(-7, -50 + breathe);
   ctx.quadraticCurveTo(-24 + sway, -30, -34 + sway * 1.4, -7);
@@ -1658,10 +2447,24 @@ function drawAnimeCape(
   ctx.quadraticCurveTo(18, -32, 7, -50 + breathe);
   ctx.closePath();
   ctx.fill();
+
+  // Nếp rủ cel-shading trên áo choàng
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.beginPath();
+  ctx.moveTo(-3, -50 + breathe);
+  ctx.quadraticCurveTo(-11 + sway * 0.5, -28, -14 + sway * 0.6, -3);
+  ctx.lineTo(-4 + sway * 0.4, -4);
+  ctx.quadraticCurveTo(0, -28, 3, -50 + breathe);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
   ctx.stroke();
 
   ctx.strokeStyle = cape.accentColor;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.moveTo(-30 + sway * 1.3, -10);
   ctx.lineTo(-14 + sway * 0.6, -5);
@@ -1682,37 +2485,121 @@ function drawAnimeHelmetOverlay(
   ctx.rotate(headTilt);
 
   if (helmet.visualId === 'shadow_hood') {
-    // Sleek dark mystic hood crown framing the top of the anime hair without covering eyes!
     ctx.fillStyle = helmet.primaryColor;
-    ctx.strokeStyle = '#1b1418';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.35;
     ctx.beginPath();
-    ctx.arc(0, -71, 23, Math.PI * 0.96, Math.PI * 2.04);
-    ctx.quadraticCurveTo(15, -77, 0, -79);
-    ctx.quadraticCurveTo(-15, -77, -23, -71);
+    ctx.arc(0, -73.5, 23.2, Math.PI * 0.96, Math.PI * 2.04);
+    ctx.quadraticCurveTo(15, -78.5, 0, -80.5);
+    ctx.quadraticCurveTo(-15, -78.5, -23.2, -72.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Glowing arcane gem crest on forehead/brow
     ctx.fillStyle = helmet.accentColor;
     ctx.beginPath();
-    ctx.moveTo(0, -86);
-    ctx.lineTo(4.2, -79);
-    ctx.lineTo(0, -73);
-    ctx.lineTo(-4.2, -79);
+    ctx.moveTo(0, -86.5);
+    ctx.lineTo(4.0, -79.5);
+    ctx.lineTo(0, -73.5);
+    ctx.lineTo(-4.0, -79.5);
     ctx.closePath();
     ctx.fill();
+  } else if (
+    helmet.visualId === 'guard_helmet' ||
+    helmet.visualId === 'iron_helmet' ||
+    helmet.visualId === 'soldier_helmet'
+  ) {
+    const ironBase = helmet.primaryColor || '#64748b';
+    const ironHighlight = '#cbd5e1';
+    const plumeCol = helmet.accentColor || '#ef4444';
+
+    ctx.fillStyle = plumeCol;
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -90.5);
+    ctx.quadraticCurveTo(-15, -100, -12, -109);
+    ctx.quadraticCurveTo(-2, -104, 3, -93);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.beginPath();
+    ctx.moveTo(-1, -92);
+    ctx.quadraticCurveTo(-9, -101, -7, -106.5);
+    ctx.quadraticCurveTo(-2, -103, 1, -95);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-3.5, -93, 7, 5, 1.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = ironBase;
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.arc(0, -74.5, 21.6, Math.PI * 0.98, Math.PI * 2.02);
+    ctx.lineTo(19, -72.5);
+    ctx.quadraticCurveTo(0, -70.5, -19, -72.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = ironHighlight;
+    ctx.beginPath();
+    ctx.ellipse(-5, -83.5, 9, 3.3, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-20, -74.5, 40, 5.2, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#facc15';
+    for (const rx of [-11, 0, 11]) {
+      ctx.beginPath();
+      ctx.arc(rx, -71.8, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = ironBase;
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-19, -72.5);
+    ctx.lineTo(-21, -61.5);
+    ctx.lineTo(-15, -63.5);
+    ctx.lineTo(-15, -70.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(19, -72.5);
+    ctx.lineTo(21, -61.5);
+    ctx.lineTo(14, -63);
+    ctx.lineTo(14, -70);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   } else {
     // Horned Iron Crown/Helm perched cleanly atop the fluffy hair
     ctx.fillStyle = helmet.primaryColor;
-    ctx.strokeStyle = '#1b1418';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = INK_COOL;
+    ctx.lineWidth = 1.35;
     ctx.beginPath();
-    ctx.arc(0, -71, 21.5, Math.PI * 1.02, Math.PI * 1.98);
-    ctx.lineTo(16, -73);
-    ctx.lineTo(0, -77);
-    ctx.lineTo(-16, -73);
+    ctx.arc(0, -72.5, 21.5, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.lineTo(16, -74.5);
+    ctx.lineTo(0, -78.5);
+    ctx.lineTo(-16, -74.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -1720,17 +2607,17 @@ function drawAnimeHelmetOverlay(
     // Curved warrior horns
     ctx.fillStyle = helmet.accentColor;
     ctx.beginPath();
-    ctx.moveTo(-16, -75);
-    ctx.quadraticCurveTo(-28, -83, -24, -95);
-    ctx.quadraticCurveTo(-18, -86, -12, -80);
+    ctx.moveTo(-16, -76.5);
+    ctx.quadraticCurveTo(-28, -84.5, -24, -96.5);
+    ctx.quadraticCurveTo(-18, -87.5, -12, -81.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(16, -75);
-    ctx.quadraticCurveTo(28, -83, 24, -95);
-    ctx.quadraticCurveTo(18, -86, 12, -80);
+    ctx.moveTo(16, -76.5);
+    ctx.quadraticCurveTo(28, -84.5, 24, -96.5);
+    ctx.quadraticCurveTo(18, -87.5, 12, -81.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -1754,7 +2641,7 @@ function drawWeaponInHand(
   weapon: EquipmentItem | null,
   isClone: boolean
 ) {
-  const outline = '#1b1418';
+  const outline = INK_COOL;
 
   if (weapon?.redGlow && !isClone) {
     ctx.save();
@@ -1893,7 +2780,7 @@ function drawWeaponInHand(
     const cMid = bonePartColor(weapon, 1, '#60a5fa', isClone);
     const cBase = bonePartColor(weapon, 2, '#ef4444', isClone);
 
-    ctx.lineWidth = 1.65;
+    ctx.lineWidth = 1.3;
     ctx.strokeStyle = outline;
 
     // Lower blade segment [2]
@@ -2123,7 +3010,7 @@ function drawWeaponInHand(
     const cBase = bonePartColor(weapon, 2, weapon.accentColor, isClone);
     const cGuard = bonePartColor(weapon, 3, weapon.accentColor, isClone);
     ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.4;
 
     ctx.fillStyle = cBase;
     ctx.beginPath();
@@ -2272,7 +3159,7 @@ function drawWeaponInHand(
 
   ctx.fillStyle = bladeMain;
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.7;
+  ctx.lineWidth = 1.35;
   ctx.beginPath();
   ctx.moveTo(-bladeW * 0.5, -4);
   ctx.lineTo(-bladeW * 0.38, -bladeLen + 7);
@@ -2325,7 +3212,7 @@ function drawShieldOnLeftArm(
     ctx.restore();
   }
 
-  const outline = '#1b1418';
+  const outline = INK_COOL;
   const l0 = bonePartColor(shield, 0, shield.primaryColor, isClone);
   const l1 = bonePartColor(shield, 1, shield.primaryColor, isClone);
   const l2 = bonePartColor(shield, 2, shield.primaryColor, isClone);
@@ -2335,7 +3222,7 @@ function drawShieldOnLeftArm(
 
   ctx.fillStyle = '#334155';
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.roundRect(-1.8, -10.5, 3.6, 21, 1.5);
   ctx.fill();
@@ -2369,7 +3256,6 @@ function drawHeavyShieldInFront(
   isClone: boolean,
   breathe: number
 ) {
-  // Large Napoleonic-infantry tower shield held firmly RIGHT in front of hero's body/face
   ctx.save();
   ctx.translate(10, -34 + breathe * 0.6);
 
@@ -2383,46 +3269,41 @@ function drawHeavyShieldInFront(
     ctx.restore();
   }
 
-  const outline = '#1b1418';
+  const outline = INK_COOL;
   const rimCol = bonePartColor(shield, 0, shield.primaryColor, isClone);
   const plateCol = bonePartColor(shield, 4, shield.accentColor, isClone);
   const crossCol = bonePartColor(shield, 1, shield.primaryColor, isClone);
   const bossCol = bonePartColor(shield, 6, shield.accentColor, isClone);
 
-  // Outer heavy frame
   ctx.fillStyle = rimCol;
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.0;
+  ctx.lineWidth = 1.45;
   ctx.beginPath();
   ctx.roundRect(-14.5, -28, 29, 54, 4.5);
   ctx.fill();
   ctx.stroke();
 
-  // Inner recessed armor panel
   ctx.fillStyle = plateCol;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.roundRect(-10.5, -23, 21, 44, 2.5);
   ctx.fill();
   ctx.stroke();
 
-  // Reinforced crossbars
   ctx.fillStyle = crossCol;
   ctx.fillRect(-2.6, -28, 5.2, 54);
   ctx.strokeRect(-2.6, -28, 5.2, 54);
   ctx.fillRect(-14.5, -4, 29, 5.2);
   ctx.strokeRect(-14.5, -4, 29, 5.2);
 
-  // Central iron boss
   ctx.fillStyle = bossCol;
   ctx.beginPath();
   ctx.arc(0, -1.4, 5.6, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Metallic glint on edge
   ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-  ctx.lineWidth = 1.3;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.moveTo(-11.5, -24);
   ctx.lineTo(-11.5, 22);
@@ -2456,8 +3337,8 @@ function drawSpellbookInHand(
   }
 
   ctx.fillStyle = cover;
-  ctx.strokeStyle = '#1b1418';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = INK_COOL;
+  ctx.lineWidth = 1.25;
   ctx.beginPath();
   ctx.roundRect(-7, -9, 14, 18, 2);
   ctx.fill();
@@ -2494,6 +3375,11 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
     isClone = false,
     gender = 'male',
     appearance,
+    npcHairStyle,
+    npcFaceStyle,
+    beardStyle,
+    hatStyle,
+    heldItem,
     bodyBuild,
     accessory,
     accessories,
@@ -2501,12 +3387,22 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
     skinColor: customSkinColor,
     accentColor,
     isNpc = false,
+    strictCustomAppearance = false,
   } = opts;
   const isFemale = gender === 'female';
   const app: CharacterAppearance =
     appearance ?? (isFemale ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE);
   const metrics = getBodyMetrics(bodyBuild);
   const accSet = collectNpcAccessories(accessory, accessories);
+  if (hatStyle && hatStyle !== 'none' && hatStyle !== 'merchant_cap') {
+    accSet.add(hatStyle);
+  }
+  const effectiveHairStyle: NpcHairStyleId | undefined = strictCustomAppearance
+    ? npcHairStyle
+    : (npcHairStyle ?? app.hairStyle);
+  const effectiveFaceStyle: NpcFaceStyleId | undefined = strictCustomAppearance
+    ? npcFaceStyle
+    : (npcFaceStyle ?? app.faceStyle);
 
   const armor = equipped.armor;
   const helmet = equipped.helmet;
@@ -2545,112 +3441,23 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   }
 
   // =========================================================================
-  // EQUIPPED FULL ARMOR MODE: Use the REAL original anime-chibi full sprite!
+  // UNIFIED ANIME CHIBI 2D V-LINE RIG (Tỷ lệ 1:2.5 · Viền mảnh nâu/xám đậm)
   // =========================================================================
-  if (armor) {
-    const fullEntry = HERO_FULL_POSES[pose].ready
-      ? HERO_FULL_POSES[pose]
-      : HERO_FULL_POSES.idle;
-
-    if (cape && !isClone) {
-      drawAnimeCape(ctx, cape, elapsed, isRunning, breathe);
-    }
-
-    drawHeroHairBack(ctx, elapsed, isRunning, breathe, pose === 'run' ? 2 : 0, app, isFemale);
-
-    if (fullEntry.ready) {
-      ctx.save();
-      if (!isClone && armor.visualId === 'iron_plate') {
-        ctx.filter = 'saturate(0.45) contrast(1.06) brightness(1.08)';
-      } else if (!isClone && isFemale) {
-        ctx.filter = 'saturate(1.06) brightness(1.04)';
-      }
-      ctx.drawImage(fullEntry.img, -48, -96, 96, 96);
-      ctx.restore();
-    }
-
-    // Facial eye accent / glint
-    drawHeroFaceAccent(
-      ctx,
-      breathe + (pose === 'windup' || pose === 'strike' ? 4 : 0),
-      pose === 'run' ? 5 : pose === 'windup' ? 9 : pose === 'strike' ? 8 : 0,
-      0,
-      app.faceStyle
-    );
-
-    if (!helmet) {
-      const hx = pose === 'run' ? 5 : pose === 'windup' ? 9 : pose === 'strike' ? 8 : 0;
-      const hy = pose === 'windup' ? 4 : pose === 'strike' ? 4 : 0;
-      drawHeroHairFront(ctx, elapsed, isRunning, breathe + hy, hx, 0, app, isFemale);
-    }
-
-    // Crafted weapon or weapon elemental aura
-    if (weapon && !isClone) {
-      ctx.save();
-      const wx = isStrike ? 22 : isWindup ? -12 : 17;
-      const wy = isWindup ? -54 : -34;
-      const wRot = isStrike ? 1.05 : isWindup ? -1.35 : 0.42;
-      ctx.translate(wx, wy);
-      ctx.rotate(wRot);
-      drawWeaponInHand(ctx, weapon, isClone);
-      ctx.restore();
-    }
-
-    // Off-hand small shield snugly on left arm
-    if (offHandShield && !isClone) {
-      ctx.save();
-      ctx.translate(-14, -40 + breathe);
-      drawShieldOnLeftArm(ctx, offHandShield, isClone);
-      ctx.restore();
-    }
-
-    // Off-hand spellbook
-    if (spellbook && !isClone) {
-      ctx.save();
-      ctx.translate(-16, -42 + breathe);
-      drawSpellbookInHand(ctx, spellbook, isClone, elapsed);
-      ctx.restore();
-    }
-
-    if (helmet) {
-      const hx = pose === 'run' ? 6 : pose === 'windup' ? 12 : pose === 'strike' ? 10 : 0;
-      const hy = pose === 'windup' ? 5 : pose === 'strike' ? 5 : 0;
-      drawAnimeHelmetOverlay(ctx, helmet, hx, hy, 0);
-    }
-
-    if (ring && (isCast || !isClone)) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = isCast ? castColor || ring.accentColor : ring.accentColor;
-      ctx.globalAlpha = isCast ? 0.68 : 0.35;
-      ctx.beginPath();
-      ctx.arc(-16, -34, isCast ? 9 : 4.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Heavy shield stands prominently in front of the hero
-    if (heavyShield) {
-      drawHeavyShieldInFront(ctx, heavyShield, isClone, breathe);
-    }
-
-    ctx.restore();
-    return;
-  }
-
-  // =========================================================================
-  // NOVICE & CUSTOM OUTFIT MODE (Also powers Map Maker custom NPCs!)
-  // =========================================================================
-  const outline = '#1b1418';
+  const outline = INK_WARM;
+  const armOutline = armor ? INK_COOL : INK_WARM;
   const skinColor = customSkinColor || '#fcedea';
   const skinShadow = customSkinColor ? 'rgba(0,0,0,0.22)' : '#e6c2b5';
   const shirtFill = '#ffffff';
+
+  const headTilt = isWindup ? -0.06 : isStrike ? 0.08 : isRunning ? 0.04 : 0;
+  const headOffsetX = metrics.headOffsetXExtra;
+  const headOffsetY = breathe * 1.15 + metrics.headOffsetYExtra;
 
   if (metrics.bodyScaleX !== 1 || metrics.bodyScaleY !== 1) {
     ctx.scale(metrics.bodyScaleX, metrics.bodyScaleY);
   }
 
-  // 1. Optional Equipped Cape or NPC Back Accessories behind body
+  // 1. Áo choàng / Phụ kiện lưng
   if (cape) {
     drawAnimeCape(ctx, cape, elapsed, isRunning, breathe);
   }
@@ -2667,13 +3474,21 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
     );
   }
 
-  // Flowing back hair (skipped when bald)
-  const hairShift = isRunning && HERO_HEAD_RUN.ready ? -6 : -1;
-  if (!bald) {
-    drawHeroHairBack(ctx, elapsed, isRunning, breathe * 1.1, hairShift + metrics.headOffsetXExtra, app, isFemale);
-  }
+  // 1b. Tóc sau tách lớp Anime Chibi 2D
+  drawAnimeChibiHairBack(
+    ctx,
+    headOffsetX,
+    headOffsetY,
+    headTilt,
+    metrics.headScale,
+    app.hairColor || '#1f1726',
+    effectiveHairStyle,
+    bald,
+    elapsed,
+    isRunning
+  );
 
-  // 2. Legs, Footwear & Lower Garment
+  // 2. Chân, Giày & Trang phục dưới
   drawNoviceOrCustomOutfit(
     ctx,
     breathe,
@@ -2684,28 +3499,50 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
     skinShadow,
     app,
     metrics,
-    accentColor
+    accentColor,
+    armor
   );
 
-  // 3. Left Arm (Back/Off-hand)
+  // 3. Tay trái
   ctx.save();
   const leftArmRot = isCast ? -1.45 : isStrike ? -0.75 : stride * 0.45;
   ctx.translate(-metrics.armOffsetX, -49 + breathe);
   ctx.rotate(leftArmRot);
   ctx.scale(metrics.armWidthScale, 1);
-  // Bare forearm
   ctx.fillStyle = skinColor;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = armOutline;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.roundRect(-2.6, 3, 5.2, 13, 2.4);
   ctx.fill();
   ctx.stroke();
-  // Sleeve (tinted by outfit color)
-  ctx.fillStyle = app.outfitColor || shirtFill;
+
+  if (armor) {
+    ctx.fillStyle = armor.primaryColor || '#64748b';
+    ctx.beginPath();
+    ctx.roundRect(-2.9, 3.5, 5.8, 9, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(-1.5, 4.5, 3, 2);
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(0, 9.5, 1.15, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = armor ? (armor.primaryColor || '#475569') : (app.outfitColor || shirtFill);
   ctx.beginPath();
   ctx.roundRect(-3.6, -1.5, 7.2, 7.5, 2.8);
   ctx.fill();
+  ctx.fillStyle = 'rgba(20, 24, 38, 0.14)';
+  ctx.fillRect(-3.2, 3.2, 6.4, 2.2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(35, 30, 48, 0.24)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(-2.2, 2.0);
+  ctx.quadraticCurveTo(0, 3.0, 2.2, 1.8);
   ctx.stroke();
 
   if (ring) {
@@ -2730,15 +3567,14 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   }
   ctx.restore();
 
-  // 4. Custom / Novice Torso Body
-  drawCustomTorso(ctx, breathe, outline, skinShadow, isFemale, app, metrics, accentColor);
+  // 4. Thân áo & Giáp ngực cel-shading
+  drawCustomTorso(ctx, breathe, outline, skinShadow, isFemale, app, metrics, accentColor, armor);
 
-  // 4b. NPC Torso Accessories (apron, scarf)
   if (accSet.size > 0) {
     drawNpcTorsoAccessories(ctx, accSet, metrics, breathe, elapsed, accentColor);
   }
 
-  // 5. Right Arm + Sword (Steel Novice Sword or Equipped Weapon, skipped for idle NPC unless staff/weapon)
+  // 5. Tay phải + Vũ khí / Vật phẩm cầm tay
   ctx.save();
   ctx.translate(metrics.armOffsetX - 0.1, -49 + breathe);
   let armAngle = -0.35 - stride * 0.4;
@@ -2753,27 +3589,54 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   ctx.rotate(armAngle);
   ctx.scale(metrics.armWidthScale, 1);
 
-  // Bare forearm
   ctx.fillStyle = skinColor;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = armOutline;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.roundRect(-2.6, 3, 5.2, 13, 2.4);
   ctx.fill();
   ctx.stroke();
 
-  // Sleeve (tinted by outfit color)
-  ctx.fillStyle = app.outfitColor || shirtFill;
+  if (armor) {
+    ctx.fillStyle = armor.primaryColor || '#64748b';
+    ctx.beginPath();
+    ctx.roundRect(-2.9, 3.5, 5.8, 9, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(-1.5, 4.5, 3, 2);
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(0, 9.5, 1.15, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = armor ? (armor.primaryColor || '#475569') : (app.outfitColor || shirtFill);
   ctx.beginPath();
   ctx.roundRect(-3.6, -1.5, 7.2, 7.5, 2.8);
   ctx.fill();
+  ctx.fillStyle = 'rgba(20, 24, 38, 0.14)';
+  ctx.fillRect(-3.2, 3.2, 6.4, 2.2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(35, 30, 48, 0.24)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(-2.2, 2.0);
+  ctx.quadraticCurveTo(0, 3.0, 2.2, 1.8);
   ctx.stroke();
 
-  // Weapon / NPC Staff in right hand
   if (weapon) {
     ctx.translate(0, 14);
     ctx.rotate(0.52);
     drawWeaponInHand(ctx, weapon, isClone);
+  } else if (isNpc && heldItem && heldItem !== 'none' && heldItem !== 'sword') {
+    ctx.translate(0, 13);
+    ctx.rotate(0.32);
+    drawNpcHeldItemInHand(ctx, heldItem, elapsed, accentColor);
+  } else if (isNpc && heldItem === 'sword') {
+    ctx.translate(0, 14);
+    ctx.rotate(0.52);
+    drawWeaponInHand(ctx, null, isClone);
   } else if (isNpc && accSet.has('staff')) {
     ctx.translate(0, 13);
     ctx.rotate(0.32);
@@ -2785,51 +3648,32 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   }
   ctx.restore();
 
-  // 6. REAL ORIGINAL ANIME-CHIBI HEAD SPRITE
-  const headTilt = isWindup ? -0.06 : isStrike ? 0.08 : isRunning ? 0.04 : 0;
-  const headEntry = isRunning && HERO_HEAD_RUN.ready ? HERO_HEAD_RUN : HERO_HEAD_IDLE;
-  const headOffsetX = (isRunning && HERO_HEAD_RUN.ready ? -7.5 : -1.5) + metrics.headOffsetXExtra;
-  const headOffsetY = breathe * 1.15 + metrics.headOffsetYExtra;
-
-  if (headEntry.ready) {
-    ctx.save();
-    ctx.translate(headOffsetX, headOffsetY);
-    ctx.rotate(headTilt);
-    ctx.scale(metrics.headScale, metrics.headScale);
-    ctx.drawImage(headEntry.img, -48, -96, 96, 96);
-    ctx.restore();
-  }
-
-  // 6b. Eyes & facial expression accent
-  drawHeroFaceAccent(ctx, headOffsetY, headOffsetX, headTilt, app.faceStyle);
-
-  // 7. Optional Fitted Helmet or Custom Hair Bangs / Front Ribbon (skipped when bald)
+  // 6. Đầu & Tóc Anime Chibi 2D thống nhất
+  drawAnimeChibiHead(
+    ctx,
+    headOffsetX,
+    headOffsetY,
+    headTilt,
+    metrics.headScale,
+    skinColor,
+    app.hairColor || '#1f1726',
+    effectiveFaceStyle,
+    effectiveHairStyle,
+    bald,
+    isFemale,
+    elapsed,
+    isRunning,
+    Boolean(helmet)
+  );
   if (helmet) {
-    drawAnimeHelmetOverlay(ctx, helmet, 0, headOffsetY, headTilt);
-  } else if (bald) {
-    ctx.save();
-    ctx.translate(headOffsetX, headOffsetY);
-    ctx.rotate(headTilt);
-    ctx.scale(metrics.headScale, metrics.headScale);
-    ctx.fillStyle = skinColor;
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, -76, 17, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.38)';
-    ctx.beginPath();
-    ctx.ellipse(-5, -84, 5, 3, -0.35, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  } else {
-    drawHeroHairFront(ctx, elapsed, isRunning, headOffsetY, headOffsetX, headTilt, app, isFemale);
+    drawAnimeHelmetOverlay(ctx, helmet, headOffsetX, headOffsetY, headTilt);
   }
 
-  // 7b. NPC Head / Face Accessories (glasses, beard, mustache, hats, crown, headband, ribbon)
-  if (accSet.size > 0) {
+  if (
+    accSet.size > 0 ||
+    (beardStyle && beardStyle !== 'none') ||
+    hatStyle === 'merchant_cap'
+  ) {
     drawNpcHeadAccessories(
       ctx,
       accSet,
@@ -2839,11 +3683,13 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
       metrics.headScale,
       app.hairColor || '#1f1726',
       elapsed,
-      accentColor
+      accentColor,
+      app.outfitColor,
+      beardStyle,
+      hatStyle
     );
   }
 
-  // 8. Heavy Shield stands in front of torso/face
   if (heavyShield) {
     drawHeavyShieldInFront(ctx, heavyShield, isClone, breathe);
   }
@@ -2856,7 +3702,8 @@ export function drawHeroPortraitCanvas(
   equipped: Record<EquipSlotKey, EquipmentItem | null>,
   elapsed = 0,
   gender: CharacterGender = 'male',
-  appearance?: CharacterAppearance
+  appearance?: CharacterAppearance,
+  framing: 'full' | 'bust' = 'full'
 ) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -2864,7 +3711,6 @@ export function drawHeroPortraitCanvas(
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  // Dark moody graveyard vignette backdrop
   const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 4, w * 0.5, h * 0.5, w * 0.72);
   bg.addColorStop(0, gender === 'female' ? '#362738' : '#26323e');
   bg.addColorStop(0.65, '#151d26');
@@ -2873,9 +3719,16 @@ export function drawHeroPortraitCanvas(
   ctx.fillRect(0, 0, w, h);
 
   ctx.save();
-  const scale = w / 106;
-  ctx.translate(w * 0.5, h * 0.94);
-  ctx.scale(scale, scale);
+  if (framing === 'bust') {
+    // Khung cận cảnh nửa thân trên cho ảnh chân dung HUD sắc nét rõ mặt, mắt & tóc
+    const scale = w / 64;
+    ctx.translate(w * 0.5, h * 1.6);
+    ctx.scale(scale, scale);
+  } else {
+    const scale = w / 108;
+    ctx.translate(w * 0.5, h * 0.94);
+    ctx.scale(scale, scale);
+  }
   drawLayeredHero({
     ctx,
     equipped,

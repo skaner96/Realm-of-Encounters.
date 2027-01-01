@@ -1,3 +1,4 @@
+import { requestQueuedImage } from './assetLoader.ts';
 import {
   BLACKSMITH_DOOR_X,
   BLACKSMITH_DOOR_Y,
@@ -39,27 +40,42 @@ import {
   drawNpcSpeechBubble,
 } from './npcs.ts';
 import { getSkillTemplate, RARITY_INFO } from './skills.ts';
-import type {
-  AreaEffect,
-  BossTelegraph,
-  DroppedSkillOrb,
-  EquipSlotKey,
-  EquipmentItem,
-  FloatingText,
-  GameZone,
-  GraveProp,
-  GroundDecal,
-  MonsterCorpse,
-  MonsterState,
-  Particle,
-  PillarObstacle,
-  PlayerClone,
-  PlayerState,
-  Projectile,
-  SkillId,
-  SlashArc,
-  SummonedMinion,
-  WorldNpc,
+import {
+  drawDynamicMonster2D,
+  drawDynamicProp2D,
+  drawDynamicSprite2D,
+  getDynamicSprite,
+  getDynamicVisualImageSrc,
+  shouldRemoveBgForVisual,
+} from './dynamicRenderer.ts';
+import { drawCustomNpcPartsCanvasLayer, getNpcSvgCanvasSprite } from './npcBridge.ts';
+import {
+  DEFAULT_APPEARANCE_FEMALE,
+  DEFAULT_APPEARANCE_MALE,
+  type AreaEffect,
+  type BossTelegraph,
+  type CharacterAppearance,
+  type CharacterGender,
+  type DroppedSkillOrb,
+  type DynamicTileSpec,
+  type EditorPlacedItem,
+  type EquipSlotKey,
+  type EquipmentItem,
+  type FloatingText,
+  type GameZone,
+  type GraveProp,
+  type GroundDecal,
+  type MonsterCorpse,
+  type MonsterState,
+  type Particle,
+  type PillarObstacle,
+  type PlayerClone,
+  type PlayerState,
+  type Projectile,
+  type SkillId,
+  type SlashArc,
+  type SummonedMinion,
+  type WorldNpc,
 } from './types.ts';
 import { popHoldFade, vfxSprites, type SkillKind } from './vfxAssets.ts';
 
@@ -97,6 +113,9 @@ export interface FirstPersonSceneState {
   player: PlayerState;
   equippedGear?: Record<EquipSlotKey, EquipmentItem | null>;
   graveProps?: GraveProp[];
+  customPropItems?: { prop: GraveProp; item: EditorPlacedItem }[];
+  dynamicTiles?: DynamicTileSpec[];
+  customCellSize?: number;
   boneAuraActive?: boolean;
   pillars: PillarObstacle[];
   braziers: { x: number; y: number }[];
@@ -1286,6 +1305,30 @@ export function renderFirstPersonScene(
     drawFloorCircle(worldW / 2, worldH / 2, 92, 'rgba(34, 211, 238, 0.22)', 1.5, undefined, 28);
   }
 
+  // Project custom JSON floor tiles in 1st-person
+  if (state.dynamicTiles && state.dynamicTiles.length > 0) {
+    const cs = Math.max(16, state.customCellSize ?? 80);
+    for (const tile of state.dynamicTiles) {
+      const tw = (tile.w ?? 1) * cs;
+      const th = (tile.h ?? 1) * cs;
+      const tx = tile.c * cs + tw * 0.5;
+      const ty = tile.r * cs + th * 0.5;
+      const distSq = (tx - player.x) * (tx - player.x) + (ty - player.y) * (ty - player.y);
+      if (distSq > 950 * 950) continue;
+      const baseColor = tile.visual?.color ?? (tile.kind && /water/.test(tile.kind) ? '#2d7fb8' : tile.kind && /lava/.test(tile.kind) ? '#cf3e1c' : tile.kind && /wood/.test(tile.kind) ? '#8c5e3a' : tile.kind && /sand/.test(tile.kind) ? '#d9b574' : '#7b8794');
+      drawFloorRect(
+        tx - tw * 0.5,
+        ty,
+        0,
+        tw,
+        th,
+        tile.visual?.secondaryColor ?? 'rgba(255,255,255,0.22)',
+        1.1,
+        baseColor
+      );
+    }
+  }
+
   const drawFloorSector = (
     wx: number,
     wy: number,
@@ -2402,10 +2445,17 @@ export function renderFirstPersonScene(
   }
 
   // Graveyard Props (Tombstones, Dead Trees, Crypts, Boulders + Soul Wisps)
+  const customPropMap = new Map<number, EditorPlacedItem>();
+  if (state.customPropItems) {
+    for (const entry of state.customPropItems) {
+      customPropMap.set(entry.prop.id, entry.item);
+    }
+  }
   if (state.graveProps && state.graveProps.length > 0) {
     for (const prop of state.graveProps) {
       const pr = projectPoint(prop.x, prop.y, 0, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal);
       if (!pr || pr.sx < -280 || pr.sx > viewW + 280) continue;
+      const customItem = customPropMap.get(prop.id);
       drawables.push({
         depth: pr.depth,
         draw: () => {
@@ -2415,6 +2465,33 @@ export function renderFirstPersonScene(
           ctx.globalAlpha = fog;
           ctx.translate(pr.sx, pr.sy);
           ctx.scale(s, s);
+
+          if (customItem) {
+            const vis = customItem.visual;
+            const hasDyn = Boolean(
+              getDynamicVisualImageSrc(vis) ||
+                vis?.color ||
+                vis?.secondaryColor ||
+                vis?.shape ||
+                vis?.style ||
+                vis?.pattern ||
+                vis?.size !== undefined
+            );
+            if (hasDyn) {
+              drawDynamicProp2D(
+                ctx,
+                vis,
+                vis?.rawId || customItem.name || customItem.k,
+                0,
+                0,
+                elapsed,
+                customItem.c * 31 + customItem.r * 17,
+                customItem.t
+              );
+              ctx.restore();
+              return;
+            }
+          }
 
           if (prop.kind === 'tombstone') {
             ctx.fillStyle = '#292524';
@@ -2570,112 +2647,343 @@ export function renderFirstPersonScene(
       draw: () => {
         const s = pr.scale;
         ctx.save();
-        ctx.fillStyle = 'rgba(10, 12, 18, 0.48)';
-        ctx.beginPath();
-        ctx.ellipse(pr.sx, pr.sy, (npc.kind === 'gate_guard' ? 24 : 20) * s, 8 * s, 0, 0, Math.PI * 2);
-        ctx.fill();
+        try {
+          const appRaw = npc.customAppearance;
+          const customBuild = appRaw?.bodyBuild;
+          const customScale = npc.scale ?? 1.0;
 
-        if (npc.kind === 'gate_guard') {
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.48)';
-          ctx.lineWidth = Math.max(1.4, 2 * s);
-          ctx.beginPath();
-          ctx.ellipse(pr.sx, pr.sy, 28 * s, 9 * s, 0, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.save();
-          ctx.translate(pr.sx, pr.sy);
-          drawGateGuardSprite(ctx, npc, elapsed, s * 1.18);
-          ctx.restore();
-        } else if (npc.kind === 'patrol_soldier') {
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
-          ctx.lineWidth = Math.max(1.4, 2 * s);
-          ctx.beginPath();
-          ctx.ellipse(pr.sx, pr.sy, 26 * s, 8.5 * s, 0, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.save();
-          ctx.translate(pr.sx, pr.sy);
-          drawPatrolSoldierSprite(ctx, npc, elapsed, s * 1.14);
-          ctx.restore();
-        } else if (npc.kind === 'farm_gatekeeper') {
-          ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
-          ctx.lineWidth = Math.max(1.4, 2 * s);
-          ctx.beginPath();
-          ctx.ellipse(pr.sx, pr.sy, 25 * s, 8.5 * s, 0, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.save();
-          ctx.translate(pr.sx, pr.sy);
-          drawFarmGatekeeperSprite(ctx, npc, elapsed, s * 1.14);
-          ctx.restore();
-        } else if (npc.kind === 'smithy_gatekeeper') {
-          ctx.strokeStyle = 'rgba(251, 146, 60, 0.5)';
-          ctx.lineWidth = Math.max(1.4, 2 * s);
-          ctx.beginPath();
-          ctx.ellipse(pr.sx, pr.sy, 26 * s, 8.8 * s, 0, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.save();
-          ctx.translate(pr.sx, pr.sy);
-          drawSmithyGatekeeperSprite(ctx, npc, elapsed, s * 1.16);
-          ctx.restore();
-        } else if (npc.kind === 'smithy_worker') {
-          ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
-          ctx.lineWidth = Math.max(1.4, 2 * s);
-          ctx.beginPath();
-          ctx.ellipse(pr.sx, pr.sy, 23 * s, 8 * s, 0, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.save();
-          ctx.translate(pr.sx, pr.sy);
-          drawSmithyMinerSprite(ctx, npc, elapsed, s * 1.12);
-          ctx.restore();
-        } else {
-          ctx.save();
-          ctx.translate(pr.sx, pr.sy);
-          drawCitadelResidentSprite(ctx, npc, elapsed, s * (npc.scale ?? 1.0) * 1.12);
-          ctx.restore();
-        }
-
-        if (pr.depth < 720) {
-          const nameY =
-            pr.sy -
-            (npc.kind === 'gate_guard' || npc.kind === 'patrol_soldier'
-              ? 104
-              : npc.kind === 'smithy_gatekeeper'
-                ? 98
-                : npc.archetype === 'child'
-                  ? 74
-                  : 88) *
-              s;
-          ctx.font = `700 ${Math.max(10, Math.min(14, 11.5 * s * 0.9))}px "Be Vietnam Pro", system-ui, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.strokeStyle = 'rgba(10, 14, 22, 0.94)';
-          ctx.lineWidth = 3;
-          ctx.strokeText(npc.name, pr.sx, nameY);
-          ctx.fillStyle =
-            npc.kind === 'gate_guard'
-              ? '#e2e8f0'
-              : npc.kind === 'patrol_soldier'
-                ? '#93c5fd'
-                : npc.kind === 'smithy_gatekeeper' || npc.kind === 'smithy_worker'
-                  ? '#fdba74'
-                  : '#fde68a';
-          ctx.fillText(npc.name, pr.sx, nameY);
-
-          if (npc.dialogueShowTimer > 0 && npc.dialogues.length > 0 && pr.depth < 420) {
-            const line = npc.dialogues[npc.dialogueIndex % npc.dialogues.length];
-            drawNpcSpeechBubble(
-              ctx,
-              pr.sx,
-              nameY - 14,
-              line,
-              Math.min(1, npc.dialogueShowTimer * 1.8),
-              Math.max(0.85, Math.min(1.1, s * 0.95))
-            );
+          if (appRaw) {
+            const npcImgSrc =
+              appRaw.imageBase64 ??
+              appRaw.spriteUrl ??
+              getDynamicVisualImageSrc(appRaw.visual);
+            if (npcImgSrc) {
+              ctx.fillStyle = 'rgba(10, 12, 18, 0.48)';
+              ctx.beginPath();
+              ctx.ellipse(pr.sx, pr.sy, 18 * customScale * s, 8 * customScale * s, 0, 0, Math.PI * 2);
+              ctx.fill();
+              const drawn = drawDynamicSprite2D(
+                ctx,
+                npcImgSrc,
+                pr.sx,
+                pr.sy,
+                76 * customScale * s,
+                104 * customScale * s,
+                {
+                  removeBg: shouldRemoveBgForVisual(appRaw.visual),
+                  anchor: 'bottom',
+                  facing: npc.facing,
+                  shadow: false,
+                  glowColor: appRaw.visual?.glowColor,
+                }
+              );
+              if (drawn) {
+                return;
+              }
+            }
           }
+
+          const svgSprite = getNpcSvgCanvasSprite(npc);
+          if (svgSprite && svgSprite.ready) {
+            if (npc.kind === 'gate_guard') {
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.48)';
+              ctx.lineWidth = Math.max(1.4, 2 * s);
+              ctx.beginPath();
+              ctx.ellipse(pr.sx, pr.sy, 28 * s, 9 * s, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            } else if (npc.kind === 'patrol_soldier') {
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+              ctx.lineWidth = Math.max(1.4, 2 * s);
+              ctx.beginPath();
+              ctx.ellipse(pr.sx, pr.sy, 26 * s, 8.5 * s, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            } else if (npc.kind === 'farm_gatekeeper') {
+              ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+              ctx.lineWidth = Math.max(1.4, 2 * s);
+              ctx.beginPath();
+              ctx.ellipse(pr.sx, pr.sy, 25 * s, 8.5 * s, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            } else if (npc.kind === 'smithy_gatekeeper') {
+              ctx.strokeStyle = 'rgba(251, 146, 60, 0.5)';
+              ctx.lineWidth = Math.max(1.4, 2 * s);
+              ctx.beginPath();
+              ctx.ellipse(pr.sx, pr.sy, 26 * s, 8.8 * s, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            } else if (npc.kind === 'smithy_worker') {
+              ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+              ctx.lineWidth = Math.max(1.4, 2 * s);
+              ctx.beginPath();
+              ctx.ellipse(pr.sx, pr.sy, 23 * s, 8 * s, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            const moving = Math.hypot(npc.vx, npc.vy) > 6;
+            const bobY = moving
+              ? -Math.abs(Math.sin(npc.walkPhase)) * 3.6
+              : Math.sin(elapsed * 2.6 + npc.id) * 1.1;
+            const tilt = moving ? Math.sin(npc.walkPhase) * 0.05 : 0;
+            const extraScale =
+              npc.customAppearance?.scale && svgSprite.appearance.heightPercent > 0
+                ? Math.max(0.85, Math.min(1.4, (npc.customAppearance.scale * 100) / svgSprite.appearance.heightPercent))
+                : 1;
+            const drawW = 104 * s * extraScale;
+            const drawH = drawW * 1.28;
+
+            ctx.save();
+            try {
+              ctx.translate(pr.sx, pr.sy + bobY * s);
+              ctx.scale(npc.facing, 1);
+              if (tilt !== 0) ctx.rotate(tilt);
+              ctx.drawImage(svgSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+            } finally {
+              ctx.restore();
+            }
+
+            if (pr.depth < 720) {
+              const hScale =
+                Math.max(0.75, Math.min(1.25, svgSprite.appearance.heightPercent / 100)) * extraScale;
+              const hatBonus = svgSprite.appearance.hatStyle !== 'none' ? 12 : 0;
+              const nameY = pr.sy - (98 * hScale + hatBonus) * s;
+              ctx.font = `700 ${Math.max(10, Math.min(14, 11.5 * s * 0.9))}px "Be Vietnam Pro", system-ui, sans-serif`;
+              ctx.textAlign = 'center';
+              ctx.strokeStyle = 'rgba(10, 14, 22, 0.94)';
+              ctx.lineWidth = 3;
+              ctx.strokeText(npc.name, pr.sx, nameY);
+              ctx.fillStyle =
+                svgSprite.appearance.genderAge === 'female'
+                  ? '#fbcfe8'
+                  : npc.kind === 'gate_guard'
+                    ? '#e2e8f0'
+                    : npc.kind === 'patrol_soldier'
+                      ? '#93c5fd'
+                      : npc.kind === 'smithy_gatekeeper' || npc.kind === 'smithy_worker'
+                        ? '#fdba74'
+                        : '#fde68a';
+              ctx.fillText(npc.name, pr.sx, nameY);
+
+              if (npc.dialogueShowTimer > 0 && npc.dialogues.length > 0 && pr.depth < 420) {
+                const line = npc.dialogues[npc.dialogueIndex % npc.dialogues.length];
+                drawNpcSpeechBubble(
+                  ctx,
+                  pr.sx,
+                  nameY - 14,
+                  line,
+                  Math.min(1, npc.dialogueShowTimer * 1.8),
+                  Math.max(0.85, Math.min(1.1, s * 0.95))
+                );
+              }
+            }
+            return;
+          }
+
+          const shadowRx = appRaw
+            ? (customBuild === 'fat' || customBuild === 'belly'
+                ? 24
+                : customBuild === 'chubby'
+                  ? 21
+                  : customBuild === 'child'
+                    ? 14
+                    : 18) *
+              customScale *
+              s
+            : (npc.kind === 'gate_guard' ? 24 : 20) * s;
+          const shadowRy = appRaw
+            ? (customBuild === 'fat' || customBuild === 'belly'
+                ? 10
+                : customBuild === 'child'
+                  ? 6
+                  : 8) *
+              customScale *
+              s
+            : 8 * s;
+
+          ctx.fillStyle = 'rgba(10, 12, 18, 0.48)';
+          ctx.beginPath();
+          ctx.ellipse(pr.sx, pr.sy, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (appRaw) {
+            const gender: CharacterGender = npc.customGender ?? appRaw.gender ?? 'male';
+            const baseApp =
+              gender === 'female' ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE;
+            const resolvedApp: CharacterAppearance = {
+              hairStyle:
+                appRaw.hairStyle && appRaw.hairStyle !== 'side_balding'
+                  ? appRaw.hairStyle
+                  : baseApp.hairStyle,
+              hairColor: appRaw.hairColor ?? baseApp.hairColor,
+              faceStyle:
+                appRaw.faceStyle && appRaw.faceStyle !== 'wrinkles'
+                  ? appRaw.faceStyle
+                  : baseApp.faceStyle,
+              outfitStyle: appRaw.outfitStyle ?? baseApp.outfitStyle,
+              outfitColor: appRaw.outfitColor ?? baseApp.outfitColor,
+            };
+            const sNpc = s * customScale * 0.98;
+            const moving = Math.hypot(npc.vx, npc.vy) > 6;
+            const breatheOffset = Math.sin(elapsed * 2.8 + npc.id) * 1.1 * s;
+
+            ctx.save();
+            try {
+              ctx.translate(pr.sx, pr.sy + breatheOffset);
+              ctx.scale(npc.facing * sNpc, sNpc);
+              drawCustomNpcPartsCanvasLayer(ctx, npc, 'back', breatheOffset);
+              drawLayeredHero({
+                ctx,
+                equipped: EMPTY_GEAR,
+                pose: moving ? 'run' : 'idle',
+                walkPhase: npc.walkPhase,
+                elapsed: elapsed + (npc.id % 19) * 0.31,
+                attackProg: 0,
+                activeAttackStep: 0,
+                castTimer: 0,
+                castColor: '',
+                gender,
+                appearance: resolvedApp,
+                npcHairStyle: appRaw.hairStyle,
+                npcFaceStyle: appRaw.faceStyle,
+                beardStyle: appRaw.beardStyle,
+                hatStyle: appRaw.hatStyle,
+                heldItem: appRaw.heldItem,
+                bodyBuild: appRaw.bodyBuild,
+                accessory: appRaw.accessory,
+                accessories: appRaw.accessories,
+                bald: appRaw.bald,
+                skinColor: appRaw.skinColor,
+                accentColor: appRaw.accentColor,
+                isNpc: true,
+                strictCustomAppearance: true,
+              });
+              drawCustomNpcPartsCanvasLayer(ctx, npc, 'front', breatheOffset);
+            } finally {
+              ctx.restore();
+            }
+          } else if (npc.kind === 'gate_guard') {
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.48)';
+            ctx.lineWidth = Math.max(1.4, 2 * s);
+            ctx.beginPath();
+            ctx.ellipse(pr.sx, pr.sy, 28 * s, 9 * s, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.save();
+            ctx.translate(pr.sx, pr.sy);
+            drawGateGuardSprite(ctx, npc, elapsed, s * 1.18);
+            ctx.restore();
+          } else if (npc.kind === 'patrol_soldier') {
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+            ctx.lineWidth = Math.max(1.4, 2 * s);
+            ctx.beginPath();
+            ctx.ellipse(pr.sx, pr.sy, 26 * s, 8.5 * s, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.save();
+            ctx.translate(pr.sx, pr.sy);
+            drawPatrolSoldierSprite(ctx, npc, elapsed, s * 1.14);
+            ctx.restore();
+          } else if (npc.kind === 'farm_gatekeeper') {
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+            ctx.lineWidth = Math.max(1.4, 2 * s);
+            ctx.beginPath();
+            ctx.ellipse(pr.sx, pr.sy, 25 * s, 8.5 * s, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.save();
+            ctx.translate(pr.sx, pr.sy);
+            drawFarmGatekeeperSprite(ctx, npc, elapsed, s * 1.14);
+            ctx.restore();
+          } else if (npc.kind === 'smithy_gatekeeper') {
+            ctx.strokeStyle = 'rgba(251, 146, 60, 0.5)';
+            ctx.lineWidth = Math.max(1.4, 2 * s);
+            ctx.beginPath();
+            ctx.ellipse(pr.sx, pr.sy, 26 * s, 8.8 * s, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.save();
+            ctx.translate(pr.sx, pr.sy);
+            drawSmithyGatekeeperSprite(ctx, npc, elapsed, s * 1.16);
+            ctx.restore();
+          } else if (npc.kind === 'smithy_worker') {
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+            ctx.lineWidth = Math.max(1.4, 2 * s);
+            ctx.beginPath();
+            ctx.ellipse(pr.sx, pr.sy, 23 * s, 8 * s, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.save();
+            ctx.translate(pr.sx, pr.sy);
+            drawSmithyMinerSprite(ctx, npc, elapsed, s * 1.12);
+            ctx.restore();
+          } else {
+            ctx.save();
+            ctx.translate(pr.sx, pr.sy);
+            drawCitadelResidentSprite(ctx, npc, elapsed, s * customScale * 1.12);
+            ctx.restore();
+          }
+
+          if (pr.depth < 720) {
+            let baseOffset = 88;
+            if (appRaw) {
+              const hasTallHeadwear =
+                appRaw.accessory === 'hat' ||
+                appRaw.accessory === 'conical_hat' ||
+                appRaw.accessory === 'crown' ||
+                appRaw.hatStyle === 'merchant_cap' ||
+                appRaw.hatStyle === 'hat' ||
+                appRaw.hatStyle === 'conical_hat' ||
+                appRaw.hatStyle === 'crown' ||
+                Boolean(
+                  appRaw.accessories?.some((a) => a === 'hat' || a === 'conical_hat' || a === 'crown')
+                );
+              const buildTopY =
+                customBuild === 'child'
+                  ? 76
+                  : customBuild === 'elder'
+                    ? 88
+                    : customBuild === 'slim'
+                      ? 98
+                      : 94;
+              baseOffset = (buildTopY + (hasTallHeadwear ? 14 : 0)) * customScale;
+            } else if (npc.kind === 'gate_guard' || npc.kind === 'patrol_soldier') {
+              baseOffset = 104;
+            } else if (npc.kind === 'smithy_gatekeeper') {
+              baseOffset = 98;
+            } else if (npc.archetype === 'child') {
+              baseOffset = 74;
+            }
+            const nameY = pr.sy - baseOffset * s;
+            ctx.font = `700 ${Math.max(10, Math.min(14, 11.5 * s * 0.9))}px "Be Vietnam Pro", system-ui, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.strokeStyle = 'rgba(10, 14, 22, 0.94)';
+            ctx.lineWidth = 3;
+            ctx.strokeText(npc.name, pr.sx, nameY);
+            ctx.fillStyle = appRaw
+              ? (npc.customGender ?? appRaw.gender ?? 'male') === 'female'
+                ? '#fbcfe8'
+                : '#fde68a'
+              : npc.kind === 'gate_guard'
+                ? '#e2e8f0'
+                : npc.kind === 'patrol_soldier'
+                  ? '#93c5fd'
+                  : npc.kind === 'smithy_gatekeeper' || npc.kind === 'smithy_worker'
+                    ? '#fdba74'
+                    : '#fde68a';
+            ctx.fillText(npc.name, pr.sx, nameY);
+
+            if (npc.dialogueShowTimer > 0 && npc.dialogues.length > 0 && pr.depth < 420) {
+              const line = npc.dialogues[npc.dialogueIndex % npc.dialogues.length];
+              drawNpcSpeechBubble(
+                ctx,
+                pr.sx,
+                nameY - 14,
+                line,
+                Math.min(1, npc.dialogueShowTimer * 1.8),
+                Math.max(0.85, Math.min(1.1, s * 0.95))
+              );
+            }
+          }
+        } finally {
+          ctx.restore();
         }
-        ctx.restore();
       },
     });
   }
@@ -2725,15 +3033,38 @@ export function renderFirstPersonScene(
         ctx.fill();
         ctx.restore();
 
+        let hasCustomSprite = false;
+        const groundSrc =
+          orb.equip?.groundImage ??
+          orb.equip?.image ??
+          getDynamicVisualImageSrc(orb.equip?.visual);
+        if (groundSrc) {
+          const dynSprite = getDynamicSprite(
+            groundSrc,
+            shouldRemoveBgForVisual(orb.equip?.visual)
+          );
+          if (dynSprite && dynSprite.width > 0 && dynSprite.height > 0) {
+            const maxBox = 52 * s;
+            const fitScale = Math.min(maxBox / dynSprite.width, maxBox / dynSprite.height);
+            const drawW = dynSprite.width * fitScale;
+            const drawH = dynSprite.height * fitScale;
+            ctx.save();
+            ctx.drawImage(dynSprite.canvas, pr.sx - drawW * 0.5, pr.sy - bob - drawH * 0.5, drawW, drawH);
+            ctx.restore();
+            hasCustomSprite = true;
+          }
+        }
+
         if (pr.depth < 420 && label) {
+          const labelY = pr.sy - bob - (hasCustomSprite ? 34 : 26) * s;
           ctx.save();
           ctx.font = `600 ${Math.max(10, Math.min(14, 12 * s * 0.9))}px "Be Vietnam Pro", sans-serif`;
           ctx.textAlign = 'center';
           ctx.strokeStyle = 'rgba(15, 23, 42, 0.95)';
           ctx.lineWidth = 3;
-          ctx.strokeText(label, pr.sx, pr.sy - bob - 26 * s);
+          ctx.strokeText(label, pr.sx, labelY);
           ctx.fillStyle = rInfo.color;
-          ctx.fillText(label, pr.sx, pr.sy - bob - 26 * s);
+          ctx.fillText(label, pr.sx, labelY);
           ctx.restore();
         }
       },
@@ -2984,19 +3315,35 @@ export function renderFirstPersonScene(
         ctx.save();
         ctx.translate(pr.sx, pr.sy - bob);
         ctx.rotate(monsterTilt);
-        drawSkeleton2D({
-          ctx,
-          tier: m.tier,
-          facing: m.facing,
-          walkPhase: m.walkPhase,
-          elapsed,
-          aiState: m.aiState,
-          attackAnimTimer: m.attackAnimTimer,
-          hitFlash: m.hitFlash,
-          frozen,
-          boneAuraActive: Boolean(state.boneAuraActive),
-          scale: m.scale * s * 1.18,
-        });
+        const drewDynamic = m.visual
+          ? drawDynamicMonster2D(
+              ctx,
+              m.visual,
+              m.name,
+              0,
+              0,
+              m.facing,
+              m.scale * s * 1.15,
+              elapsed,
+              m.walkPhase,
+              m.hitFlash
+            )
+          : false;
+        if (!drewDynamic) {
+          drawSkeleton2D({
+            ctx,
+            tier: m.tier,
+            facing: m.facing,
+            walkPhase: m.walkPhase,
+            elapsed,
+            aiState: m.aiState,
+            attackAnimTimer: m.attackAnimTimer,
+            hitFlash: m.hitFlash,
+            frozen,
+            boneAuraActive: Boolean(state.boneAuraActive),
+            scale: m.scale * s * 1.18,
+          });
+        }
         ctx.restore();
 
         // Frost shell & ice crystal coat in first-person

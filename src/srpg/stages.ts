@@ -1,9 +1,9 @@
 import type { HeroSave, StageDefinition, TerrainType } from './types.ts';
 
-export const KNIGHT_PORTRAIT = '/sprites/kiet.png';
-export const LANCER_PORTRAIT = '/sprites/lananh.png';
-export const CAVALRY_PORTRAIT = '/sprites/minhkhai.png';
-export const MAGE_PORTRAIT = '/sprites/vannhi.png';
+export const KNIGHT_PORTRAIT: string | null = null;
+export const LANCER_PORTRAIT: string | null = null;
+export const CAVALRY_PORTRAIT: string | null = null;
+export const MAGE_PORTRAIT: string | null = null;
 export const ENEMY_RAIDER_SPRITE = '/sprites/enemy_raider.png';
 export const BOSS_DRAGON_SPRITE = '/sprites/boss_dragonlord.png';
 

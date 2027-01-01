@@ -1,3 +1,5 @@
+import type { CustomNpcPart, NpcAppearance } from '../components/NpcAvatarSvg.tsx';
+
 export type GamePhase = 'title' | 'playing';
 export type CharacterGender = 'male' | 'female';
 
@@ -39,20 +41,75 @@ export type NpcAccessoryId =
   | 'backpack'
   | 'staff';
 
+export type NpcHairStyleId = HairStyleId | 'side_balding';
+export type NpcFaceStyleId = FaceStyleId | 'wrinkles';
+export type NpcBeardStyleId = 'none' | 'mustache' | 'goatee' | 'full' | 'long_elder';
+export type NpcHatStyleId =
+  | 'none'
+  | 'merchant_cap'
+  | 'hat'
+  | 'conical_hat'
+  | 'crown'
+  | 'headband'
+  | 'ribbon';
+export type NpcHeldItemId =
+  | 'none'
+  | 'lantern'
+  | 'staff'
+  | 'cane'
+  | 'book'
+  | 'scroll'
+  | 'hoe'
+  | 'hammer'
+  | 'sword';
+
+export interface DynamicVisualSpec {
+  imageBase64?: string;
+  spriteUrl?: string;
+  removeBg?: boolean;
+  color?: string;
+  secondaryColor?: string;
+  glowColor?: string;
+  shape?: string;
+  style?: string;
+  pattern?: string;
+  size?: number;
+  scale?: number;
+  accessories?: string[];
+  rawId?: string;
+}
+
+export interface DynamicTileSpec {
+  c: number;
+  r: number;
+  w?: number;
+  h?: number;
+  kind?: string;
+  visual?: DynamicVisualSpec;
+}
+
 export interface NpcCustomAppearance {
   gender?: CharacterGender;
-  hairStyle?: HairStyleId;
+  genderAge?: string;
+  hairStyle?: NpcHairStyleId;
   hairColor?: string;
   bald?: boolean;
-  faceStyle?: FaceStyleId;
+  beardStyle?: NpcBeardStyleId;
+  faceStyle?: NpcFaceStyleId;
   outfitStyle?: OutfitStyleId;
   outfitColor?: string;
   accentColor?: string;
   skinColor?: string;
   bodyBuild?: NpcBodyBuildId;
+  hatStyle?: NpcHatStyleId;
+  heldItem?: NpcHeldItemId;
   accessory?: NpcAccessoryId;
   accessories?: NpcAccessoryId[];
   scale?: number;
+  heightPercent?: number;
+  visual?: DynamicVisualSpec;
+  imageBase64?: string;
+  spriteUrl?: string;
 }
 
 export const DEFAULT_APPEARANCE_MALE: CharacterAppearance = {
@@ -107,12 +164,73 @@ export type KeywordVfxDelivery =
   | 'strike'
   | 'heal_nova';
 
+export type SubSkillBehaviorType =
+  | 'homing_projectiles'
+  | 'flight_dash'
+  | 'aoe_summon'
+  | 'buff';
+
+export type SubSkillHotkey = 'Z' | 'X' | 'V';
+
+export interface SubSkillUnlockCondition {
+  skillLevel?: number;
+  casts?: number;
+  label?: string;
+}
+
+export interface SubSkillDef {
+  id: string;
+  name: string;
+  unlockCondition: SubSkillUnlockCondition;
+  behaviorType: SubSkillBehaviorType;
+  cooldown: number;
+  mpCost: number;
+  damageMultiplier: number;
+  vfxDescription: string;
+}
+
+export interface ActivePlayerBuff {
+  id: string;
+  skillId: SkillId;
+  name: string;
+  life: number;
+  maxLife: number;
+  atkPct: number;
+  atkSpdPct: number;
+  spdPct: number;
+  lifestealPct: number;
+  color: string;
+  glow: string;
+}
+
+export interface SubSkillHudEntry {
+  subSkill: SubSkillDef;
+  parentSkillId: SkillId;
+  parentSkillName: string;
+  unlocked: boolean;
+  unlockReason: string;
+  cooldownLeft: number;
+  maxCooldown: number;
+  boundHotkey: SubSkillHotkey | null;
+  autoCombo: boolean;
+}
+
 export interface KeywordVfxProfile {
   tags: KeywordVfxTag[];
   delivery: KeywordVfxDelivery;
   primaryColor: string;
   secondaryColor: string;
   glowColor: string;
+  colors?: string[];
+  projectileCount?: number;
+  durationSec?: number;
+  summonKind?: 'clone' | 'spirit';
+  buffStats?: {
+    atkPct: number;
+    atkSpdPct: number;
+    spdPct: number;
+    lifestealPct: number;
+  };
   appliesSlow: boolean;
   appliesPoison: boolean;
   appliesKnockback: boolean;
@@ -148,6 +266,7 @@ export interface SkillTemplate {
   mpCost: number;
   baseDamage: number;
   range: number;
+  subSkills?: SubSkillDef[];
   icon:
     | 'wave'
     | 'burst'
@@ -305,6 +424,7 @@ export interface MonsterState {
   isCustomPlaced?: boolean;
   customCellKey?: string;
   drops?: MonsterDropEntry[];
+  visual?: DynamicVisualSpec;
   // Sub-boss & Boss skill timers
   healCycleTimer: number;
   spinSwordTimer: number;
@@ -352,6 +472,8 @@ export interface PlayerClone {
   tilt: number;
   squashX: number;
   squashY: number;
+  isTemporary?: boolean;
+  customTint?: string;
 }
 
 export interface SummonedMinion {
@@ -381,6 +503,7 @@ export interface SummonedMinion {
   tint: string;
   soulCost: number;
   skills: string[];
+  isTemporary?: boolean;
   healTimer?: number;
   specialTimer?: number;
   auraTimer?: number;
@@ -495,6 +618,11 @@ export interface Projectile {
     | 'angel_wave'
     | 'keyword_vfx';
   vfxProfile?: KeywordVfxProfile;
+  explodeRadius?: number;
+  explodeDamage?: number;
+  weaveAmp?: number;
+  weaveFreq?: number;
+  weavePhase?: number;
   hitIds: Set<number>;
   trail: { x: number; y: number }[];
 }
@@ -594,6 +722,10 @@ export interface WorldNpc {
   // Custom Map Maker layered character appearance
   customGender?: CharacterGender;
   customAppearance?: NpcCustomAppearance;
+  npcId?: string;
+  shopId?: string;
+  svgAppearance?: NpcAppearance;
+  customParts?: CustomNpcPart[];
 }
 
 export interface GroundDecal {
@@ -706,6 +838,8 @@ export interface EquipmentItem {
   accentColor: string;
   catalogItemId?: string;
   image?: string;
+  groundImage?: string;
+  visual?: DynamicVisualSpec;
   description?: string;
   dropVfx?: string;
   itemType?: string;
@@ -755,7 +889,12 @@ export interface EditorPlacedItem {
   targetY?: number;
   drops?: MonsterDropEntry[];
   dialogues?: string[];
+  npcId?: string;
+  shopId?: string;
   npcAppearance?: NpcCustomAppearance;
+  svgAppearance?: NpcAppearance;
+  customParts?: CustomNpcPart[];
+  visual?: DynamicVisualSpec;
 }
 
 export interface EditorMapJson {
@@ -767,6 +906,8 @@ export interface EditorMapJson {
   h: number;
   name?: string;
   spawn?: { c: number; r: number };
+  tiles?: DynamicTileSpec[];
+  npcCustomParts?: CustomNpcPart[];
   items: EditorPlacedItem[];
 }
 
@@ -837,7 +978,15 @@ export interface HudSnapshot {
   angelWingsCooldownLeft?: number;
   angelWingsMaxCooldown?: number;
   profession: CharacterProfession;
-  farmGateNotice?: { id: number; npcName: string; message: string } | null;
+  farmGateNotice?: {
+    id: number;
+    npcName: string;
+    message: string;
+    npcId?: string;
+    npcAppearance?: NpcAppearance;
+    npcCustomParts?: CustomNpcPart[];
+    isPortalNotice?: boolean;
+  } | null;
   editorActive?: boolean;
   editorMode?: EditorMode;
   editorItemCount?: number;
@@ -845,6 +994,12 @@ export interface HudSnapshot {
   playerTileX?: number;
   playerTileY?: number;
   activeCellSize?: number;
+  skillCastCounts?: Record<string, number>;
+  subSkillBindings?: Partial<Record<SubSkillHotkey, string>>;
+  subSkillAutoCombo?: Record<string, boolean>;
+  subSkills?: SubSkillHudEntry[];
+  activeBuffs?: ActivePlayerBuff[];
+  isFlying?: boolean;
 }
 
 export interface TeleportMapData {
@@ -864,7 +1019,7 @@ export interface TeleportMapData {
   markers: {
     x: number;
     y: number;
-    kind: 'sub_boss' | 'boss' | 'statue' | 'forge';
+    kind: 'sub_boss' | 'boss' | 'statue' | 'forge' | 'portal';
     label: string;
   }[];
 }

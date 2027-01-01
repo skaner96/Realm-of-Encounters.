@@ -49,6 +49,10 @@ import {
   RecipeBookIcon,
   RecipeOrItemIcon,
 } from './BlacksmithIcons.tsx';
+import { NpcAvatarSvg, STARTER_NPCS } from './NpcAvatarSvg.tsx';
+
+const GARAN_BLACKSMITH_NPC =
+  STARTER_NPCS.find((n) => n.id === 'npc_tho_ren') ?? STARTER_NPCS[0];
 
 interface SelectableEquipRef {
   uid: string;
@@ -587,10 +591,35 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = ({
           </div>
         </div>
 
-        {/* ==================== HUB STATE: Clear Background + 3 Menu Options ==================== */}
+        {/* ==================== HUB STATE: Forge Master Garan + 3 Menu Options ==================== */}
         {activeTab === null && (
-          <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-end sm:justify-center sm:items-end p-4 sm:p-8">
-            <div className="w-full sm:w-[270px] flex flex-col gap-2.5">
+          <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-end sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-6 p-4 sm:p-8 overflow-y-auto">
+            <div className="w-full sm:max-w-[340px] rounded-2xl border border-[#b48a4a]/65 bg-[#120b07]/90 p-3 sm:p-4 shadow-[0_14px_36px_rgba(0,0,0,0.68)] backdrop-blur-sm">
+              <div className="flex items-center gap-3.5">
+                <div className="w-20 sm:w-24 aspect-[100/128] shrink-0 rounded-xl border border-amber-400/35 bg-[#0b0e14]/95 p-1 flex items-center justify-center overflow-hidden shadow-inner">
+                  <NpcAvatarSvg
+                    appearance={GARAN_BLACKSMITH_NPC.appearance}
+                    customParts={GARAN_BLACKSMITH_NPC.customParts}
+                    npcName={GARAN_BLACKSMITH_NPC.name}
+                    dialogue={GARAN_BLACKSMITH_NPC.dialogue}
+                    className="w-full h-full"
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-sm sm:text-base font-bold text-[#fde68a] leading-tight">
+                    {GARAN_BLACKSMITH_NPC.name}
+                  </div>
+                  <div className="text-[11px] font-medium text-[#c89b52]">
+                    Chủ Lò Rèn Tòa Thành
+                  </div>
+                  <p className="text-xs text-[#e7d6ba] leading-relaxed">
+                    “{GARAN_BLACKSMITH_NPC.dialogue}”
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="w-full sm:w-[270px] flex flex-col gap-2.5 shrink-0">
               {FORGE_MENU_ITEMS.map((item) => (
                 <button
                   key={item.id}

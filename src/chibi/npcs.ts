@@ -1,7 +1,128 @@
 import { GRAVEYARD_GATE_Y } from './citadelRenderer.ts';
 import { FARM_GATE_CITADEL_X, FARM_GATE_CITADEL_Y } from './farmRenderer.ts';
+import { drawLayeredHero } from './gear.ts';
 import { SMITHY_GATE_CITADEL_X, SMITHY_GATE_CITADEL_Y } from './smithyRenderer.ts';
-import type { WorldNpc, NpcArchetype } from './types.ts';
+import {
+  DEFAULT_APPEARANCE_FEMALE,
+  DEFAULT_APPEARANCE_MALE,
+  type CharacterAppearance,
+  type CharacterGender,
+  type EquipSlotKey,
+  type EquipmentItem,
+  type NpcAccessoryId,
+  type NpcArchetype,
+  type NpcBeardStyleId,
+  type NpcBodyBuildId,
+  type NpcFaceStyleId,
+  type NpcHairStyleId,
+  type NpcHatStyleId,
+  type NpcHeldItemId,
+  type OutfitStyleId,
+  type WorldNpc,
+} from './types.ts';
+
+const EMPTY_NPC_GEAR: Record<EquipSlotKey, EquipmentItem | null> = {
+  leftHand: null,
+  rightHand: null,
+  armor: null,
+  helmet: null,
+  cape: null,
+  ring: null,
+};
+
+interface ChibiNpcVisualProfile {
+  gender: CharacterGender;
+  hairStyle: NpcHairStyleId;
+  hairColor: string;
+  faceStyle: NpcFaceStyleId;
+  outfitStyle: OutfitStyleId;
+  outfitColor: string;
+  accentColor?: string;
+  skinColor?: string;
+  bodyBuild: NpcBodyBuildId;
+  beardStyle?: NpcBeardStyleId;
+  hatStyle?: NpcHatStyleId;
+  heldItem?: NpcHeldItemId;
+  accessories?: NpcAccessoryId[];
+  armorEquip?: EquipmentItem | null;
+  helmetEquip?: EquipmentItem | null;
+  capeEquip?: EquipmentItem | null;
+  weaponEquip?: EquipmentItem | null;
+  shieldEquip?: EquipmentItem | null;
+}
+
+function renderChibiNpc(
+  ctx: CanvasRenderingContext2D,
+  npc: WorldNpc,
+  profile: ChibiNpcVisualProfile,
+  elapsed: number,
+  scale: number
+) {
+  const baseApp =
+    profile.gender === 'female' ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE;
+  const resolvedApp: CharacterAppearance = {
+    hairStyle:
+      profile.hairStyle === 'classic' ||
+      profile.hairStyle === 'spiky' ||
+      profile.hairStyle === 'ponytail' ||
+      profile.hairStyle === 'long' ||
+      profile.hairStyle === 'bun'
+        ? profile.hairStyle
+        : baseApp.hairStyle,
+    hairColor: profile.hairColor,
+    faceStyle:
+      profile.faceStyle === 'calm' ||
+      profile.faceStyle === 'sharp' ||
+      profile.faceStyle === 'mystic' ||
+      profile.faceStyle === 'fierce'
+        ? profile.faceStyle
+        : baseApp.faceStyle,
+    outfitStyle: profile.outfitStyle,
+    outfitColor: profile.outfitColor,
+  };
+  const equipped: Record<EquipSlotKey, EquipmentItem | null> = {
+    ...EMPTY_NPC_GEAR,
+    armor: profile.armorEquip ?? null,
+    helmet: profile.helmetEquip ?? null,
+    cape: profile.capeEquip ?? null,
+    rightHand: profile.weaponEquip ?? null,
+    leftHand: profile.shieldEquip ?? null,
+  };
+
+  const moving = Math.hypot(npc.vx, npc.vy) > 6;
+  const isAttacking = npc.attackAnimTimer > 0;
+  const attackProg = isAttacking ? Math.max(0, Math.min(1, 1 - npc.attackAnimTimer / 0.28)) : 0;
+  const breatheOffset = Math.sin(elapsed * 2.8 + npc.id) * 1.05;
+  const s = scale * 0.85;
+
+  ctx.save();
+  ctx.translate(0, breatheOffset);
+  ctx.scale(npc.facing * s, s);
+  drawLayeredHero({
+    ctx,
+    equipped,
+    pose: isAttacking ? 'strike' : moving ? 'run' : 'idle',
+    walkPhase: npc.walkPhase,
+    elapsed: elapsed + (npc.id % 19) * 0.31,
+    attackProg,
+    activeAttackStep: 0,
+    castTimer: 0,
+    castColor: '',
+    gender: profile.gender,
+    appearance: resolvedApp,
+    npcHairStyle: profile.hairStyle,
+    npcFaceStyle: profile.faceStyle,
+    beardStyle: profile.beardStyle,
+    hatStyle: profile.hatStyle,
+    heldItem: profile.heldItem,
+    bodyBuild: profile.bodyBuild,
+    accessories: profile.accessories,
+    skinColor: profile.skinColor,
+    accentColor: profile.accentColor,
+    isNpc: true,
+  });
+  ctx.restore();
+}
 
 export function createGateGuardNpcs(): WorldNpc[] {
   const posts: { id: number; name: string; x: number; y: number; lines: string[] }[] = [
@@ -754,8 +875,29 @@ export function getInterNpcDialogue(
   return genericPairs[pick];
 }
 
+function makeNpcGearItem(
+  uid: string,
+  slot: EquipSlotKey,
+  visualId: string,
+  primaryColor: string,
+  accentColor: string,
+  icon: EquipmentItem['icon'] = 'armor'
+): EquipmentItem {
+  return {
+    uid,
+    slot,
+    name: uid,
+    rarity: 'common',
+    statLabel: '',
+    icon,
+    visualId,
+    primaryColor,
+    accentColor,
+  };
+}
+
 /**
- * Draws the immortal Iron-Armored Gate Guard in local chibi coordinates.
+ * Draws the immortal Iron-Armored Gate Guard using the unified Anime Chibi 2D rig.
  */
 export function drawGateGuardSprite(
   ctx: CanvasRenderingContext2D,
@@ -763,157 +905,36 @@ export function drawGateGuardSprite(
   elapsed: number,
   scale = 1
 ) {
-  const breathe = Math.sin(elapsed * 2.8 + npc.id) * 1.1;
-  const swingProg = npc.attackAnimTimer > 0 ? 1 - npc.attackAnimTimer / 0.28 : 0;
-  const swordRot =
-    npc.attackAnimTimer > 0
-      ? -1.45 + Math.sin(Math.min(1, swingProg * 1.25) * Math.PI * 0.65) * 2.35
-      : -0.25 + Math.sin(elapsed * 2.4 + npc.id) * 0.04;
-
-  ctx.save();
-  ctx.scale(npc.facing * scale, scale);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  const outline = '#0f172a';
-
-  // Dark crimson guard cape behind armor
-  ctx.fillStyle = '#7f1d1d';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.7;
-  ctx.beginPath();
-  ctx.moveTo(-7, -48 + breathe);
-  ctx.lineTo(-18, -12);
-  ctx.lineTo(-6, -9);
-  ctx.lineTo(4, -46 + breathe);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Armored iron greaves & boots
-  for (const lx of [-5.5, 5.5]) {
-    ctx.fillStyle = '#475569';
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.roundRect(lx - 3.6, -19, 7.2, 16, 2.5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.roundRect(lx - 4.2, -6, 9, 6, 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Steel Plate Cuirass (Chest Armor)
-  ctx.fillStyle = '#64748b';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(-12, -50 + breathe, 24, 30, 5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Plate highlight ridge
-  ctx.fillStyle = '#cbd5e1';
-  ctx.beginPath();
-  ctx.roundRect(-8.5, -47 + breathe, 17, 7, 3);
-  ctx.fill();
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillRect(-10, -28 + breathe, 20, 4.5);
-
-  // Left arm + Heavy Iron Kite Shield
-  ctx.save();
-  ctx.translate(-12, -37 + breathe);
-  ctx.fillStyle = '#475569';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.7;
-  ctx.beginPath();
-  ctx.moveTo(-8, -10);
-  ctx.lineTo(7, -10);
-  ctx.lineTo(7, 5);
-  ctx.lineTo(-0.5, 13);
-  ctx.lineTo(-8, 5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = 1.3;
-  ctx.strokeRect(-5, -7, 9, 10);
-  ctx.restore();
-
-  // Right arm + Broad Steel Knight Sword
-  ctx.save();
-  ctx.translate(11, -43 + breathe);
-  ctx.rotate(swordRot);
-  ctx.fillStyle = '#94a3b8';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#64748b';
-  ctx.beginPath();
-  ctx.roundRect(-3, 2, 6, 13, 2.5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.translate(0, 13);
-  ctx.rotate(0.45);
-  ctx.fillStyle = '#e2e8f0';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(-3.4, -4);
-  ctx.lineTo(-2.8, -36);
-  ctx.lineTo(0, -44);
-  ctx.lineTo(2.8, -36);
-  ctx.lineTo(3.4, -4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#f59e0b';
-  ctx.beginPath();
-  ctx.roundRect(-7.5, -6, 15, 4, 1.5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // Full Knight Iron Helmet + Visor Slit + Red Plume
-  ctx.save();
-  ctx.translate(0, -63 + breathe);
-  ctx.fillStyle = '#dc2626';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(-2, -14);
-  ctx.quadraticCurveTo(-14, -22, -17, -9);
-  ctx.quadraticCurveTo(-8, -11, -2, -9);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.beginPath();
-  ctx.roundRect(-12, -13, 24, 24, 8);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#e2e8f0';
-  ctx.beginPath();
-  ctx.roundRect(-9, -11, 18, 6, 4);
-  ctx.fill();
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(-7, -2, 16, 4.5);
-  ctx.fillRect(0, -2, 3.5, 9);
-  ctx.fillStyle = '#bae6fd';
-  ctx.fillRect(2, -1, 4.5, 2.2);
-  ctx.restore();
-
-  ctx.restore();
+  renderChibiNpc(
+    ctx,
+    npc,
+    {
+      gender: 'male',
+      hairStyle: 'classic',
+      hairColor: '#27272a',
+      faceStyle: 'resolute',
+      outfitStyle: 'noble',
+      outfitColor: '#475569',
+      accentColor: '#dc2626',
+      skinColor: '#f3cfb6',
+      bodyBuild: 'athletic',
+      beardStyle: 'none',
+      heldItem: 'sword',
+      accessories: ['cape'],
+      armorEquip: makeNpcGearItem('npc_guard_armor', 'armor', 'iron_plate', '#475569', '#dc2626', 'armor'),
+      helmetEquip: makeNpcGearItem('npc_guard_helm', 'helmet', 'guard_helmet', '#64748b', '#dc2626', 'helmet'),
+      capeEquip: makeNpcGearItem('npc_guard_cape', 'cape', 'crimson_cape', '#991b1b', '#f59e0b', 'cape'),
+      weaponEquip: makeNpcGearItem('npc_guard_sword', 'rightHand', 'bone_blade', '#cbd5e1', '#dc2626', 'sword'),
+      shieldEquip: makeNpcGearItem('npc_guard_shield', 'leftHand', 'bone_shield', '#475569', '#dc2626', 'shield'),
+    },
+    elapsed,
+    scale * 1.06
+  );
 }
 
 /**
- * Draws a Patrol Soldier in steel armor with a long halberd/spear and colored crest plume.
+ * Draws a Patrol Soldier in steel armor with sector-colored accents using the unified Anime Chibi 2D rig.
+ * Soldiers wield either an authentic steel spear (Bắc, Tây, Trung Tâm) or sword & shield (Nam, Đông).
  */
 export function drawPatrolSoldierSprite(
   ctx: CanvasRenderingContext2D,
@@ -921,165 +942,44 @@ export function drawPatrolSoldierSprite(
   elapsed: number,
   scale = 1
 ) {
-  const moving = Math.hypot(npc.vx, npc.vy) > 6;
-  const stride = moving ? Math.sin(npc.walkPhase) : 0;
-  const breathe = Math.sin(elapsed * 2.7 + npc.id) * 0.9;
-  const bob = moving ? Math.abs(Math.sin(npc.walkPhase)) * -3.2 : 0;
+  const accent = npc.accentColor || '#ef4444';
+  const primary = npc.primaryColor || '#475569';
+  const isSpearman = npc.id % 2 === 1;
 
-  ctx.save();
-  ctx.translate(0, bob * scale);
-  ctx.scale(npc.facing * scale, scale);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  const outline = '#0f172a';
-
-  // Armored legs with marching stride
-  for (const [lx, off] of [
-    [-5, -stride * 5],
-    [5, stride * 5],
-  ] as const) {
-    ctx.fillStyle = '#475569';
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.roundRect(lx + off - 3.2, -18, 6.4, 15, 2.2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.roundRect(lx + off - 3.8, -6, 7.8, 6, 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Steel Cuirass with Brass Studs
-  ctx.fillStyle = npc.primaryColor;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(-11, -48 + breathe, 22, 28, 4.5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Chest Plate Highlight & Brass Belt
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillRect(-8, -44 + breathe, 16, 6);
-  ctx.fillStyle = '#d97706';
-  ctx.fillRect(-10, -25 + breathe, 20, 4);
-
-  // Left Arm (holding small buckler or swinging)
-  ctx.save();
-  ctx.translate(-10, -42 + breathe);
-  ctx.rotate(stride * 0.35);
-  ctx.fillStyle = '#64748b';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(-3, 0, 6, 14, 2.5);
-  ctx.fill();
-  ctx.stroke();
-  // Small round iron buckler
-  ctx.fillStyle = '#334155';
-  ctx.beginPath();
-  ctx.arc(0, 10, 6.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-  ctx.restore();
-
-  // Right Arm + Tall Gleaming Halberd / Spear held upright
-  ctx.save();
-  ctx.translate(9, -43 + breathe);
-  ctx.rotate(-stride * 0.25);
-  // Arm & gauntlet
-  ctx.fillStyle = '#64748b';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(-2.8, 0, 5.6, 14, 2.5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Long wooden spear shaft extending up and down
-  ctx.strokeStyle = '#78350f';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(0, 18);
-  ctx.lineTo(0, -56);
-  ctx.stroke();
-
-  // Halberd Axe & Spear Tip on top
-  ctx.translate(0, -56);
-  // Shiny spearhead
-  ctx.fillStyle = '#e2e8f0';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(0, -18);
-  ctx.lineTo(4.5, -4);
-  ctx.lineTo(0, 0);
-  ctx.lineTo(-4.5, -4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Halberd crescent blade facing forward
-  ctx.beginPath();
-  ctx.moveTo(1, -6);
-  ctx.quadraticCurveTo(11, -12, 12, 2);
-  ctx.quadraticCurveTo(8, 0, 1, 1);
-  ctx.closePath();
-  ctx.fillStyle = '#cbd5e1';
-  ctx.fill();
-  ctx.stroke();
-
-  // Small plume ribbon fluttering on the spearhead
-  ctx.fillStyle = npc.accentColor;
-  ctx.beginPath();
-  ctx.moveTo(-1, -3);
-  ctx.quadraticCurveTo(-9, -1 + Math.sin(elapsed * 4) * 2, -13, -7);
-  ctx.quadraticCurveTo(-7, -4, -1, 1);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // Patrol Helmet + Sector Feather Plume
-  ctx.save();
-  ctx.translate(0, -60 + breathe);
-
-  // Crest Plume colored by sector accent
-  ctx.fillStyle = npc.accentColor;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(-1, -12);
-  ctx.quadraticCurveTo(-12, -22, -15, -9);
-  ctx.quadraticCurveTo(-7, -10, -1, -8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Steel Helmet Dome
-  ctx.fillStyle = '#94a3b8';
-  ctx.beginPath();
-  ctx.roundRect(-11, -12, 22, 22, 6.5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Visor Slit
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(-7, -1, 15, 4);
-  // Alert Soldier Eyes
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(1, 0, 4, 2);
-  ctx.restore();
-
-  ctx.restore();
+  renderChibiNpc(
+    ctx,
+    npc,
+    {
+      gender: 'male',
+      hairStyle: npc.id % 2 === 0 ? 'spiky' : 'classic',
+      hairColor: npc.id === 955 ? '#1e293b' : '#3b2b20',
+      faceStyle: 'resolute',
+      outfitStyle: 'ronin',
+      outfitColor: primary,
+      accentColor: accent,
+      skinColor: '#f5d2bc',
+      bodyBuild: 'athletic',
+      beardStyle: npc.id === 952 ? 'mustache' : 'none',
+      heldItem: isSpearman ? 'none' : 'sword',
+      accessories: ['cape'],
+      armorEquip: makeNpcGearItem(`npc_patrol_armor_${npc.id}`, 'armor', 'iron_plate', primary, accent, 'armor'),
+      helmetEquip: makeNpcGearItem(`npc_patrol_helm_${npc.id}`, 'helmet', 'guard_helmet', '#64748b', accent, 'helmet'),
+      capeEquip: makeNpcGearItem(`npc_patrol_cape_${npc.id}`, 'cape', 'shadow_cape', accent, '#f8fafc', 'cape'),
+      weaponEquip: isSpearman
+        ? makeNpcGearItem(`npc_patrol_spear_${npc.id}`, 'rightHand', 'bone_spear', '#475569', accent, 'spear')
+        : makeNpcGearItem(`npc_patrol_sword_${npc.id}`, 'rightHand', 'bone_blade', '#94a3b8', accent, 'sword'),
+      shieldEquip: isSpearman
+        ? null
+        : makeNpcGearItem(`npc_patrol_shield_${npc.id}`, 'leftHand', 'bone_shield', '#334155', accent, 'shield'),
+    },
+    elapsed,
+    scale * 1.05
+  );
 }
 
 /**
- * Draws a Citadel Resident NPC with visual distinctions matching their archetype.
+ * Draws a Citadel Resident NPC using the unified Anime Chibi 2D rig, matching their
+ * exact Vietnamese name, age, gender, attire, and props.
  */
 export function drawCitadelResidentSprite(
   ctx: CanvasRenderingContext2D,
@@ -1087,281 +987,147 @@ export function drawCitadelResidentSprite(
   elapsed: number,
   scale = 1
 ) {
-  const isChild = npc.archetype === 'child';
-  const isElder = npc.archetype === 'elder';
-  const isFat = npc.archetype === 'fat';
-  const isThin = npc.archetype === 'thin';
-  const isWoman = npc.archetype === 'woman';
-  const isMan = npc.archetype === 'man';
-
+  const n = npc.name || '';
   const baseScale = (npc.scale ?? 1.0) * scale;
-  const moving = Math.hypot(npc.vx, npc.vy) > 6;
-  const stride = moving ? Math.sin(npc.walkPhase) : 0;
-  const breathe = Math.sin(elapsed * 2.6 + npc.id) * 0.9;
-  const bob = moving ? Math.abs(Math.sin(npc.walkPhase)) * (isChild ? -4.5 : -3.2) : 0;
 
-  ctx.save();
-  ctx.translate(0, bob * baseScale);
-  ctx.scale(npc.facing * baseScale, baseScale);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  const outline = '#1e1b18';
-
-  // Legs & boots
-  const legW = isFat ? 6.8 : isThin ? 4.8 : 5.6;
-  const legSpacing = isFat ? 6.2 : 4.5;
-  for (const [lx, off] of [
-    [-legSpacing, -stride * 5],
-    [legSpacing, stride * 5],
-  ] as const) {
-    ctx.fillStyle = isElder ? '#44403c' : '#292524';
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(lx + off - legW * 0.5, -16, legW, 14, 2.2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Tunic / robe torso customized by archetype
-  ctx.fillStyle = npc.primaryColor;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.7;
-
-  if (isFat) {
-    // Rounder chubby belly
-    ctx.beginPath();
-    ctx.roundRect(-14, -46 + breathe, 28, 32, 10);
-    ctx.fill();
-    ctx.stroke();
-    // Chef apron / wide belt
-    ctx.fillStyle = npc.accentColor;
-    ctx.fillRect(-12, -26 + breathe, 24, 6);
-    ctx.strokeRect(-12, -26 + breathe, 24, 6);
-    // Apron front panel
-    ctx.fillStyle = '#fef3c7';
-    ctx.fillRect(-8, -42 + breathe, 16, 24);
-  } else if (isThin) {
-    // Tall slender torso
-    ctx.beginPath();
-    ctx.roundRect(-7.5, -48 + breathe, 15, 33, 4);
-    ctx.fill();
-    ctx.stroke();
-    // Scholar sash
-    ctx.fillStyle = npc.accentColor;
-    ctx.fillRect(-8, -28 + breathe, 16, 4);
-  } else if (isChild) {
-    // Shorter cute tunic
-    ctx.beginPath();
-    ctx.roundRect(-8, -38 + breathe, 16, 24, 5);
-    ctx.fill();
-    ctx.stroke();
-    // Bright sash
-    ctx.fillStyle = npc.accentColor;
-    ctx.fillRect(-8, -24 + breathe, 16, 3.5);
-  } else if (isWoman) {
-    // Tunic with flared skirt / dress
-    ctx.beginPath();
-    ctx.moveTo(-8, -44 + breathe);
-    ctx.lineTo(8, -44 + breathe);
-    ctx.lineTo(13, -14);
-    ctx.lineTo(-13, -14);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Gentle pastel apron sash
-    ctx.fillStyle = npc.accentColor;
-    ctx.fillRect(-9, -28 + breathe, 18, 4);
+  let profile: ChibiNpcVisualProfile;
+  if (n.includes('Bà Lão Tâm') || (npc.archetype === 'elder' && npc.id % 2 === 1)) {
+    profile = {
+      gender: 'female',
+      hairStyle: 'bun',
+      hairColor: '#e2e8f0',
+      faceStyle: 'wrinkles',
+      outfitStyle: 'wanderer',
+      outfitColor: npc.primaryColor || '#7f1d1d',
+      accentColor: npc.accentColor || '#fca5a5',
+      skinColor: '#f2dfd0',
+      bodyBuild: 'elder',
+      beardStyle: 'none',
+      heldItem: 'cane',
+      accessories: ['scarf'],
+    };
+  } else if (n.includes('Cụ Trương') || npc.archetype === 'elder') {
+    profile = {
+      gender: 'male',
+      hairStyle: 'side_balding',
+      hairColor: '#e5e7eb',
+      faceStyle: 'wrinkles',
+      outfitStyle: 'noble',
+      outfitColor: npc.primaryColor || '#334155',
+      accentColor: npc.accentColor || '#e2e8f0',
+      skinColor: '#edd7c4',
+      bodyBuild: 'elder',
+      beardStyle: 'long_elder',
+      heldItem: 'cane',
+      accessories: ['glasses'],
+    };
+  } else if (n.includes('Bé Bo')) {
+    profile = {
+      gender: 'male',
+      hairStyle: 'spiky',
+      hairColor: '#4a2e1b',
+      faceStyle: 'calm',
+      outfitStyle: 'novice',
+      outfitColor: npc.primaryColor || '#0284c7',
+      accentColor: npc.accentColor || '#fef08a',
+      skinColor: '#fde4d2',
+      bodyBuild: 'child',
+      hatStyle: 'headband',
+      accessories: ['headband'],
+    };
+  } else if (n.includes('Bé An') || npc.archetype === 'child') {
+    profile = {
+      gender: 'female',
+      hairStyle: 'ponytail',
+      hairColor: '#5c3317',
+      faceStyle: 'calm',
+      outfitStyle: 'novice',
+      outfitColor: npc.primaryColor || '#f59e0b',
+      accentColor: npc.accentColor || '#fed7aa',
+      skinColor: '#fde4d2',
+      bodyBuild: 'child',
+      hatStyle: 'ribbon',
+      accessories: ['ribbon'],
+    };
+  } else if (n.includes('Bác Sơn Mộc')) {
+    profile = {
+      gender: 'male',
+      hairStyle: 'classic',
+      hairColor: '#292524',
+      faceStyle: 'resolute',
+      outfitStyle: 'hunter',
+      outfitColor: npc.primaryColor || '#78350f',
+      accentColor: npc.accentColor || '#fde68a',
+      skinColor: '#dfa980',
+      bodyBuild: 'athletic',
+      beardStyle: 'mustache',
+      heldItem: 'hammer',
+      accessories: ['apron', 'headband'],
+    };
+  } else if (n.includes('Chị Mai Hoa') || npc.archetype === 'woman') {
+    profile = {
+      gender: 'female',
+      hairStyle: 'long',
+      hairColor: '#3b1d0c',
+      faceStyle: 'calm',
+      outfitStyle: 'noble',
+      outfitColor: npc.primaryColor || '#db2777',
+      accentColor: npc.accentColor || '#fbcfe8',
+      skinColor: '#fce4d6',
+      bodyBuild: 'slim',
+      hatStyle: 'ribbon',
+      accessories: ['ribbon', 'scarf'],
+    };
+  } else if (n.includes('Thầy Đồ Triết') || npc.archetype === 'thin') {
+    profile = {
+      gender: 'male',
+      hairStyle: 'classic',
+      hairColor: '#1e1b4b',
+      faceStyle: 'mystic',
+      outfitStyle: 'noble',
+      outfitColor: npc.primaryColor || '#312e81',
+      accentColor: npc.accentColor || '#a5b4fc',
+      skinColor: '#f5dcc8',
+      bodyBuild: 'slim',
+      beardStyle: 'goatee',
+      heldItem: 'scroll',
+      accessories: ['glasses'],
+    };
+  } else if (n.includes('Đầu Bếp Bảo') || npc.archetype === 'fat') {
+    profile = {
+      gender: 'male',
+      hairStyle: 'classic',
+      hairColor: '#44403c',
+      faceStyle: 'calm',
+      outfitStyle: 'wanderer',
+      outfitColor: npc.primaryColor || '#c2410c',
+      accentColor: npc.accentColor || '#fef08a',
+      skinColor: '#f3cfb2',
+      bodyBuild: 'fat',
+      beardStyle: 'mustache',
+      hatStyle: 'merchant_cap',
+      accessories: ['apron'],
+    };
   } else {
-    // Sturdy man / elder standard robe
-    ctx.beginPath();
-    ctx.moveTo(-9.5, -45 + breathe);
-    ctx.lineTo(9.5, -45 + breathe);
-    ctx.lineTo(12, -14);
-    ctx.lineTo(-12, -14);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Belt sash
-    ctx.fillStyle = npc.accentColor;
-    ctx.fillRect(-10, -27 + breathe, 20, 4);
-    ctx.strokeRect(-10, -27 + breathe, 20, 4);
+    profile = {
+      gender: 'male',
+      hairStyle: 'classic',
+      hairColor: '#33261d',
+      faceStyle: 'calm',
+      outfitStyle: 'wanderer',
+      outfitColor: npc.primaryColor || '#38bdf8',
+      accentColor: npc.accentColor || '#e2e8f0',
+      skinColor: '#f2d4be',
+      bodyBuild: 'normal',
+      beardStyle: 'none',
+    };
   }
 
-  // Left arm
-  ctx.fillStyle = npc.primaryColor;
-  ctx.save();
-  ctx.translate(isFat ? -13 : -9.5, -42 + breathe);
-  ctx.rotate(stride * 0.38);
-  ctx.beginPath();
-  ctx.roundRect(-2.5, 0, 5, isChild ? 9 : 13, 2.2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // Right arm + Prop (Walking cane for Elder, Scroll for Thin, or normal swinging arm)
-  ctx.save();
-  ctx.translate(isFat ? 13 : 9.5, -42 + breathe);
-  ctx.rotate(-stride * 0.38);
-  ctx.fillStyle = npc.primaryColor;
-  ctx.beginPath();
-  ctx.roundRect(-2.5, 0, 5, isChild ? 9 : 13, 2.2);
-  ctx.fill();
-  ctx.stroke();
-
-  if (isElder) {
-    // Rustic curved wooden walking cane held in hand
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(0, 10);
-    ctx.lineTo(3, 40);
-    // Cane curved handle on top
-    ctx.moveTo(0, 10);
-    ctx.arc(-3, 8, 4, 0, Math.PI, true);
-    ctx.stroke();
-  } else if (isThin) {
-    // Scholar parchment scroll tucked in hand
-    ctx.fillStyle = '#fef3c7';
-    ctx.strokeStyle = '#b45309';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(-1, 8, 5, 12, 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Head
-  const headY = isChild ? -48 : isElder ? -54 : -56;
-  const headR = isChild ? 10.5 : isFat ? 13 : 11.5;
-
-  ctx.save();
-  ctx.translate(0, headY + breathe);
-  ctx.fillStyle = isElder ? '#f5ebe0' : '#fde6d8';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.arc(0, 0, headR, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Hairstyle / Headwear by Archetype
-  if (isElder) {
-    // Silver / white hair
-    ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath();
-    ctx.arc(0, -2, headR + 0.3, Math.PI * 0.9, Math.PI * 2.1);
-    ctx.quadraticCurveTo(4, -5, -headR, -1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Silver mustache / beard for Cụ Trương
-    if (npc.id % 2 === 0) {
-      ctx.fillStyle = '#cbd5e1';
-      ctx.beginPath();
-      ctx.moveTo(-4, 4);
-      ctx.quadraticCurveTo(0, 8, 4, 4);
-      ctx.lineTo(2, 10);
-      ctx.lineTo(-2, 10);
-      ctx.closePath();
-      ctx.fill();
-    }
-  } else if (isChild) {
-    // Playful youthful hair or small cap
-    ctx.fillStyle = npc.accentColor;
-    ctx.beginPath();
-    ctx.arc(0, -3, headR + 0.5, Math.PI * 0.9, Math.PI * 2.1);
-    ctx.quadraticCurveTo(2, -7, -headR, -2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Little ponytail tuft on top
-    ctx.fillStyle = '#78350f';
-    ctx.beginPath();
-    ctx.arc(0, -headR - 2, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (isWoman) {
-    // Elegant hair bun with golden hairpin
-    ctx.fillStyle = '#451a03';
-    ctx.beginPath();
-    ctx.arc(0, -2, headR + 0.6, Math.PI * 0.88, Math.PI * 2.12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Hair bun behind
-    ctx.beginPath();
-    ctx.arc(-headR + 1, -6, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    // Golden hairpin flower
-    ctx.fillStyle = '#fbbf24';
-    ctx.beginPath();
-    ctx.arc(-headR + 1, -6, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (isFat) {
-    // Chef / jolly soft hair & rosy cheeks
-    ctx.fillStyle = '#44403c';
-    ctx.beginPath();
-    ctx.arc(0, -2, headR + 0.4, Math.PI * 0.92, Math.PI * 2.08);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Rosy cheeks
-    ctx.fillStyle = '#fca5a5';
-    ctx.beginPath();
-    ctx.arc(5, 3, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (isThin) {
-    // Neat scholar topknot
-    ctx.fillStyle = '#1e1b4b';
-    ctx.beginPath();
-    ctx.arc(0, -3, headR + 0.4, Math.PI * 0.92, Math.PI * 2.08);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Small scholar spectacles
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(4.5, 1, 2.5, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (isMan) {
-    // Rugged hair & mustache
-    ctx.fillStyle = '#292524';
-    ctx.beginPath();
-    ctx.arc(0, -2, headR + 0.4, Math.PI * 0.9, Math.PI * 2.1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Mustache
-    ctx.fillStyle = '#1c1917';
-    ctx.beginPath();
-    ctx.roundRect(2, 4, 7, 2.2, 1);
-    ctx.fill();
-  } else {
-    ctx.fillStyle = '#44403c';
-    ctx.beginPath();
-    ctx.arc(0, -2, headR + 0.4, Math.PI * 0.92, Math.PI * 2.08);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Expressive eyes facing forward-right
-  ctx.fillStyle = '#1c1917';
-  ctx.beginPath();
-  ctx.arc(4.5, 1, isChild ? 2.2 : 1.7, 0, Math.PI * 2);
-  ctx.arc(9, 1, isChild ? 2.0 : 1.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.restore();
+  renderChibiNpc(ctx, npc, profile, elapsed, baseScale);
 }
 
 /**
- * Draws the muscular, dark-tanned male Farmer gatekeeper wearing rustic vest/overalls,
- * rolled-up pants, sturdy boots, and a wide straw hat.
+ * Draws the Farmer gatekeeper using the unified Anime Chibi 2D rig with conical straw hat & hoe.
  */
 export function drawFarmGatekeeperSprite(
   ctx: CanvasRenderingContext2D,
@@ -1369,198 +1135,31 @@ export function drawFarmGatekeeperSprite(
   elapsed: number,
   scale = 1.08
 ) {
-  const breathe = Math.sin(elapsed * 2.5 + npc.id) * 1.1;
-  const skin = '#8d5524';
-  const skinShadow = '#6c3e17';
-  const outline = '#1b1109';
-
-  ctx.save();
-  ctx.scale(npc.facing * scale, scale);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  // Strong legs with rolled-up pants cuffs & sturdy farm boots
-  for (const lx of [-6.5, 6.5]) {
-    // Upper overall/rolled pant leg
-    ctx.fillStyle = '#4a5d42';
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.7;
-    ctx.beginPath();
-    ctx.roundRect(lx - 4.4, -22, 8.8, 12, 2.5);
-    ctx.fill();
-    ctx.stroke();
-
-    // Rolled-up light cuff
-    ctx.fillStyle = '#84967a';
-    ctx.beginPath();
-    ctx.roundRect(lx - 4.7, -12, 9.4, 3.2, 1.4);
-    ctx.fill();
-    ctx.stroke();
-
-    // Tanned muscular calf visible below rolled pant
-    ctx.fillStyle = skin;
-    ctx.fillRect(lx - 3.2, -9.5, 6.4, 4.5);
-
-    // Work boots
-    ctx.fillStyle = '#4e321d';
-    ctx.beginPath();
-    ctx.roundRect(lx - 4.6, -5.8, 9.6, 6, 2.2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Broad muscular chest & coarse sleeveless farmer shirt
-  ctx.fillStyle = '#e7dcc8';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.9;
-  ctx.beginPath();
-  ctx.moveTo(-14, -52 + breathe);
-  ctx.lineTo(14, -52 + breathe);
-  ctx.lineTo(11.5, -21);
-  ctx.lineTo(-11.5, -21);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Overalls apron & shoulder straps over shirt
-  ctx.fillStyle = '#4a5d42';
-  ctx.beginPath();
-  ctx.roundRect(-10.5, -39 + breathe, 21, 19, 3);
-  ctx.fill();
-  ctx.stroke();
-
-  // Straps
-  ctx.fillStyle = '#3f5038';
-  ctx.fillRect(-9.5, -51 + breathe, 4, 14);
-  ctx.strokeRect(-9.5, -51 + breathe, 4, 14);
-  ctx.fillRect(5.5, -51 + breathe, 4, 14);
-  ctx.strokeRect(5.5, -51 + breathe, 4, 14);
-
-  // Brass overall buttons
-  ctx.fillStyle = '#f59e0b';
-  ctx.beginPath();
-  ctx.arc(-7.5, -37 + breathe, 1.6, 0, Math.PI * 2);
-  ctx.arc(7.5, -37 + breathe, 1.6, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Muscular left arm (crossed/resting firmly)
-  ctx.save();
-  ctx.translate(-14, -47 + breathe);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.7;
-  // Thick bicep + forearm
-  ctx.beginPath();
-  ctx.roundRect(-4, -2, 8.2, 13, 4);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = skinShadow;
-  ctx.beginPath();
-  ctx.roundRect(-3.5, 9, 7.2, 11, 3.5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // Muscular right arm holding a wooden farming hoe/pitchfork
-  ctx.save();
-  ctx.translate(14.5, -47 + breathe);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.7;
-  ctx.beginPath();
-  ctx.roundRect(-4, -2, 8.4, 13, 4);
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.roundRect(-3.5, 9, 7.4, 11, 3.5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Wooden rake / pitchfork staff resting upright
-  ctx.strokeStyle = '#6b4226';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.moveTo(2, 22);
-  ctx.lineTo(4, -36);
-  ctx.stroke();
-  // Iron pitchfork tines at top
-  ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1.9;
-  ctx.beginPath();
-  ctx.moveTo(0, -36);
-  ctx.lineTo(8, -36);
-  ctx.moveTo(0, -36);
-  ctx.lineTo(-0.5, -45);
-  ctx.moveTo(4, -36);
-  ctx.lineTo(4, -46);
-  ctx.moveTo(8, -36);
-  ctx.lineTo(8.5, -45);
-  ctx.stroke();
-  ctx.restore();
-
-  // Strong dark-tanned head & expressive brow
-  ctx.save();
-  ctx.translate(0, -63 + breathe);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.7;
-  ctx.beginPath();
-  ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Short dark hair & rugged stubble/mustache
-  ctx.fillStyle = '#1c1917';
-  ctx.beginPath();
-  ctx.roundRect(1.5, 4.5, 7, 2.5, 1);
-  ctx.fill();
-
-  // Resolute eyes
-  ctx.fillStyle = '#1c1917';
-  ctx.beginPath();
-  ctx.arc(4.2, 0.5, 1.8, 0, Math.PI * 2);
-  ctx.arc(8.6, 0.5, 1.6, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Wide Woven Straw Hat (Nón rơm)
-  ctx.fillStyle = '#e9c46a';
-  ctx.strokeStyle = '#5c3d13';
-  ctx.lineWidth = 1.7;
-  // Wide circular brim
-  ctx.beginPath();
-  ctx.ellipse(0, -7, 20, 6.2, -0.05, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Crown dome
-  ctx.fillStyle = '#dfb152';
-  ctx.beginPath();
-  ctx.moveTo(-10, -7);
-  ctx.quadraticCurveTo(-8, -19, 0, -19);
-  ctx.quadraticCurveTo(8, -19, 10, -7);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Reddish-brown cloth hatband
-  ctx.fillStyle = '#9a3412';
-  ctx.fillRect(-9.5, -10.2, 19, 3.2);
-
-  // Woven straw ribs texture
-  ctx.strokeStyle = 'rgba(120, 74, 18, 0.35)';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.moveTo(-15, -6.5);
-  ctx.lineTo(15, -7.5);
-  ctx.stroke();
-  ctx.restore();
-
-  ctx.restore();
+  renderChibiNpc(
+    ctx,
+    npc,
+    {
+      gender: 'male',
+      hairStyle: 'classic',
+      hairColor: '#1f1610',
+      faceStyle: 'resolute',
+      outfitStyle: 'hunter',
+      outfitColor: npc.primaryColor || '#e7dcc8',
+      accentColor: npc.accentColor || '#4a5d42',
+      skinColor: '#c98e63',
+      bodyBuild: 'athletic',
+      beardStyle: 'mustache',
+      hatStyle: 'conical_hat',
+      heldItem: 'hoe',
+      accessories: ['apron', 'conical_hat'],
+    },
+    elapsed,
+    scale
+  );
 }
 
 /**
- * Draws the tall, heavily muscular male Blacksmith Gatekeeper wearing a thick leather apron,
- * coarse sleeveless cloth shirt exposing arms, protective gloves, and holding a forge hammer.
+ * Draws the Blacksmith Gatekeeper using the unified Anime Chibi 2D rig with apron, beard & forge hammer.
  */
 export function drawSmithyGatekeeperSprite(
   ctx: CanvasRenderingContext2D,
@@ -1568,165 +1167,30 @@ export function drawSmithyGatekeeperSprite(
   elapsed: number,
   scale = 1.15
 ) {
-  const breathe = Math.sin(elapsed * 2.4 + npc.id) * 1.15;
-  const skin = '#c68b59';
-  const skinShadow = '#9c663b';
-  const outline = '#18100c';
-
-  ctx.save();
-  ctx.scale(npc.facing * scale, scale);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  // Sturdy legs & heavy iron-toed work boots
-  for (const lx of [-7, 7]) {
-    ctx.fillStyle = '#334155';
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.roundRect(lx - 4.6, -24, 9.2, 16, 2.5);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#1e140e';
-    ctx.beginPath();
-    ctx.roundRect(lx - 5, -8.5, 10.4, 8.5, 2.5);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Broad muscular chest & coarse sleeveless cloth tunic
-  ctx.fillStyle = '#b4a595';
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.9;
-  ctx.beginPath();
-  ctx.moveTo(-15.5, -56 + breathe);
-  ctx.lineTo(15.5, -56 + breathe);
-  ctx.lineTo(12.5, -22);
-  ctx.lineTo(-12.5, -22);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Thick leather blacksmith apron over torso + brass rivets
-  ctx.fillStyle = '#5c341b';
-  ctx.strokeStyle = outline;
-  ctx.beginPath();
-  ctx.roundRect(-12, -45 + breathe, 24, 29, 3.5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Crossed leather apron straps
-  ctx.fillStyle = '#472714';
-  ctx.fillRect(-10.5, -55 + breathe, 4.2, 12);
-  ctx.strokeRect(-10.5, -55 + breathe, 4.2, 12);
-  ctx.fillRect(6.3, -55 + breathe, 4.2, 12);
-  ctx.strokeRect(6.3, -55 + breathe, 4.2, 12);
-
-  // Utility belt & brass buckle
-  ctx.fillStyle = '#2c1810';
-  ctx.fillRect(-12.5, -29 + breathe, 25, 4.5);
-  ctx.fillStyle = '#f59e0b';
-  ctx.fillRect(-3.2, -29.5 + breathe, 6.4, 5.5);
-
-  // Left muscular arm + thick protective leather glove
-  ctx.save();
-  ctx.translate(-16, -50 + breathe);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(-4.6, -2, 9.2, 14, 4.5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = skinShadow;
-  ctx.beginPath();
-  ctx.roundRect(-4, 9.5, 8, 9, 3.6);
-  ctx.fill();
-  ctx.stroke();
-  // Heavy leather gauntlet glove
-  ctx.fillStyle = '#3f2414';
-  ctx.beginPath();
-  ctx.roundRect(-4.6, 16.5, 9.2, 7.5, 2.8);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // Right muscular arm + protective glove holding heavy forging hammer
-  ctx.save();
-  ctx.translate(16.5, -50 + breathe);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(-4.6, -2, 9.4, 14, 4.5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.roundRect(-4, 9.5, 8.2, 9, 3.6);
-  ctx.fill();
-  ctx.stroke();
-  // Protective glove
-  ctx.fillStyle = '#3f2414';
-  ctx.beginPath();
-  ctx.roundRect(-4.6, 16.5, 9.2, 7.5, 2.8);
-  ctx.fill();
-  ctx.stroke();
-
-  // Heavy forge hammer resting on shoulder/arm
-  ctx.strokeStyle = '#6b4226';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.moveTo(1, 22);
-  ctx.lineTo(4, -22);
-  ctx.stroke();
-  ctx.fillStyle = '#64748b';
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(-4, -29, 17, 10, 2.5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // Strong head, short rugged hair & beard
-  ctx.save();
-  ctx.translate(0, -67 + breathe);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.arc(0, 0, 12, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Thick short hair & beard
-  ctx.fillStyle = '#292524';
-  ctx.beginPath();
-  ctx.arc(0, -3, 12.2, Math.PI * 0.9, Math.PI * 2.1);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Jaw beard
-  ctx.beginPath();
-  ctx.arc(1.5, 3.5, 9.5, 0.15 * Math.PI, 0.85 * Math.PI);
-  ctx.fill();
-
-  // Stern eyes
-  ctx.fillStyle = '#1c1917';
-  ctx.beginPath();
-  ctx.arc(4.5, 0, 1.8, 0, Math.PI * 2);
-  ctx.arc(9, 0, 1.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.restore();
+  renderChibiNpc(
+    ctx,
+    npc,
+    {
+      gender: 'male',
+      hairStyle: 'spiky',
+      hairColor: '#292524',
+      faceStyle: 'fierce',
+      outfitStyle: 'ronin',
+      outfitColor: npc.primaryColor || '#7c2d12',
+      accentColor: npc.accentColor || '#f59e0b',
+      skinColor: '#d09468',
+      bodyBuild: 'athletic',
+      beardStyle: 'full',
+      heldItem: 'hammer',
+      accessories: ['apron', 'headband'],
+    },
+    elapsed,
+    scale * 1.04
+  );
 }
 
 /**
- * Draws a cave miner/blacksmith worker wearing coarse cloth tunic, protective gloves,
- * either a mining helmet (even IDs) or cloth headscarf (odd IDs), and carrying pickaxe or hammer.
+ * Draws cave miners and blacksmith workers using the unified Anime Chibi 2D rig.
  */
 export function drawSmithyMinerSprite(
   ctx: CanvasRenderingContext2D,
@@ -1734,180 +1198,29 @@ export function drawSmithyMinerSprite(
   elapsed: number,
   scale = 1.0
 ) {
-  const isHelmet = npc.id % 2 === 1;
-  const usesPickaxe = npc.id % 2 === 1;
-  const moving = Math.hypot(npc.vx, npc.vy) > 6;
-  const stride = moving ? Math.sin(npc.walkPhase) * 3.8 : 0;
-  const workSwing = moving ? 0 : Math.sin(elapsed * 4.4 + npc.id * 1.7) * 0.34;
-  const breathe = Math.sin(elapsed * 2.6 + npc.id) * 0.9;
-  const outline = '#18120e';
-  const skin = '#d6a47c';
-
-  ctx.save();
-  ctx.scale(npc.facing * scale, scale);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  // Boots & work pants
-  for (const [idx, lx] of [-5.5, 5.5].entries()) {
-    const legOff = idx === 0 ? stride : -stride;
-    ctx.fillStyle = '#334155';
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.roundRect(lx - 3.8, -20 + legOff * 0.4, 7.6, 13, 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#291d16';
-    ctx.beginPath();
-    ctx.roundRect(lx - 4, -7.5 + legOff * 0.4, 8.2, 7.5, 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Coarse cloth shirt & dark apron
-  ctx.fillStyle = npc.primaryColor;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.7;
-  ctx.beginPath();
-  ctx.moveTo(-12.5, -47 + breathe);
-  ctx.lineTo(12.5, -47 + breathe);
-  ctx.lineTo(10.5, -19);
-  ctx.lineTo(-10.5, -19);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Leather tool belt
-  ctx.fillStyle = '#451a03';
-  ctx.fillRect(-11, -26 + breathe, 22, 3.8);
-  ctx.fillStyle = npc.accentColor;
-  ctx.fillRect(-2.4, -26.5 + breathe, 4.8, 4.8);
-
-  // Back arm with protective glove
-  ctx.save();
-  ctx.translate(-12.5, -43 + breathe);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(-3.2, 0, 6.4, 13, 3);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#422006';
-  ctx.beginPath();
-  ctx.roundRect(-3.6, 10.5, 7.2, 6, 2.5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // Front arm with protective glove + pickaxe or hammer
-  ctx.save();
-  ctx.translate(12.5, -43 + breathe);
-  ctx.rotate(workSwing);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(-3.2, 0, 6.4, 13, 3);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#422006';
-  ctx.beginPath();
-  ctx.roundRect(-3.6, 10.5, 7.2, 6, 2.5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Handle
-  ctx.strokeStyle = '#6b4226';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.moveTo(0, 14);
-  ctx.lineTo(2, -20);
-  ctx.stroke();
-
-  if (usesPickaxe) {
-    // Curved pickaxe steel head
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-9, -15);
-    ctx.quadraticCurveTo(2, -23, 13, -15);
-    ctx.stroke();
-  } else {
-    // Iron smithing hammer head
-    ctx.fillStyle = '#94a3b8';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(-5, -24, 14, 8, 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Head + protective helmet OR headscarf
-  ctx.save();
-  ctx.translate(0, -57 + breathe);
-  ctx.fillStyle = skin;
-  ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.arc(0, 0, 11, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  if (isHelmet) {
-    // Miner iron/amber protective helmet with headlamp
-    ctx.fillStyle = '#ca8a04';
-    ctx.strokeStyle = '#422006';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, -2, 12.2, Math.PI * 0.94, Math.PI * 2.06);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Brim
-    ctx.fillStyle = '#a16207';
-    ctx.beginPath();
-    ctx.roundRect(-12, -3.5, 26, 3.2, 1.5);
-    ctx.fill();
-    ctx.stroke();
-    // Glowing miner headlamp
-    ctx.fillStyle = '#fef08a';
-    ctx.beginPath();
-    ctx.arc(9.5, -6.5, 2.8, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    // Cloth headscarf / bandana
-    ctx.fillStyle = npc.accentColor;
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, -2.2, 11.6, Math.PI * 0.92, Math.PI * 2.08);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Cloth knot tail behind head
-    ctx.beginPath();
-    ctx.moveTo(-10, -2);
-    ctx.lineTo(-16, 2);
-    ctx.lineTo(-13, 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Eyes
-  ctx.fillStyle = '#1c1917';
-  ctx.beginPath();
-  ctx.arc(4.2, 0.5, 1.6, 0, Math.PI * 2);
-  ctx.arc(8.4, 0.5, 1.4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.restore();
+  const isLeader = npc.name.includes('Đội Trưởng');
+  const isSmith = npc.name.includes('Thợ Rèn') || npc.name.includes('Thợ Đúc');
+  renderChibiNpc(
+    ctx,
+    npc,
+    {
+      gender: 'male',
+      hairStyle: isLeader ? 'spiky' : npc.id % 2 === 0 ? 'classic' : 'ponytail',
+      hairColor: isLeader ? '#1c1917' : '#3a2b22',
+      faceStyle: isLeader ? 'fierce' : 'resolute',
+      outfitStyle: isSmith ? 'hunter' : 'wanderer',
+      outfitColor: npc.primaryColor || '#57534e',
+      accentColor: npc.accentColor || '#f59e0b',
+      skinColor: '#dba57f',
+      bodyBuild: isLeader ? 'athletic' : 'normal',
+      beardStyle: isLeader ? 'full' : npc.id % 3 === 0 ? 'mustache' : 'none',
+      hatStyle: isLeader ? 'crown' : npc.id % 2 === 1 ? 'hat' : 'headband',
+      heldItem: isSmith ? 'hammer' : 'hoe',
+      accessories: ['apron', isLeader ? 'cape' : 'headband'],
+    },
+    elapsed,
+    scale * (isLeader ? 1.08 : 1.0)
+  );
 }
 
 /**
