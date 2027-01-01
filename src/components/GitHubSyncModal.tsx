@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, GitCompare, Loader2, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ExternalLink, GitCompare, Loader2, RefreshCw, X } from 'lucide-react';
 import {
   applyGitHubMapsSync,
+  GITHUB_REPO_URL,
+  GitHubSyncError,
   runGitHubMapSyncCheck,
   type GitHubMapDiffReport,
 } from '../chibi/githubMapSync.ts';
@@ -24,7 +26,7 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
 }) => {
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ status: number | null; message: string } | null>(null);
   const [report, setReport] = useState<GitHubMapDiffReport | null>(null);
   const [syncDoneNotice, setSyncDoneNotice] = useState<string | null>(null);
 
@@ -36,11 +38,17 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
       const next = await runGitHubMapSyncCheck();
       setReport(next);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Không thể tải dữ liệu từ GitHub. Vui lòng kiểm tra kết nối mạng.'
-      );
+      if (err instanceof GitHubSyncError) {
+        setError({ status: err.status, message: err.message });
+      } else {
+        setError({
+          status: null,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Không thể tải dữ liệu từ GitHub. Vui lòng kiểm tra kết nối mạng.',
+        });
+      }
       setReport(null);
     } finally {
       setLoading(false);
@@ -64,11 +72,17 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
       setReport(updatedReport);
       setSyncDoneNotice('Đã xóa cache bản đồ cũ và cập nhật cổng dịch chuyển theo GitHub.');
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Không thể đồng bộ bản đồ từ GitHub lúc này.'
-      );
+      if (err instanceof GitHubSyncError) {
+        setError({ status: err.status, message: err.message });
+      } else {
+        setError({
+          status: null,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Không thể đồng bộ bản đồ từ GitHub lúc này.',
+        });
+      }
     } finally {
       setSyncing(false);
     }
@@ -112,12 +126,62 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
               <p className="text-xs">Đang tải public/maps/index.json từ GitHub...</p>
             </div>
           ) : error ? (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 p-3.5 space-y-1.5 text-rose-200">
-              <div className="flex items-center gap-2 font-semibold text-xs">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>Kiểm tra thất bại</span>
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 p-3.5 space-y-3 text-rose-100">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-1">
+                  <div className="font-bold text-xs sm:text-sm text-rose-200">
+                    {error.status === 404
+                      ? 'Không tìm thấy dữ liệu trên GitHub (404)'
+                      : error.status === 403
+                        ? 'GitHub đang tạm giới hạn truy cập (403)'
+                        : 'Kiểm tra thất bại'}
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-200">
+                    {error.message}
+                  </p>
+                </div>
               </div>
-              <p className="text-xs leading-relaxed">{error}</p>
+
+              {error.status === 404 && (
+                <div className="rounded-lg border border-white/10 bg-[#121820]/85 p-3 space-y-2 text-xs text-slate-200">
+                  <div className="font-semibold text-amber-200">Cách khắc phục nhanh</div>
+                  <ol className="list-decimal list-inside space-y-1.5 text-[11px] leading-relaxed text-slate-300">
+                    <li>
+                      Chuyển repo sang công khai: <span className="font-mono text-slate-100">Settings → General → Danger Zone → Change visibility → Make public</span>.
+                    </li>
+                    <li>
+                      Xác nhận tệp <span className="font-mono text-slate-100">public/maps/index.json</span> đã có trên nhánh <span className="font-mono text-slate-100">main</span>.
+                    </li>
+                    <li>
+                      Chờ vài giây để GitHub cập nhật rồi bấm <strong className="text-white">Thử lại</strong>.
+                    </li>
+                  </ol>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={loading || syncing}
+                  onClick={() => void runCheck()}
+                  className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3.5 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  <span>Thử lại</span>
+                </button>
+                {error.status === 404 && (
+                  <a
+                    href={GITHUB_REPO_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 text-xs font-semibold text-slate-100 hover:bg-white/10 whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-sky-300" />
+                    <span>Mở GitHub repo</span>
+                  </a>
+                )}
+              </div>
             </div>
           ) : report ? (
             <>
@@ -269,8 +333,8 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#121820] px-4 py-3">
-          <div className="flex items-center gap-2">
+        <div className="shrink-0 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-t border-white/10 bg-[#121820] px-4 py-3">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
@@ -282,7 +346,7 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
               type="button"
               disabled={loading || syncing}
               onClick={() => void runCheck()}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-white/14 bg-white/5 px-3 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/14 bg-white/5 px-3 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Kiểm tra lại</span>
@@ -293,7 +357,7 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
             type="button"
             disabled={loading || syncing || !report}
             onClick={() => void handleSyncFromGitHub()}
-            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-45 cursor-pointer whitespace-nowrap transition-colors"
+            className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-45 cursor-pointer whitespace-nowrap transition-colors"
           >
             {syncing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

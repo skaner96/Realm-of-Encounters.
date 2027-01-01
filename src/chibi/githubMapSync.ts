@@ -6,8 +6,20 @@ import {
 } from './itemsCatalog.ts';
 import type { PublicMapSummary } from './types.ts';
 
+export const GITHUB_REPO_URL = 'https://github.com/skaner96/Realm-of-Encounters';
+
 export const GITHUB_MAPS_INDEX_URL =
   'https://raw.githubusercontent.com/skaner96/Realm-of-Encounters/main/public/maps/index.json';
+
+export class GitHubSyncError extends Error {
+  public readonly status: number | null;
+
+  constructor(message: string, status: number | null = null) {
+    super(message);
+    this.name = 'GitHubSyncError';
+    this.status = status;
+  }
+}
 
 export interface PortalMismatchItem {
   id: string;
@@ -53,12 +65,39 @@ export function normalizePortalCoord(map: PublicMapSummary): {
 
 export async function fetchGitHubMapsIndex(): Promise<PublicMapSummary[]> {
   const url = `${GITHUB_MAPS_INDEX_URL}?t=${Date.now()}`;
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error(`GitHub trả về mã lỗi ${res.status}.`);
+  let res: Response;
+  try {
+    res = await fetch(url, { cache: 'no-store' });
+  } catch {
+    throw new GitHubSyncError(
+      'Không thể kết nối tới GitHub. Vui lòng kiểm tra kết nối mạng rồi thử lại.',
+      null
+    );
   }
-  const raw = (await res.json()) as unknown;
-  return parseMapsIndexPayload(raw);
+  if (!res.ok) {
+    if (res.status === 404) {
+      throw new GitHubSyncError(
+        'Không tìm thấy public/maps/index.json trên GitHub (404). Repo có thể đang ở chế độ Riêng tư (Private) hoặc chưa đẩy tệp lên nhánh main.',
+        404
+      );
+    }
+    if (res.status === 403) {
+      throw new GitHubSyncError(
+        'GitHub đang tạm giới hạn truy cập (403). Vui lòng đợi vài giây rồi bấm Thử lại.',
+        403
+      );
+    }
+    throw new GitHubSyncError(`GitHub trả về mã lỗi ${res.status}.`, res.status);
+  }
+  try {
+    const raw = (await res.json()) as unknown;
+    return parseMapsIndexPayload(raw);
+  } catch {
+    throw new GitHubSyncError(
+      'Tệp public/maps/index.json trên GitHub không đúng định dạng JSON.',
+      null
+    );
+  }
 }
 
 export function compareMapsIndexes(
