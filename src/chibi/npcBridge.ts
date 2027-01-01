@@ -11,7 +11,10 @@ import NpcAvatarSvg, {
   sanitizeNpcAppearance,
 } from '../components/NpcAvatarSvg.tsx';
 import type {
+  CharacterAppearance,
   CharacterGender,
+  EquipmentItem,
+  EquipSlotKey,
   NpcAccessoryId,
   NpcBeardStyleId,
   NpcBodyBuildId,
@@ -974,28 +977,76 @@ export function sanitizeImportedCustomParts(raw: unknown): CustomNpcPart[] {
 }
 
 export interface CachedNpcSvgSprite {
-  img: HTMLImageElement;
+  img: CanvasImageSource;
   ready: boolean;
   appearance: NpcAppearance;
 }
 
-const NPC_SVG_SPRITE_CACHE = new Map<
-  string,
-  { img: HTMLImageElement; ready: boolean; failed: boolean; appearance: NpcAppearance }
->();
+interface InternalSvgCacheEntry {
+  img: HTMLImageElement;
+  canvas: HTMLCanvasElement | null;
+  ready: boolean;
+  failed: boolean;
+  appearance: NpcAppearance;
+}
+
+function rasterizeSvgToOffscreen(img: HTMLImageElement, targetW = 200, targetH = 256): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || !img.naturalWidth || !img.naturalHeight) return null;
+  try {
+    const off = document.createElement('canvas');
+    off.width = targetW;
+    off.height = targetH;
+    const octx = off.getContext('2d');
+    if (!octx) return null;
+    octx.drawImage(img, 0, 0, targetW, targetH);
+    return off;
+  } catch {
+    return null;
+  }
+}
+
+function touchLru<V>(map: Map<string, V>, key: string, value: V, maxSize: number) {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
+
+const NPC_SVG_SPRITE_CACHE = new Map<string, InternalSvgCacheEntry>();
+const NPC_SVG_CACHE_MAX = 220;
+const PLAYER_SVG_CACHE_MAX = 160;
 
 /**
- * Renders `<NpcAvatarSvg />` via `renderToStaticMarkup` into a cached 2x vector `HTMLImageElement`
- * so every world NPC on 2D and first-person canvases renders with the exact Anime Chibi 2D art style.
+ * Renders `<NpcAvatarSvg />` via `renderToStaticMarkup` and rasterizes it ONCE into an offscreen
+ * 200×256 bitmap `<canvas>` so every world NPC draws with a fast GPU texture blit on mobile.
+ * Supports smooth 8-frame walk cycles with independent alternating legs and natural torso bobbing.
  */
-export function getNpcSvgCanvasSprite(npc: WorldNpc): CachedNpcSvgSprite | null {
+export function getNpcSvgCanvasSprite(
+  npc: WorldNpc,
+  moving = false,
+  walkPhase = 0
+): CachedNpcSvgSprite | null {
   if (typeof Image === 'undefined') return null;
   const { appearance, customParts } = worldNpcToSvgAppearance(npc);
   const firstLine = npc.dialogues?.[0] ?? '';
-  const key = JSON.stringify([npc.name, firstLine, appearance, customParts ?? null]);
+
+  // Discretize walkPhase into 8 distinct walk frames (45° intervals)
+  const WALK_FRAMES = 8;
+  const TWO_PI = Math.PI * 2;
+  const normalizedPhase = ((walkPhase % TWO_PI) + TWO_PI) % TWO_PI;
+  const frameIdx = moving ? Math.floor((normalizedPhase / TWO_PI) * WALK_FRAMES) % WALK_FRAMES : -1;
+  const framePhase = moving ? (frameIdx / WALK_FRAMES) * TWO_PI : 0;
+  const stateKey = moving ? `walk_${frameIdx}` : 'idle';
+
+  const key = JSON.stringify([npc.name, firstLine, appearance, customParts ?? null, stateKey]);
 
   let entry = NPC_SVG_SPRITE_CACHE.get(key);
-  if (!entry) {
+  if (entry) {
+    touchLru(NPC_SVG_SPRITE_CACHE, key, entry, NPC_SVG_CACHE_MAX + PLAYER_SVG_CACHE_MAX);
+  } else {
     try {
       const markup = renderToStaticMarkup(
         React.createElement(NpcAvatarSvg, {
@@ -1004,28 +1055,30 @@ export function getNpcSvgCanvasSprite(npc: WorldNpc): CachedNpcSvgSprite | null 
           npcName: npc.name,
           dialogue: firstLine,
           className: '',
+          isMoving: moving,
+          walkPhase: framePhase,
         })
       );
       const sizedMarkup = markup.includes('width=')
         ? markup
         : markup.replace('<svg ', '<svg width="200" height="256" ');
       const img = new Image();
-      const created = { img, ready: false, failed: false, appearance };
+      const created: InternalSvgCacheEntry = { img, canvas: null, ready: false, failed: false, appearance };
       img.onload = () => {
-        created.ready = img.naturalWidth > 0;
+        if (img.naturalWidth > 0) {
+          created.canvas = rasterizeSvgToOffscreen(img, 200, 256);
+          created.ready = true;
+        }
       };
       img.onerror = () => {
         created.failed = true;
       };
       img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sizedMarkup)}`;
       if (img.complete && img.naturalWidth > 0) {
+        created.canvas = rasterizeSvgToOffscreen(img, 200, 256);
         created.ready = true;
       }
-      if (NPC_SVG_SPRITE_CACHE.size >= 160) {
-        const oldestKey = NPC_SVG_SPRITE_CACHE.keys().next().value;
-        if (oldestKey !== undefined) NPC_SVG_SPRITE_CACHE.delete(oldestKey);
-      }
-      NPC_SVG_SPRITE_CACHE.set(key, created);
+      touchLru(NPC_SVG_SPRITE_CACHE, key, created, NPC_SVG_CACHE_MAX + PLAYER_SVG_CACHE_MAX);
       entry = created;
     } catch {
       return null;
@@ -1034,9 +1087,265 @@ export function getNpcSvgCanvasSprite(npc: WorldNpc): CachedNpcSvgSprite | null 
 
   if (entry.failed) return null;
   if (!entry.ready && entry.img.complete && entry.img.naturalWidth > 0) {
+    entry.canvas = rasterizeSvgToOffscreen(entry.img, 200, 256);
     entry.ready = true;
   }
-  if (!entry.ready) return null;
-  return { img: entry.img, ready: true, appearance: entry.appearance };
+  if (!entry.ready) {
+    // Graceful fallback to idle frame so moving sprites never flicker while frames decode
+    const idleKey = JSON.stringify([npc.name, firstLine, appearance, customParts ?? null, 'idle']);
+    const fallbackIdle = NPC_SVG_SPRITE_CACHE.get(idleKey);
+    if (fallbackIdle && fallbackIdle.ready) {
+      return {
+        img: fallbackIdle.canvas ?? fallbackIdle.img,
+        ready: true,
+        appearance: fallbackIdle.appearance,
+      };
+    }
+    return null;
+  }
+  return { img: entry.canvas ?? entry.img, ready: true, appearance: entry.appearance };
+}
+
+/**
+ * Converts player CharacterAppearance + gender + equipped gear into a strictly sanitized
+ * NpcAppearance using the exact catalogs from `NpcAvatarSvg.tsx`.
+ */
+export function playerAppearanceToSvgAppearance(
+  appearance: CharacterAppearance | undefined,
+  gender: CharacterGender = 'male',
+  equippedGear?: Record<EquipSlotKey, EquipmentItem | null>,
+  options?: { applyEquipment?: boolean }
+): NpcAppearance {
+  const isFemale = gender === 'female';
+  const raw = appearance;
+  const applyEquipment = options?.applyEquipment !== false;
+
+  // Map legacy & custom hair styles to genuine NpcAvatarSvg hair styles
+  const rawHair = raw?.svgAppearance?.hairStyle || raw?.hairStyle || '';
+  let hairStyle: string = rawHair || (isFemale ? 'long_straight' : 'spiky');
+  const hairLegacyMap: Record<string, string> = {
+    classic: isFemale ? 'bob' : 'short',
+    messy_adventurer: 'messy',
+    short_clean: 'short',
+    ponytail_high: 'ponytail',
+    long: 'long_straight',
+    flowing_long: 'long_straight',
+    anime_spiky: 'spiky',
+    bun: isFemale ? 'double_bun' : 'topknot',
+    twin_tails: 'twintails',
+    samurai_topknot: 'topknot',
+    bob_cut: 'bob',
+  };
+  if (hairLegacyMap[hairStyle]) hairStyle = hairLegacyMap[hairStyle];
+
+  // Map legacy & custom face styles to genuine NpcAvatarSvg face styles
+  const rawFace = raw?.svgAppearance?.faceStyle || raw?.faceStyle || '';
+  let faceStyle: string = rawFace || 'bright_gentle';
+  const faceLegacyMap: Record<string, string> = {
+    resolute: 'sharp_upturned',
+    determined: 'sharp_upturned',
+    calm: 'kind',
+    gentle: 'bright_gentle',
+    sharp: 'sharp_upturned',
+    confident: 'wink',
+    mystic: 'magic_glow',
+    cheerful: 'happy_smile',
+    furious: 'fierce',
+  };
+  if (faceLegacyMap[faceStyle]) faceStyle = faceLegacyMap[faceStyle];
+
+  // Map legacy & custom outfit styles to genuine NpcAvatarSvg outfit styles
+  const rawOutfit = raw?.svgAppearance?.outfitStyle || raw?.outfitStyle || '';
+  let outfitStyle: string = rawOutfit || (isFemale ? 'town_dress' : 'wanderer_martial');
+  const outfitLegacyMap: Record<string, string> = {
+    novice: isFemale ? 'town_dress' : 'peasant',
+    adventurer_tunic: 'wanderer_martial',
+    wanderer: 'wanderer_martial',
+    ronin: 'samurai_armor',
+    hunter: 'hunter_leather',
+    noble: 'merchant_noble',
+  };
+  if (outfitLegacyMap[outfitStyle]) outfitStyle = outfitLegacyMap[outfitStyle];
+
+  // Map legacy body shape ('normal' -> 'balanced')
+  const rawBody = raw?.svgAppearance?.bodyShape || raw?.bodyShape || 'balanced';
+  const bodyShape = rawBody === 'normal' ? 'balanced' : rawBody;
+
+  let hatStyle: string = raw?.svgAppearance?.hatStyle || raw?.hatStyle || 'none';
+  let heldItem: string = raw?.svgAppearance?.heldItem || raw?.heldItem || 'none';
+
+  // Apply equipped gear overlays on top of base appearance when rendering in-world / HUD
+  if (applyEquipment && equippedGear) {
+    if (equippedGear.helmet) {
+      const hName = (equippedGear.helmet.name || '').toLowerCase();
+      const hVid = (equippedGear.helmet.visualId || '').toLowerCase();
+      if (hName.includes('phù thủy') || hName.includes('wizard') || hVid.includes('wizard')) hatStyle = 'wizard_hat';
+      else if (hName.includes('vương miện') || hName.includes('crown') || hVid.includes('crown')) hatStyle = 'small_crown';
+      else if (hName.includes('mũ trùm') || hName.includes('hood') || hVid.includes('hood')) hatStyle = 'hood';
+      else if (hName.includes('sừng') || hName.includes('horn') || hVid.includes('horn')) hatStyle = 'horned_helm';
+      else if (hName.includes('nón lá') || hName.includes('conical')) hatStyle = 'conical_hat';
+      else hatStyle = 'iron_helm';
+    }
+
+    if (equippedGear.armor) {
+      const aName = (equippedGear.armor.name || '').toLowerCase();
+      const aVid = (equippedGear.armor.visualId || '').toLowerCase();
+      if (aName.includes('pháp sư') || aName.includes('robe') || aVid.includes('robe')) outfitStyle = 'mage_robe';
+      else if (aName.includes('quý tộc') || aName.includes('hoàng gia') || aVid.includes('royal')) outfitStyle = 'royal_cape';
+      else if (aName.includes('da') || aName.includes('thợ săn') || aVid.includes('hunter')) outfitStyle = 'hunter_leather';
+      else if (aName.includes('võ') || aName.includes('ronin') || aName.includes('samurai')) outfitStyle = 'samurai_armor';
+      else outfitStyle = 'knight_plate';
+    }
+
+    const weapon = equippedGear.rightHand || equippedGear.leftHand;
+    if (weapon) {
+      const wName = (weapon.name || '').toLowerCase();
+      const wKind: string = weapon.weaponKind || weapon.icon || '';
+      if (wName.includes('trượng') || wName.includes('gậy') || wKind === 'staff') heldItem = 'magic_staff';
+      else if (wName.includes('búa') || wKind === 'hammer') heldItem = 'smith_hammer';
+      else if (wName.includes('cuốc') || wKind === 'pickaxe') heldItem = 'pickaxe';
+      else if (wName.includes('sách') || wKind === 'spellbook' || wKind === 'book') heldItem = 'spellbook';
+      else if (wName.includes('khiên') || wKind === 'small_shield' || wKind === 'heavy_shield' || wKind === 'shield') heldItem = 'iron_shield';
+      else if (wName.includes('đại đao') || wName.includes('thần kiếm') || wName.includes('trường kiếm') || wName.includes('thánh kiếm') || wKind === 'long_sword' || wKind === 'great_sword' || wKind === 'greatsword') heldItem = 'long_sword';
+      else heldItem = 'short_sword';
+    }
+  }
+
+  const baseApp: Partial<NpcAppearance> = raw?.svgAppearance ?? {};
+  const skinColor = raw?.skinColor || baseApp.skinColor || (isFemale ? '#f7d0bc' : '#fde2cf');
+  const hairColor = raw?.hairColor || baseApp.hairColor || (isFemale ? '#3b261a' : '#1f2937');
+  const outfitColor = raw?.outfitColor || baseApp.outfitColor || (isFemale ? '#9d174d' : '#334155');
+  const outfitAccentColor =
+    raw?.outfitAccentColor || baseApp.outfitAccentColor || '#d97706';
+  const eyeColor =
+    raw?.eyeColor ||
+    baseApp.eyeColor ||
+    (rawFace === 'resolute' || rawFace === 'determined'
+      ? '#dc2626'
+      : rawFace === 'calm' || rawFace === 'gentle'
+      ? '#2563eb'
+      : rawFace === 'sharp' || rawFace === 'confident'
+      ? '#eab308'
+      : rawFace === 'mystic' || rawFace === 'magic_glow'
+      ? '#06b6d4'
+      : '#2563eb');
+
+  // Always pass through sanitizeNpcAppearance so every single field is guaranteed valid for NpcAvatarSvg
+  return sanitizeNpcAppearance({
+    genderAge: isFemale ? 'female' : 'male',
+    bodyShape,
+    heightPercent: raw?.heightPercent ?? baseApp.heightPercent ?? (isFemale ? 96 : 100),
+    skinColor,
+    hairStyle,
+    hairColor,
+    beardStyle: isFemale ? 'none' : raw?.beardStyle || baseApp.beardStyle || 'none',
+    faceStyle,
+    faceShape: raw?.faceShape || baseApp.faceShape,
+    browStyle: raw?.browStyle || baseApp.browStyle,
+    mouthStyle: raw?.mouthStyle || baseApp.mouthStyle,
+    eyeColor,
+    faceAccessory: raw?.faceAccessory || baseApp.faceAccessory || 'none',
+    outfitStyle,
+    outfitColor,
+    outfitAccentColor,
+    hatStyle,
+    heldItem,
+  });
+}
+
+/**
+ * Renders the main player (hero) via `<NpcAvatarSvg />` into a cached 2x vector sprite
+ * with 8-frame discretized walk animation (separated alternating legs & torso bobbing).
+ */
+export function getPlayerSvgCanvasSprite(
+  appearance: CharacterAppearance | undefined,
+  gender: CharacterGender = 'male',
+  moving = false,
+  walkPhase = 0,
+  equippedGear?: Record<EquipSlotKey, EquipmentItem | null>,
+  playerName = 'Hiệp Sĩ'
+): CachedNpcSvgSprite | null {
+  if (typeof Image === 'undefined') return null;
+  const svgApp = playerAppearanceToSvgAppearance(appearance, gender, equippedGear, {
+    applyEquipment: true,
+  });
+
+  // Discretize walkPhase into 8 distinct walk frames (45° intervals)
+  const WALK_FRAMES = 8;
+  const TWO_PI = Math.PI * 2;
+  const normalizedPhase = ((walkPhase % TWO_PI) + TWO_PI) % TWO_PI;
+  const frameIdx = moving ? Math.floor((normalizedPhase / TWO_PI) * WALK_FRAMES) % WALK_FRAMES : -1;
+  const framePhase = moving ? (frameIdx / WALK_FRAMES) * TWO_PI : 0;
+  const stateKey = moving ? `hero_walk_${frameIdx}` : 'hero_idle';
+
+  const key = JSON.stringify(['__player__', playerName, svgApp, stateKey]);
+
+  let entry = NPC_SVG_SPRITE_CACHE.get(key);
+  if (entry) {
+    touchLru(NPC_SVG_SPRITE_CACHE, key, entry, NPC_SVG_CACHE_MAX + PLAYER_SVG_CACHE_MAX);
+  } else {
+    try {
+      const markup = renderToStaticMarkup(
+        React.createElement(NpcAvatarSvg, {
+          appearance: svgApp,
+          npcName: playerName,
+          dialogue: '',
+          className: '',
+          isMoving: moving,
+          walkPhase: framePhase,
+        })
+      );
+      const sizedMarkup = markup.includes('width=')
+        ? markup
+        : markup.replace('<svg ', '<svg width="200" height="256" ');
+      const img = new Image();
+      const created: InternalSvgCacheEntry = {
+        img,
+        canvas: null,
+        ready: false,
+        failed: false,
+        appearance: svgApp,
+      };
+      img.onload = () => {
+        if (img.naturalWidth > 0) {
+          created.canvas = rasterizeSvgToOffscreen(img, 200, 256);
+          created.ready = true;
+        }
+      };
+      img.onerror = () => {
+        created.failed = true;
+      };
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sizedMarkup)}`;
+      if (img.complete && img.naturalWidth > 0) {
+        created.canvas = rasterizeSvgToOffscreen(img, 200, 256);
+        created.ready = true;
+      }
+      touchLru(NPC_SVG_SPRITE_CACHE, key, created, NPC_SVG_CACHE_MAX + PLAYER_SVG_CACHE_MAX);
+      entry = created;
+    } catch (err) {
+      console.warn('getPlayerSvgCanvasSprite render failed:', err);
+      return null;
+    }
+  }
+
+  if (entry.failed) return null;
+  if (!entry.ready && entry.img.complete && entry.img.naturalWidth > 0) {
+    entry.canvas = rasterizeSvgToOffscreen(entry.img, 200, 256);
+    entry.ready = true;
+  }
+  if (!entry.ready) {
+    // Fallback to hero idle frame while walk frame decodes
+    const idleKey = JSON.stringify(['__player__', playerName, svgApp, 'hero_idle']);
+    const fallbackIdle = NPC_SVG_SPRITE_CACHE.get(idleKey);
+    if (fallbackIdle && fallbackIdle.ready) {
+      return {
+        img: fallbackIdle.canvas ?? fallbackIdle.img,
+        ready: true,
+        appearance: fallbackIdle.appearance,
+      };
+    }
+    return null;
+  }
+  return { img: entry.canvas ?? entry.img, ready: true, appearance: entry.appearance };
 }
 

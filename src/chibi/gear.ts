@@ -636,6 +636,132 @@ function collectNpcAccessories(
   return out;
 }
 
+const HEAD_SPRITE_CACHE_MAX = 96;
+const HEAD_SPRITE_SCALE = 2;
+const HEAD_BACK_BOUNDS = { left: -34, top: -90, w: 68, h: 78 };
+const HEAD_FRONT_BOUNDS = { left: -36, top: -116, w: 72, h: 106 };
+
+const HAIR_BACK_CACHE = new Map<string, HTMLCanvasElement>();
+const HEAD_FRONT_CACHE = new Map<string, HTMLCanvasElement>();
+
+function lruCacheGet<T>(map: Map<string, T>, key: string): T | undefined {
+  const val = map.get(key);
+  if (val !== undefined) {
+    map.delete(key);
+    map.set(key, val);
+  }
+  return val;
+}
+
+function lruCacheSet<T>(map: Map<string, T>, key: string, val: T, maxSize: number) {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, val);
+}
+
+function getCachedHairBackCanvas(
+  headScale: number,
+  hairColor: string,
+  hairStyle: NpcHairStyleId | undefined,
+  bald: boolean
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || bald || !hairStyle || hairStyle === 'side_balding') {
+    return null;
+  }
+  const key = `${headScale.toFixed(2)}|${hairColor}|${hairStyle}`;
+  const cached = lruCacheGet(HAIR_BACK_CACHE, key);
+  if (cached) return cached;
+
+  const off = document.createElement('canvas');
+  off.width = Math.ceil(HEAD_BACK_BOUNDS.w * HEAD_SPRITE_SCALE);
+  off.height = Math.ceil(HEAD_BACK_BOUNDS.h * HEAD_SPRITE_SCALE);
+  const octx = off.getContext('2d');
+  if (!octx) return null;
+
+  octx.scale(HEAD_SPRITE_SCALE, HEAD_SPRITE_SCALE);
+  octx.translate(-HEAD_BACK_BOUNDS.left, -HEAD_BACK_BOUNDS.top);
+  drawAnimeChibiHairBack(octx, 0, 0, 0, headScale, hairColor, hairStyle, bald, 0, false);
+  lruCacheSet(HAIR_BACK_CACHE, key, off, HEAD_SPRITE_CACHE_MAX);
+  return off;
+}
+
+function getCachedHeadFrontCanvas(
+  headScale: number,
+  skinColor: string,
+  hairColor: string,
+  faceStyle: NpcFaceStyleId | undefined,
+  hairStyle: NpcHairStyleId | undefined,
+  bald: boolean,
+  isFemale: boolean,
+  helmet: EquipmentItem | null,
+  accSet: Set<NpcAccessoryId>,
+  accentColor: string | undefined,
+  outfitColor: string | undefined,
+  beardStyle: NpcBeardStyleId | undefined,
+  hatStyle: NpcHatStyleId | undefined
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const hasAcc =
+    accSet.size > 0 || (beardStyle && beardStyle !== 'none') || hatStyle === 'merchant_cap';
+  const accKey = hasAcc ? Array.from(accSet).sort().join(',') : '';
+  const helmKey = helmet ? `${helmet.visualId}:${helmet.primaryColor}:${helmet.accentColor}` : '';
+  const key = `${headScale.toFixed(2)}|${skinColor}|${hairColor}|${faceStyle ?? ''}|${hairStyle ?? ''}|${bald ? 1 : 0}|${isFemale ? 1 : 0}|${helmKey}|${accKey}|${accentColor ?? ''}|${outfitColor ?? ''}|${beardStyle ?? ''}|${hatStyle ?? ''}`;
+
+  const cached = lruCacheGet(HEAD_FRONT_CACHE, key);
+  if (cached) return cached;
+
+  const off = document.createElement('canvas');
+  off.width = Math.ceil(HEAD_FRONT_BOUNDS.w * HEAD_SPRITE_SCALE);
+  off.height = Math.ceil(HEAD_FRONT_BOUNDS.h * HEAD_SPRITE_SCALE);
+  const octx = off.getContext('2d');
+  if (!octx) return null;
+
+  octx.scale(HEAD_SPRITE_SCALE, HEAD_SPRITE_SCALE);
+  octx.translate(-HEAD_FRONT_BOUNDS.left, -HEAD_FRONT_BOUNDS.top);
+  // Static head/face sprite (no blink/hair flutter) for maximum mobile FPS
+  drawAnimeChibiHead(
+    octx,
+    0,
+    0,
+    0,
+    headScale,
+    skinColor,
+    hairColor,
+    faceStyle,
+    hairStyle,
+    bald,
+    isFemale,
+    0,
+    false,
+    Boolean(helmet)
+  );
+  if (helmet) {
+    drawAnimeHelmetOverlay(octx, helmet, 0, 0, 0);
+  }
+  if (hasAcc) {
+    drawNpcHeadAccessories(
+      octx,
+      accSet,
+      0,
+      0,
+      0,
+      headScale,
+      hairColor,
+      0,
+      accentColor,
+      outfitColor,
+      beardStyle,
+      hatStyle
+    );
+  }
+  lruCacheSet(HEAD_FRONT_CACHE, key, off, HEAD_SPRITE_CACHE_MAX);
+  return off;
+}
+
 function drawAnimeChibiHairBack(
   ctx: CanvasRenderingContext2D,
   headOffsetX: number,
@@ -1365,16 +1491,30 @@ function drawNoviceOrCustomOutfit(
       ? '#451a03'
       : '#94a3b8';
 
-  // 1. Legs & Footwear
-  const leftLegX = -m.legSpacing - stride * 7.5;
-  const rightLegX = m.legSpacing + stride * 7.5;
-  const leftLegY = -14 - Math.max(0, stride) * 3.5;
-  const rightLegY = -14 - Math.max(0, -stride) * 3.5;
+  // 1. Legs & Footwear: Independent alternating steps with hip rotation & knee shortening
+  const leftCycle = stride;
+  const rightCycle = -stride;
 
-  const drawLeg = (lx: number, ly: number, isBack: boolean) => {
+  const drawSingleLeg = (
+    hipX: number,
+    hipY: number,
+    cycle: number,
+    isLeft: boolean,
+    isBack: boolean
+  ) => {
     ctx.save();
-    ctx.translate(lx, ly);
-    ctx.scale(m.legWidthScale, 1);
+    ctx.translate(hipX, hipY);
+    if (cycle !== 0) {
+      const rot = cycle * 0.32;
+      const liftY = Math.max(0, cycle) * -4.2;
+      const scaleY = 1 - Math.max(0, cycle) * 0.12;
+      ctx.rotate(rot);
+      ctx.translate(0, liftY);
+      ctx.scale(m.legWidthScale, scaleY);
+    } else {
+      ctx.scale(m.legWidthScale, 1);
+    }
+
     ctx.fillStyle = isBack ? skinShadow : skinColor;
     ctx.strokeStyle = armor ? INK_COOL : outline;
     ctx.lineWidth = 1.25;
@@ -1474,8 +1614,14 @@ function drawNoviceOrCustomOutfit(
     ctx.restore();
   };
 
-  drawLeg(leftLegX, leftLegY, true);
-  drawLeg(rightLegX, rightLegY, false);
+  // Draw rear swinging leg first, then forward stepping leg for natural depth
+  if (leftCycle <= rightCycle) {
+    drawSingleLeg(-m.legSpacing, -14, leftCycle, true, true);
+    drawSingleLeg(m.legSpacing, -14, rightCycle, false, false);
+  } else {
+    drawSingleLeg(m.legSpacing, -14, rightCycle, false, true);
+    drawSingleLeg(-m.legSpacing, -14, leftCycle, true, false);
+  }
 
   // 2. Đai lưng / Váy xếp ly / Giáp hông có cel-shading & nếp gấp
   const wHW = m.waistHalfW;
@@ -3397,10 +3543,10 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   if (hatStyle && hatStyle !== 'none' && hatStyle !== 'merchant_cap') {
     accSet.add(hatStyle);
   }
-  const effectiveHairStyle: NpcHairStyleId | undefined = strictCustomAppearance
+  const effectiveHairStyle: any = strictCustomAppearance
     ? npcHairStyle
     : (npcHairStyle ?? app.hairStyle);
-  const effectiveFaceStyle: NpcFaceStyleId | undefined = strictCustomAppearance
+  const effectiveFaceStyle: any = strictCustomAppearance
     ? npcFaceStyle
     : (npcFaceStyle ?? app.faceStyle);
 
@@ -3431,13 +3577,14 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   const isCast = pose === 'cast' || castTimer > 0;
   const stride = isRunning ? Math.sin(walkPhase) : 0;
   const breathe = Math.sin(elapsed * 3.2) * 0.9;
+  const torsoBob = isRunning ? Math.abs(Math.sin(walkPhase)) * 2.2 : 0;
+  const effectiveBreathe = breathe + torsoBob;
 
   ctx.save();
 
+  // Avoid slow ctx.filter readbacks on mobile browsers; use lightweight alpha/overlay instead
   if (isClone) {
-    ctx.filter = 'hue-rotate(195deg) saturate(1.25) brightness(0.95)';
-  } else if (hitFlash > 0) {
-    ctx.filter = 'brightness(2.3)';
+    ctx.globalAlpha = 0.78;
   }
 
   // =========================================================================
@@ -3451,7 +3598,7 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
 
   const headTilt = isWindup ? -0.06 : isStrike ? 0.08 : isRunning ? 0.04 : 0;
   const headOffsetX = metrics.headOffsetXExtra;
-  const headOffsetY = breathe * 1.15 + metrics.headOffsetYExtra;
+  const headOffsetY = effectiveBreathe * 1.15 + metrics.headOffsetYExtra;
 
   if (metrics.bodyScaleX !== 1 || metrics.bodyScaleY !== 1) {
     ctx.scale(metrics.bodyScaleX, metrics.bodyScaleY);
@@ -3459,14 +3606,14 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
 
   // 1. Áo choàng / Phụ kiện lưng
   if (cape) {
-    drawAnimeCape(ctx, cape, elapsed, isRunning, breathe);
+    drawAnimeCape(ctx, cape, elapsed, isRunning, effectiveBreathe);
   }
   if (accSet.size > 0) {
     drawNpcBackAccessories(
       ctx,
       accSet,
       metrics,
-      breathe,
+      effectiveBreathe,
       elapsed,
       isRunning,
       app.outfitColor || shirtFill,
@@ -3474,19 +3621,39 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
     );
   }
 
-  // 1b. Tóc sau tách lớp Anime Chibi 2D
-  drawAnimeChibiHairBack(
-    ctx,
-    headOffsetX,
-    headOffsetY,
-    headTilt,
+  // 1b. Tóc sau tách lớp Anime Chibi 2D (cached offscreen static sprite)
+  const cachedHairBack = getCachedHairBackCanvas(
     metrics.headScale,
     app.hairColor || '#1f1726',
     effectiveHairStyle,
-    bald,
-    elapsed,
-    isRunning
+    bald
   );
+  if (cachedHairBack) {
+    ctx.save();
+    ctx.translate(headOffsetX, headOffsetY);
+    ctx.rotate(headTilt);
+    ctx.drawImage(
+      cachedHairBack,
+      HEAD_BACK_BOUNDS.left,
+      HEAD_BACK_BOUNDS.top,
+      HEAD_BACK_BOUNDS.w,
+      HEAD_BACK_BOUNDS.h
+    );
+    ctx.restore();
+  } else if (!bald && effectiveHairStyle && effectiveHairStyle !== 'side_balding') {
+    drawAnimeChibiHairBack(
+      ctx,
+      headOffsetX,
+      headOffsetY,
+      headTilt,
+      metrics.headScale,
+      app.hairColor || '#1f1726',
+      effectiveHairStyle,
+      bald,
+      0,
+      false
+    );
+  }
 
   // 2. Chân, Giày & Trang phục dưới
   drawNoviceOrCustomOutfit(
@@ -3506,7 +3673,7 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   // 3. Tay trái
   ctx.save();
   const leftArmRot = isCast ? -1.45 : isStrike ? -0.75 : stride * 0.45;
-  ctx.translate(-metrics.armOffsetX, -49 + breathe);
+  ctx.translate(-metrics.armOffsetX, -49 + effectiveBreathe);
   ctx.rotate(leftArmRot);
   ctx.scale(metrics.armWidthScale, 1);
   ctx.fillStyle = skinColor;
@@ -3568,15 +3735,15 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   ctx.restore();
 
   // 4. Thân áo & Giáp ngực cel-shading
-  drawCustomTorso(ctx, breathe, outline, skinShadow, isFemale, app, metrics, accentColor, armor);
+  drawCustomTorso(ctx, effectiveBreathe, outline, skinShadow, isFemale, app, metrics, accentColor, armor);
 
   if (accSet.size > 0) {
-    drawNpcTorsoAccessories(ctx, accSet, metrics, breathe, elapsed, accentColor);
+    drawNpcTorsoAccessories(ctx, accSet, metrics, effectiveBreathe, elapsed, accentColor);
   }
 
   // 5. Tay phải + Vũ khí / Vật phẩm cầm tay
   ctx.save();
-  ctx.translate(metrics.armOffsetX - 0.1, -49 + breathe);
+  ctx.translate(metrics.armOffsetX - 0.1, -49 + effectiveBreathe);
   let armAngle = -0.35 - stride * 0.4;
   if (isWindup) {
     armAngle = -1.7;
@@ -3648,12 +3815,8 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
   }
   ctx.restore();
 
-  // 6. Đầu & Tóc Anime Chibi 2D thống nhất
-  drawAnimeChibiHead(
-    ctx,
-    headOffsetX,
-    headOffsetY,
-    headTilt,
+  // 6. Đầu, Mặt, Tóc trước, Mũ giáp & Phụ kiện đầu (cached offscreen static sprite)
+  const cachedHeadFront = getCachedHeadFrontCanvas(
     metrics.headScale,
     skinColor,
     app.hairColor || '#1f1726',
@@ -3661,37 +3824,88 @@ export function drawLayeredHero(opts: DrawLayeredHeroOpts) {
     effectiveHairStyle,
     bald,
     isFemale,
-    elapsed,
-    isRunning,
-    Boolean(helmet)
+    helmet,
+    accSet,
+    accentColor,
+    app.outfitColor,
+    beardStyle,
+    hatStyle
   );
-  if (helmet) {
-    drawAnimeHelmetOverlay(ctx, helmet, headOffsetX, headOffsetY, headTilt);
-  }
-
-  if (
-    accSet.size > 0 ||
-    (beardStyle && beardStyle !== 'none') ||
-    hatStyle === 'merchant_cap'
-  ) {
-    drawNpcHeadAccessories(
+  if (cachedHeadFront) {
+    ctx.save();
+    ctx.translate(headOffsetX, headOffsetY);
+    ctx.rotate(headTilt);
+    ctx.drawImage(
+      cachedHeadFront,
+      HEAD_FRONT_BOUNDS.left,
+      HEAD_FRONT_BOUNDS.top,
+      HEAD_FRONT_BOUNDS.w,
+      HEAD_FRONT_BOUNDS.h
+    );
+    ctx.restore();
+  } else {
+    drawAnimeChibiHead(
       ctx,
-      accSet,
       headOffsetX,
       headOffsetY,
       headTilt,
       metrics.headScale,
+      skinColor,
       app.hairColor || '#1f1726',
-      elapsed,
-      accentColor,
-      app.outfitColor,
-      beardStyle,
-      hatStyle
+      effectiveFaceStyle,
+      effectiveHairStyle,
+      bald,
+      isFemale,
+      0,
+      false,
+      Boolean(helmet)
     );
+    if (helmet) {
+      drawAnimeHelmetOverlay(ctx, helmet, headOffsetX, headOffsetY, headTilt);
+    }
+    if (
+      accSet.size > 0 ||
+      (beardStyle && beardStyle !== 'none') ||
+      hatStyle === 'merchant_cap'
+    ) {
+      drawNpcHeadAccessories(
+        ctx,
+        accSet,
+        headOffsetX,
+        headOffsetY,
+        headTilt,
+        metrics.headScale,
+        app.hairColor || '#1f1726',
+        0,
+        accentColor,
+        app.outfitColor,
+        beardStyle,
+        hatStyle
+      );
+    }
   }
 
   if (heavyShield) {
-    drawHeavyShieldInFront(ctx, heavyShield, isClone, breathe);
+    drawHeavyShieldInFront(ctx, heavyShield, isClone, effectiveBreathe);
+  }
+
+  // Lightweight hit-flash & clone tint without expensive ctx.filter readbacks
+  if (hitFlash > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.45, hitFlash * 2.2)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, -48 + effectiveBreathe * 0.5, 22, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (isClone) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = 'rgba(99, 102, 241, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(0, -48 + effectiveBreathe * 0.5, 22, 44, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   ctx.restore();

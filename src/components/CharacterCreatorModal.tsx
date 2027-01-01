@@ -1,67 +1,36 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { drawHeroPortraitCanvas } from '../chibi/gear.ts';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Dices, Footprints, Pause, Sparkles, X } from 'lucide-react';
+import NpcAvatarSvg, {
+  BEARD_STYLE_OPTIONS,
+  BODY_SHAPE_OPTIONS,
+  BROW_STYLE_OPTIONS,
+  EYE_COLOR_OPTIONS,
+  FACE_ACCESSORY_OPTIONS,
+  FACE_SHAPE_OPTIONS,
+  FACE_STYLE_OPTIONS,
+  HAIR_COLOR_OPTIONS,
+  HAIR_STYLE_OPTIONS,
+  HAT_STYLE_OPTIONS,
+  HELD_ITEM_OPTIONS,
+  MOUTH_STYLE_OPTIONS,
+  OUTFIT_COLOR_OPTIONS,
+  OUTFIT_STYLE_OPTIONS,
+  SKIN_COLOR_OPTIONS,
+  randomizeNpcAppearance,
+  sanitizeNpcAppearance,
+  type NpcAppearance,
+} from './NpcAvatarSvg.tsx';
+import { playerAppearanceToSvgAppearance } from '../chibi/npcBridge.ts';
 import {
   DEFAULT_APPEARANCE_FEMALE,
   DEFAULT_APPEARANCE_MALE,
   type CharacterAppearance,
   type CharacterGender,
   type CharacterProfession,
-  type EquipmentItem,
-  type EquipSlotKey,
-  type FaceStyleId,
-  type HairStyleId,
-  type OutfitStyleId,
 } from '../chibi/types.ts';
 import { sanitizeCharacterName } from '../services/cloudSave.ts';
 
-const EMPTY_EQUIP: Record<EquipSlotKey, EquipmentItem | null> = {
-  leftHand: null,
-  rightHand: null,
-  armor: null,
-  helmet: null,
-  cape: null,
-  ring: null,
-};
-
-const HAIR_STYLES: { id: HairStyleId; label: string; icon: string }[] = [
-  { id: 'classic', label: 'Cổ Điển', icon: '✦' },
-  { id: 'ponytail', label: 'Đuôi Ngựa', icon: '彡' },
-  { id: 'long', label: 'Tóc Dài', icon: '〰' },
-  { id: 'spiky', label: 'Gai Nhọn', icon: '▲' },
-  { id: 'bun', label: 'Búi Tóc', icon: '●' },
-];
-
-const HAIR_COLORS: { color: string; label: string }[] = [
-  { color: '#1f1726', label: 'Đen Tuyền' },
-  { color: '#e2e8f0', label: 'Bạc Tuyết' },
-  { color: '#dc2626', label: 'Huyết Sắc' },
-  { color: '#eab308', label: 'Vàng Kim' },
-  { color: '#8b5cf6', label: 'Lam Tím' },
-];
-
-const FACE_STYLES: { id: FaceStyleId; label: string; eyeColor: string }[] = [
-  { id: 'resolute', label: 'Quyết Tâm', eyeColor: '#ef4444' },
-  { id: 'calm', label: 'Điềm Tĩnh', eyeColor: '#38bdf8' },
-  { id: 'sharp', label: 'Sắc Sảo', eyeColor: '#f59e0b' },
-  { id: 'mystic', label: 'Thần Bí', eyeColor: '#c084fc' },
-  { id: 'fierce', label: 'Dũng Mãnh', eyeColor: '#10b981' },
-];
-
-const OUTFIT_STYLES: { id: OutfitStyleId; label: string; tag: string }[] = [
-  { id: 'novice', label: 'Tân Thủ', tag: 'Áo thun' },
-  { id: 'wanderer', label: 'Lữ Khách', tag: 'Vạt chéo' },
-  { id: 'ronin', label: 'Võ Phục', tag: 'Đai thắt' },
-  { id: 'hunter', label: 'Thợ Săn', tag: 'Giáp da' },
-  { id: 'noble', label: 'Quý Tộc', tag: 'Lễ phục' },
-];
-
-const OUTFIT_COLORS: { color: string; label: string }[] = [
-  { color: '#ffffff', label: 'Trắng Bạc' },
-  { color: '#1e293b', label: 'Đen Dạ' },
-  { color: '#e11d48', label: 'Đỏ Thắm' },
-  { color: '#2563eb', label: 'Lam Chàm' },
-  { color: '#059669', label: 'Lục Bảo' },
-];
+type CreatorTab = 'hair' | 'face' | 'outfit';
 
 interface CharacterCreatorModalProps {
   defaultName?: string;
@@ -79,6 +48,30 @@ interface CharacterCreatorModalProps {
   onClose?: () => void;
 }
 
+function toCharacterAppearance(svgApp: NpcAppearance): CharacterAppearance {
+  const clean = sanitizeNpcAppearance(svgApp);
+  return {
+    hairStyle: clean.hairStyle,
+    hairColor: clean.hairColor,
+    faceStyle: clean.faceStyle,
+    outfitStyle: clean.outfitStyle,
+    outfitColor: clean.outfitColor,
+    skinColor: clean.skinColor,
+    outfitAccentColor: clean.outfitAccentColor,
+    hatStyle: clean.hatStyle,
+    heldItem: clean.heldItem,
+    faceShape: clean.faceShape,
+    browStyle: clean.browStyle,
+    mouthStyle: clean.mouthStyle,
+    eyeColor: clean.eyeColor,
+    faceAccessory: clean.faceAccessory,
+    heightPercent: clean.heightPercent,
+    bodyShape: clean.bodyShape,
+    beardStyle: clean.beardStyle,
+    svgAppearance: clean,
+  };
+}
+
 export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
   defaultName = '',
   defaultGender = 'male',
@@ -92,45 +85,74 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
   const [name, setName] = useState(() => sanitizeCharacterName(defaultName).slice(0, 20));
   const [gender, setGender] = useState<CharacterGender>(defaultGender);
   const [profession, setProfession] = useState<CharacterProfession>(defaultProfession);
-  const [appearance, setAppearance] = useState<CharacterAppearance>(() => {
-    if (defaultAppearance) return { ...defaultAppearance };
-    return defaultGender === 'female' ? { ...DEFAULT_APPEARANCE_FEMALE } : { ...DEFAULT_APPEARANCE_MALE };
-  });
+  const [svgApp, setSvgApp] = useState<NpcAppearance>(() =>
+    playerAppearanceToSvgAppearance(
+      defaultAppearance ??
+        (defaultGender === 'female' ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE),
+      defaultGender,
+      undefined,
+      { applyEquipment: false }
+    )
+  );
 
+  const [activeTab, setActiveTab] = useState<CreatorTab>('hair');
+  const [previewWalk, setPreviewWalk] = useState(false);
+  const [walkPhase, setWalkPhase] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Live real-time canvas animation loop
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!previewWalk) {
+      setWalkPhase(0);
+      return;
+    }
     let rafId = 0;
-    const start = performance.now();
-    const render = (now: number) => {
-      const elapsed = (now - start) / 1000;
-      drawHeroPortraitCanvas(canvas, EMPTY_EQUIP, elapsed, gender, appearance);
-      rafId = requestAnimationFrame(render);
+    let last = performance.now();
+    let phase = 0;
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      phase = (phase + dt * 7.2) % (Math.PI * 2);
+      setWalkPhase(phase);
+      rafId = requestAnimationFrame(tick);
     };
-    rafId = requestAnimationFrame(render);
+    rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [gender, appearance]);
+  }, [previewWalk]);
 
   const cleanName = sanitizeCharacterName(name);
   const isValid = cleanName.length >= 2 && cleanName.length <= 20;
 
+  const updateSvg = (patch: Partial<NpcAppearance>) => {
+    setSvgApp((prev) => sanitizeNpcAppearance({ ...prev, ...patch }));
+  };
+
   const handleGenderSwitch = (newGender: CharacterGender) => {
     if (newGender === gender) return;
     setGender(newGender);
-    setAppearance((prev) => ({
-      ...prev,
-      hairStyle:
-        newGender === 'female' && prev.hairStyle === 'classic'
-          ? 'ponytail'
-          : newGender === 'male' && prev.hairStyle === 'ponytail'
-          ? 'classic'
-          : prev.hairStyle,
-    }));
+    const fb = newGender === 'female' ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE;
+    setSvgApp((prev) =>
+      sanitizeNpcAppearance({
+        ...prev,
+        genderAge: newGender,
+        hairStyle: fb.hairStyle,
+        faceStyle: fb.faceStyle,
+        outfitStyle: fb.outfitStyle,
+        outfitColor: fb.outfitColor,
+        beardStyle: newGender === 'female' ? 'none' : prev.beardStyle,
+      })
+    );
+  };
+
+  const handleRandomize = () => {
+    const rnd = randomizeNpcAppearance();
+    setSvgApp(
+      sanitizeNpcAppearance({
+        ...rnd,
+        genderAge: gender,
+        beardStyle: gender === 'female' ? 'none' : rnd.beardStyle,
+      })
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -142,23 +164,49 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
     setError(null);
     setSubmitting(true);
     try {
-      await onConfirm(cleanName, gender, appearance, profession);
+      await onConfirm(cleanName, gender, toCharacterAppearance(svgApp), profession);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể lưu hồ sơ nhân vật. Vui lòng thử lại.');
+      setError(
+        err instanceof Error ? err.message : 'Không thể lưu hồ sơ nhân vật. Vui lòng thử lại.'
+      );
       setSubmitting(false);
     }
   };
 
+  const selectedLabels = useMemo(
+    () => ({
+      hair: HAIR_STYLE_OPTIONS.find((o) => o.value === svgApp.hairStyle)?.label ?? '',
+      hairColor: HAIR_COLOR_OPTIONS.find((o) => o.color === svgApp.hairColor)?.label ?? 'Tùy chọn',
+      skinColor: SKIN_COLOR_OPTIONS.find((o) => o.color === svgApp.skinColor)?.label ?? 'Tùy chọn',
+      bodyShape: BODY_SHAPE_OPTIONS.find((o) => o.value === svgApp.bodyShape)?.label ?? '',
+      beard: BEARD_STYLE_OPTIONS.find((o) => o.value === svgApp.beardStyle)?.label ?? '',
+      faceShape: FACE_SHAPE_OPTIONS.find((o) => o.value === svgApp.faceShape)?.label ?? '',
+      faceStyle: FACE_STYLE_OPTIONS.find((o) => o.value === svgApp.faceStyle)?.label ?? '',
+      eyeColor: EYE_COLOR_OPTIONS.find((o) => o.color === svgApp.eyeColor)?.label ?? 'Tùy chọn',
+      brow: BROW_STYLE_OPTIONS.find((o) => o.value === svgApp.browStyle)?.label ?? '',
+      mouth: MOUTH_STYLE_OPTIONS.find((o) => o.value === svgApp.mouthStyle)?.label ?? '',
+      accessory:
+        FACE_ACCESSORY_OPTIONS.find((o) => o.value === svgApp.faceAccessory)?.label ?? '',
+      outfit: OUTFIT_STYLE_OPTIONS.find((o) => o.value === svgApp.outfitStyle)?.label ?? '',
+      outfitColor:
+        OUTFIT_COLOR_OPTIONS.find((o) => o.color === svgApp.outfitColor)?.label ?? 'Tùy chọn',
+      accentColor:
+        OUTFIT_COLOR_OPTIONS.find((o) => o.color === svgApp.outfitAccentColor)?.label ?? 'Tùy chọn',
+      hat: HAT_STYLE_OPTIONS.find((o) => o.value === svgApp.hatStyle)?.label ?? '',
+      held: HELD_ITEM_OPTIONS.find((o) => o.value === svgApp.heldItem)?.label ?? '',
+    }),
+    [svgApp]
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#070b10]/92 backdrop-blur-md p-2 sm:p-4">
-      {/* Outer Card with strict max-h to avoid overflowing mobile screen */}
-      <div className="w-full max-w-xl max-h-[90vh] sm:max-h-[86vh] rounded-2xl border border-slate-700/80 bg-[#121821] shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[94vh] sm:max-h-[88vh] rounded-2xl border border-slate-700/80 bg-[#121821] shadow-2xl flex flex-col overflow-hidden">
         {/* Header Bar */}
-        <div className="shrink-0 px-3.5 py-2 sm:px-5 sm:py-3 border-b border-slate-800 bg-[#0d1218] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-amber-400 text-sm">⚔</span>
-            <h2 className="text-sm sm:text-base font-bold text-slate-100 tracking-tight">
-              {mode === 'edit' ? 'Tượng Nữ Thần · Đổi Ngoại Hình' : 'Tạo Nhân Vật'}
+        <div className="shrink-0 px-3.5 py-2.5 sm:px-5 sm:py-3 border-b border-slate-800 bg-[#0d1218] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+            <h2 className="text-sm sm:text-base font-bold text-slate-100 tracking-tight truncate">
+              {mode === 'edit' ? 'Tượng Nữ Thần · Tùy Chỉnh Chibi 2D' : 'Tạo Nhân Vật · Chibi 2D'}
             </h2>
           </div>
           {mode === 'edit' && onClose && (
@@ -166,339 +214,440 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="min-h-[36px] text-slate-400 hover:text-slate-200 text-xs sm:text-sm font-semibold px-2.5 py-1 rounded-lg hover:bg-white/5 cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1 text-slate-300 hover:text-white text-xs sm:text-sm font-semibold px-2.5 py-1 rounded-lg hover:bg-white/5 whitespace-nowrap cursor-pointer"
             >
-              ✕ Đóng
+              <X className="w-4 h-4" />
+              Đóng
             </button>
           )}
         </div>
 
-        {/* 2-Column Body: 40% Left (Preview & Name & Gender) | 60% Right (Scrollable Customization Grid) */}
         <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
-          <div className="flex-1 min-h-0 grid grid-cols-[40%_60%] overflow-hidden">
-            {/* Left Column (40%): Live Preview, Name input, Gender switch */}
-            <div className="flex flex-col items-center justify-between bg-[#0a0f16] border-r border-slate-800/90 p-2 sm:p-4 gap-2 overflow-y-auto">
-              {/* Canvas Preview */}
-              <div className="w-full flex flex-col items-center">
-                <div className="relative rounded-xl overflow-hidden border border-amber-500/30 bg-[#090d13] shadow-[0_0_12px_rgba(0,0,0,0.6)]">
-                  <canvas
-                    ref={canvasRef}
-                    width={180}
-                    height={192}
-                    className="block w-[112px] h-[120px] sm:w-[150px] sm:h-[160px]"
-                  />
-                  <div className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-mono text-amber-300 border border-amber-500/25">
-                    {gender === 'male' ? '♂' : '♀'}
+          {/* Responsive Body: stacked compact header on mobile, 2-col on desktop */}
+          <div className="flex-1 min-h-0 flex flex-col sm:grid sm:grid-cols-[36%_64%] overflow-hidden">
+            {/* Preview & Core Identity */}
+            <div className="shrink-0 sm:shrink bg-[#0a0f16] border-b sm:border-b-0 sm:border-r border-slate-800/90 p-3 sm:p-4 sm:overflow-y-auto">
+              <div className="flex sm:flex-col items-center gap-3 sm:gap-3.5">
+                {/* Live Chibi SVG Preview */}
+                <div className="flex flex-col items-center shrink-0">
+                  <div className="relative w-[104px] h-[132px] sm:w-[168px] sm:h-[212px] rounded-xl border border-amber-500/35 bg-[radial-gradient(circle_at_50%_65%,#1e293b_0%,#090d13_78%)] shadow-[0_0_20px_rgba(0,0,0,0.55)] overflow-hidden flex items-end justify-center p-1.5">
+                    <NpcAvatarSvg
+                      appearance={svgApp}
+                      npcName={cleanName || 'Hiệp Sĩ'}
+                      dialogue=""
+                      className="w-full h-full"
+                      isMoving={previewWalk}
+                      walkPhase={walkPhase}
+                    />
+                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[11px] font-bold text-amber-300 border border-amber-500/25 leading-none">
+                      {gender === 'male' ? '♂' : '♀'}
+                    </span>
+                  </div>
+
+                  {/* Preview Controls */}
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewWalk((v) => !v)}
+                      className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                        previewWalk
+                          ? 'border-emerald-400/70 bg-emerald-500/15 text-emerald-200'
+                          : 'border-slate-700 bg-[#141c27] text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {previewWalk ? <Pause className="w-3.5 h-3.5" /> : <Footprints className="w-3.5 h-3.5" />}
+                      {previewWalk ? 'Đứng yên' : 'Đi bộ'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRandomize}
+                      title="Tạo ngoại hình ngẫu nhiên"
+                      className="min-h-[34px] px-2.5 rounded-lg border border-slate-700 bg-[#141c27] text-[11px] font-semibold text-amber-300 hover:border-amber-400/70 hover:bg-amber-500/10 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+                    >
+                      <Dices className="w-3.5 h-3.5" />
+                      Ngẫu nhiên
+                    </button>
                   </div>
                 </div>
 
-                {/* Live Name label */}
-                <p className="mt-1.5 font-bold text-xs sm:text-sm text-slate-100 text-center truncate w-full px-1">
-                  {cleanName || 'Chưa đặt tên'}
-                </p>
-              </div>
+                {/* Name, Gender, Profession */}
+                <div className="flex-1 min-w-0 w-full space-y-2.5">
+                  <div className="space-y-1">
+                    <div className="flex justify-between items-center text-[11px] text-slate-400">
+                      <label htmlFor="char-name-input" className="font-semibold text-slate-200">
+                        Tên nhân vật
+                      </label>
+                      <span className="font-mono tabular-nums text-slate-500">
+                        {cleanName.length}/20
+                      </span>
+                    </div>
+                    <input
+                      id="char-name-input"
+                      type="text"
+                      maxLength={20}
+                      value={name}
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      placeholder="Nhập tên (2–20 ký tự)..."
+                      className="w-full h-10 rounded-lg border border-slate-700 bg-[#121821] px-2.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400/30"
+                    />
+                  </div>
 
-              {/* Character Name Input */}
-              <div className="w-full space-y-1">
-                <div className="flex justify-between items-center text-[10px] sm:text-xs text-slate-400">
-                  <label htmlFor="char-name-input" className="font-medium text-slate-300 truncate">
-                    Tên (2–20)
-                  </label>
-                  <span className="font-mono tabular-nums text-slate-500">
-                    {cleanName.length}/20
-                  </span>
-                </div>
-                <input
-                  id="char-name-input"
-                  type="text"
-                  maxLength={20}
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="Nhập tên..."
-                  className="w-full h-10 rounded-lg border border-slate-700 bg-[#121821] px-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-600 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400/30"
-                />
-              </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleGenderSwitch('male')}
+                      className={`min-h-[38px] rounded-xl border flex items-center justify-center gap-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                        gender === 'male'
+                          ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                          : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="text-sky-400">♂</span> Nam
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleGenderSwitch('female')}
+                      className={`min-h-[38px] rounded-xl border flex items-center justify-center gap-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                        gender === 'female'
+                          ? 'border-pink-400 bg-pink-500/20 text-pink-100'
+                          : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="text-pink-400">♀</span> Nữ
+                    </button>
+                  </div>
 
-              {/* Gender Switch Buttons (2 compact buttons with ♂ & ♀) */}
-              <div className="w-full space-y-1">
-                <span className="block text-[10px] sm:text-xs text-slate-400 font-medium">Giới tính</span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleGenderSwitch('male')}
-                    className={`min-h-[44px] rounded-xl border flex items-center justify-center gap-1 text-xs font-bold transition-all cursor-pointer ${
-                      gender === 'male'
-                        ? 'border-sky-400 bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40 shadow-[0_0_8px_rgba(56,189,248,0.25)]'
-                        : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                    }`}
-                  >
-                    <span className="text-sm font-extrabold text-sky-400">♂</span>
-                    <span>Nam</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleGenderSwitch('female')}
-                    className={`min-h-[44px] rounded-xl border flex items-center justify-center gap-1 text-xs font-bold transition-all cursor-pointer ${
-                      gender === 'female'
-                        ? 'border-pink-400 bg-pink-500/20 text-pink-200 ring-1 ring-pink-400/40 shadow-[0_0_8px_rgba(244,114,182,0.25)]'
-                        : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                    }`}
-                  >
-                    <span className="text-sm font-extrabold text-pink-400">♀</span>
-                    <span>Nữ</span>
-                  </button>
-                </div>
-              </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setProfession('adventurer')}
+                      className={`min-h-[36px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        profession === 'adventurer'
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                          : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                      }`}
+                    >
+                      Mạo hiểm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProfession('farmer')}
+                      className={`min-h-[36px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        profession === 'farmer'
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                          : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                      }`}
+                    >
+                      Nông dân
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProfession('blacksmith')}
+                      className={`min-h-[36px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        profession === 'blacksmith'
+                          ? 'border-orange-400 bg-orange-500/20 text-orange-100'
+                          : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                      }`}
+                    >
+                      Thợ rèn
+                    </button>
+                  </div>
 
-              {/* Profession Switch Buttons */}
-              <div className="w-full space-y-1">
-                <span className="block text-[10px] sm:text-xs text-slate-400 font-medium">Nghề nghiệp</span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setProfession('adventurer')}
-                    className={`col-span-2 min-h-[38px] rounded-xl border px-2 flex items-center justify-center text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                      profession === 'adventurer'
-                        ? 'border-amber-400 bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40'
-                        : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                    }`}
-                  >
-                    <span>Mạo Hiểm Giả</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProfession('farmer')}
-                    className={`min-h-[38px] rounded-xl border px-1.5 flex items-center justify-center text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                      profession === 'farmer'
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/40'
-                        : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                    }`}
-                  >
-                    <span>Nông Dân</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProfession('blacksmith')}
-                    className={`min-h-[38px] rounded-xl border px-1.5 flex items-center justify-center text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                      profession === 'blacksmith'
-                        ? 'border-orange-400 bg-orange-500/20 text-orange-200 ring-1 ring-orange-400/40'
-                        : 'border-slate-800 bg-[#121821] text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                    }`}
-                  >
-                    <span>Thợ Rèn</span>
-                  </button>
+                  {error && (
+                    <p className="text-[11px] text-rose-400 leading-tight">{error}</p>
+                  )}
                 </div>
               </div>
-
-              {/* Error notice if any */}
-              {error && (
-                <p className="w-full text-[10px] text-rose-400 text-center leading-tight">
-                  {error}
-                </p>
-              )}
             </div>
 
-            {/* Right Column (60%): Vertical Scroll Area with 5 Inventory Grid Sections */}
-            <div className="flex flex-col p-2 sm:p-4 overflow-y-auto space-y-3.5 bg-[#121821]">
-              {/* Section 1: Kiểu tóc */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200 flex items-center gap-1">
-                    <span className="text-amber-400 text-[11px]">✦</span> Kiểu Tóc
-                  </span>
-                  <span className="text-[11px] text-amber-400/90 font-medium">
-                    {HAIR_STYLES.find((h) => h.id === appearance.hairStyle)?.label}
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {HAIR_STYLES.map((style) => {
-                    const isSelected = appearance.hairStyle === style.id;
-                    return (
-                      <button
-                        key={style.id}
-                        type="button"
-                        onClick={() => setAppearance((prev) => ({ ...prev, hairStyle: style.id }))}
-                        title={style.label}
-                        className={`h-11 min-w-[42px] rounded-xl border flex flex-col items-center justify-center p-1 transition-all ${
-                          isSelected
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-200 ring-2 ring-amber-400/40 shadow-[0_0_8px_rgba(251,191,36,0.35)]'
-                            : 'border-slate-700/80 bg-[#18202b] text-slate-400 hover:border-slate-500 hover:text-slate-200'
-                        }`}
-                      >
-                        <span className="text-xs font-bold leading-none">{style.icon}</span>
-                        <span className="text-[9px] mt-0.5 font-medium leading-none truncate max-w-full">
-                          {style.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+            {/* Right Column: Tabbed Chibi Customization */}
+            <div className="flex-1 min-h-0 flex flex-col bg-[#121821] overflow-hidden">
+              {/* Tabs */}
+              <div className="shrink-0 grid grid-cols-3 border-b border-slate-800 bg-[#0e141c] px-2 pt-2 gap-1">
+                {(
+                  [
+                    { id: 'hair', label: 'Tóc & Dáng' },
+                    { id: 'face', label: 'Khuôn mặt' },
+                    { id: 'outfit', label: 'Trang phục' },
+                  ] as const
+                ).map((tab) => {
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`min-h-[40px] rounded-t-lg border-x border-t text-xs sm:text-[13px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'border-slate-700 bg-[#121821] text-amber-300'
+                          : 'border-transparent bg-transparent text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Section 2: Màu tóc */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200 flex items-center gap-1">
-                    <span className="text-amber-400 text-[11px]">🎨</span> Màu Tóc
-                  </span>
-                  <span className="text-[11px] text-slate-300 font-medium">
-                    {HAIR_COLORS.find((c) => c.color === appearance.hairColor)?.label || 'Tùy chọn'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {HAIR_COLORS.map((hc) => {
-                    const isSelected = appearance.hairColor === hc.color;
-                    return (
-                      <button
-                        key={hc.color}
-                        type="button"
-                        onClick={() => setAppearance((prev) => ({ ...prev, hairColor: hc.color }))}
-                        title={hc.label}
-                        className={`h-11 min-w-[42px] rounded-xl border flex flex-col items-center justify-center p-1 transition-all ${
-                          isSelected
-                            ? 'border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/40 shadow-[0_0_8px_rgba(251,191,36,0.35)]'
-                            : 'border-slate-700/80 bg-[#18202b] hover:border-slate-500'
-                        }`}
-                      >
-                        <span
-                          className="w-4 h-4 rounded-full border border-black/40 shadow-inner"
-                          style={{ backgroundColor: hc.color }}
-                        />
-                        <span className="text-[8.5px] mt-1 text-slate-300 font-medium leading-none truncate max-w-full">
-                          {hc.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {/* Scrollable Tab Content */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4">
+                {activeTab === 'hair' && (
+                  <>
+                    <OptionGroup label="Kiểu tóc" valueLabel={selectedLabels.hair}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {HAIR_STYLE_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.hairStyle === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ hairStyle: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
 
-              {/* Section 3: Nét mặt & Thần thái */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200 flex items-center gap-1">
-                    <span className="text-amber-400 text-[11px]">👁</span> Nét Mặt & Ánh Mắt
-                  </span>
-                  <span className="text-[11px] text-amber-400/90 font-medium">
-                    {FACE_STYLES.find((f) => f.id === appearance.faceStyle)?.label}
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {FACE_STYLES.map((face) => {
-                    const isSelected = appearance.faceStyle === face.id;
-                    return (
-                      <button
-                        key={face.id}
-                        type="button"
-                        onClick={() => setAppearance((prev) => ({ ...prev, faceStyle: face.id }))}
-                        title={face.label}
-                        className={`h-11 min-w-[42px] rounded-xl border flex flex-col items-center justify-center p-1 transition-all ${
-                          isSelected
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-200 ring-2 ring-amber-400/40 shadow-[0_0_8px_rgba(251,191,36,0.35)]'
-                            : 'border-slate-700/80 bg-[#18202b] text-slate-400 hover:border-slate-500 hover:text-slate-200'
-                        }`}
-                      >
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-black/50 shadow-inner flex items-center justify-center"
-                          style={{ backgroundColor: face.eyeColor }}
-                        >
-                          <span className="w-1 h-1 rounded-full bg-white opacity-80" />
-                        </span>
-                        <span className="text-[8.5px] mt-1 font-medium leading-none truncate max-w-full">
-                          {face.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    <OptionGroup label="Màu tóc" valueLabel={selectedLabels.hairColor}>
+                      <div className="grid grid-cols-7 gap-1.5">
+                        {HAIR_COLOR_OPTIONS.map((opt) => (
+                          <ColorSwatchButton
+                            key={opt.color}
+                            color={opt.color}
+                            title={opt.label}
+                            active={svgApp.hairColor === opt.color}
+                            onClick={() => updateSvg({ hairColor: opt.color })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
 
-              {/* Section 4: Quần áo */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200 flex items-center gap-1">
-                    <span className="text-amber-400 text-[11px]">🥋</span> Kiểu Quần Áo
-                  </span>
-                  <span className="text-[11px] text-amber-400/90 font-medium">
-                    {OUTFIT_STYLES.find((o) => o.id === appearance.outfitStyle)?.label}
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {OUTFIT_STYLES.map((outfit) => {
-                    const isSelected = appearance.outfitStyle === outfit.id;
-                    return (
-                      <button
-                        key={outfit.id}
-                        type="button"
-                        onClick={() => setAppearance((prev) => ({ ...prev, outfitStyle: outfit.id }))}
-                        title={outfit.label}
-                        className={`h-11 min-w-[42px] rounded-xl border flex flex-col items-center justify-center p-1 transition-all ${
-                          isSelected
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-200 ring-2 ring-amber-400/40 shadow-[0_0_8px_rgba(251,191,36,0.35)]'
-                            : 'border-slate-700/80 bg-[#18202b] text-slate-400 hover:border-slate-500 hover:text-slate-200'
-                        }`}
-                      >
-                        <span className="text-xs font-bold leading-none">⚔</span>
-                        <span className="text-[8.5px] mt-1 font-medium leading-none truncate max-w-full">
-                          {outfit.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    <OptionGroup label="Màu da" valueLabel={selectedLabels.skinColor}>
+                      <div className="grid grid-cols-7 gap-1.5">
+                        {SKIN_COLOR_OPTIONS.map((opt) => (
+                          <ColorSwatchButton
+                            key={opt.color}
+                            color={opt.color}
+                            title={opt.label}
+                            active={svgApp.skinColor === opt.color}
+                            onClick={() => updateSvg({ skinColor: opt.color })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
 
-              {/* Section 5: Màu trang phục */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200 flex items-center gap-1">
-                    <span className="text-amber-400 text-[11px]">🛡</span> Màu Trang Phục
-                  </span>
-                  <span className="text-[11px] text-slate-300 font-medium">
-                    {OUTFIT_COLORS.find((oc) => oc.color === appearance.outfitColor)?.label || 'Tùy chọn'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {OUTFIT_COLORS.map((oc) => {
-                    const isSelected = appearance.outfitColor === oc.color;
-                    return (
-                      <button
-                        key={oc.color}
-                        type="button"
-                        onClick={() => setAppearance((prev) => ({ ...prev, outfitColor: oc.color }))}
-                        title={oc.label}
-                        className={`h-11 min-w-[42px] rounded-xl border flex flex-col items-center justify-center p-1 transition-all ${
-                          isSelected
-                            ? 'border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/40 shadow-[0_0_8px_rgba(251,191,36,0.35)]'
-                            : 'border-slate-700/80 bg-[#18202b] hover:border-slate-500'
-                        }`}
-                      >
-                        <span
-                          className="w-4 h-4 rounded-full border border-black/40 shadow-inner"
-                          style={{ backgroundColor: oc.color }}
-                        />
-                        <span className="text-[8.5px] mt-1 text-slate-300 font-medium leading-none truncate max-w-full">
-                          {oc.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                    <OptionGroup label="Vóc dáng" valueLabel={selectedLabels.bodyShape}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {BODY_SHAPE_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.bodyShape === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ bodyShape: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup
+                      label="Chiều cao"
+                      valueLabel={`${svgApp.heightPercent}%`}
+                      monoValue
+                    >
+                      <input
+                        type="range"
+                        min={75}
+                        max={125}
+                        step={1}
+                        value={svgApp.heightPercent}
+                        onChange={(e) => updateSvg({ heightPercent: Number(e.target.value) })}
+                        className="w-full accent-amber-400 cursor-pointer"
+                      />
+                    </OptionGroup>
+
+                    {gender !== 'female' && (
+                      <OptionGroup label="Râu" valueLabel={selectedLabels.beard}>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                          {BEARD_STYLE_OPTIONS.map((opt) => (
+                            <TextOptionButton
+                              key={opt.value}
+                              active={svgApp.beardStyle === opt.value}
+                              label={opt.label}
+                              onClick={() => updateSvg({ beardStyle: opt.value })}
+                            />
+                          ))}
+                        </div>
+                      </OptionGroup>
+                    )}
+                  </>
+                )}
+
+                {activeTab === 'face' && (
+                  <>
+                    <OptionGroup label="Hình dáng mặt" valueLabel={selectedLabels.faceShape}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {FACE_SHAPE_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.faceShape === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ faceShape: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Đôi mắt & Biểu cảm" valueLabel={selectedLabels.faceStyle}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {FACE_STYLE_OPTIONS.filter((o) => !o.label.includes('(cũ)')).map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.faceStyle === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ faceStyle: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Màu mắt" valueLabel={selectedLabels.eyeColor}>
+                      <div className="grid grid-cols-6 gap-1.5">
+                        {EYE_COLOR_OPTIONS.map((opt) => (
+                          <ColorSwatchButton
+                            key={opt.color}
+                            color={opt.color}
+                            title={opt.label}
+                            active={svgApp.eyeColor === opt.color}
+                            onClick={() => updateSvg({ eyeColor: opt.color })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Chân mày" valueLabel={selectedLabels.brow}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {BROW_STYLE_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.browStyle === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ browStyle: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Miệng" valueLabel={selectedLabels.mouth}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {MOUTH_STYLE_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.mouthStyle === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ mouthStyle: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Phụ kiện mặt" valueLabel={selectedLabels.accessory}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {FACE_ACCESSORY_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.faceAccessory === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ faceAccessory: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+                  </>
+                )}
+
+                {activeTab === 'outfit' && (
+                  <>
+                    <OptionGroup label="Trang phục" valueLabel={selectedLabels.outfit}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {OUTFIT_STYLE_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.outfitStyle === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ outfitStyle: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Màu áo chính" valueLabel={selectedLabels.outfitColor}>
+                      <div className="grid grid-cols-7 gap-1.5">
+                        {OUTFIT_COLOR_OPTIONS.map((opt) => (
+                          <ColorSwatchButton
+                            key={`main-${opt.color}`}
+                            color={opt.color}
+                            title={opt.label}
+                            active={svgApp.outfitColor === opt.color}
+                            onClick={() => updateSvg({ outfitColor: opt.color })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Màu viền nhấn" valueLabel={selectedLabels.accentColor}>
+                      <div className="grid grid-cols-7 gap-1.5">
+                        {OUTFIT_COLOR_OPTIONS.map((opt) => (
+                          <ColorSwatchButton
+                            key={`accent-${opt.color}`}
+                            color={opt.color}
+                            title={opt.label}
+                            active={svgApp.outfitAccentColor === opt.color}
+                            onClick={() => updateSvg({ outfitAccentColor: opt.color })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Mũ / Phụ kiện đầu" valueLabel={selectedLabels.hat}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {HAT_STYLE_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.hatStyle === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ hatStyle: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+
+                    <OptionGroup label="Vật phẩm cầm tay" valueLabel={selectedLabels.held}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {HELD_ITEM_OPTIONS.map((opt) => (
+                          <TextOptionButton
+                            key={opt.value}
+                            active={svgApp.heldItem === opt.value}
+                            label={opt.label}
+                            onClick={() => updateSvg({ heldItem: opt.value })}
+                          />
+                        ))}
+                      </div>
+                    </OptionGroup>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Bottom Action Bar (Fixed, never clipped!) */}
+          {/* Bottom Action Bar */}
           <div className="shrink-0 p-3 sm:p-4 border-t border-slate-800 bg-[#0d1218] flex items-center gap-3">
             {mode === 'edit' ? (
               <button
                 type="button"
                 onClick={onClose}
                 disabled={submitting}
-                className="min-h-[44px] px-4 rounded-xl border border-slate-700 bg-[#161f28] text-xs sm:text-sm font-semibold text-slate-300 hover:border-slate-500 hover:text-slate-100 whitespace-nowrap transition-colors"
+                className="min-h-[42px] px-4 rounded-xl border border-slate-700 bg-[#161f28] text-xs sm:text-sm font-semibold text-slate-300 hover:border-slate-500 hover:text-slate-100 whitespace-nowrap transition-colors cursor-pointer"
               >
                 Hủy
               </button>
@@ -508,7 +657,7 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
                   type="button"
                   onClick={onSignOut}
                   disabled={submitting}
-                  className="min-h-[44px] px-3.5 sm:px-4 rounded-xl border border-slate-700 bg-[#161f28] text-xs sm:text-sm font-semibold text-slate-400 hover:border-slate-500 hover:text-slate-200 whitespace-nowrap transition-colors disabled:opacity-50"
+                  className="min-h-[42px] px-3.5 sm:px-4 rounded-xl border border-slate-700 bg-[#161f28] text-xs sm:text-sm font-semibold text-slate-400 hover:border-slate-500 hover:text-slate-200 whitespace-nowrap transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   Đổi tài khoản
                 </button>
@@ -518,13 +667,13 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
             <button
               type="submit"
               disabled={!isValid || submitting}
-              className="flex-1 min-h-[44px] rounded-xl bg-gradient-to-r from-amber-600 to-rose-600 px-5 text-xs sm:text-sm font-bold text-white shadow-lg hover:from-amber-500 hover:to-rose-500 whitespace-nowrap transition-all disabled:opacity-45 disabled:cursor-not-allowed border border-amber-400/30"
+              className="flex-1 min-h-[42px] rounded-xl bg-gradient-to-r from-amber-600 to-rose-600 px-5 text-xs sm:text-sm font-bold text-white shadow-lg hover:from-amber-500 hover:to-rose-500 whitespace-nowrap transition-all disabled:opacity-45 disabled:cursor-not-allowed border border-amber-400/30 cursor-pointer"
             >
               {submitting
                 ? 'Đang lưu...'
                 : mode === 'edit'
-                ? 'Lưu Ngoại Hình'
-                : 'Bắt Đầu Phiêu Lưu'}
+                  ? 'Lưu Ngoại Hình Chibi'
+                  : 'Bắt Đầu Phiêu Lưu'}
             </button>
           </div>
         </form>
@@ -532,3 +681,90 @@ export const CharacterCreatorModal: React.FC<CharacterCreatorModalProps> = ({
     </div>
   );
 };
+
+function OptionGroup({
+  label,
+  valueLabel,
+  monoValue = false,
+  children,
+}: {
+  label: string;
+  valueLabel?: string;
+  monoValue?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-semibold text-slate-200">{label}</span>
+        {valueLabel && (
+          <span
+            className={`text-[11px] font-medium text-amber-300/90 truncate ${
+              monoValue ? 'font-mono tabular-nums' : ''
+            }`}
+          >
+            {valueLabel}
+          </span>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function TextOptionButton({
+  active,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-medium leading-tight text-center transition-colors cursor-pointer ${
+        active
+          ? 'border-amber-400 bg-amber-500/20 text-amber-100 ring-1 ring-amber-400/40'
+          : 'border-slate-700/80 bg-[#18202b] text-slate-300 hover:border-slate-500 hover:text-white'
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function ColorSwatchButton({
+  color,
+  title,
+  active,
+  onClick,
+}: {
+  color: string;
+  title: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      className={`h-9 w-full rounded-lg border flex items-center justify-center transition-transform cursor-pointer ${
+        active
+          ? 'border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/45 scale-105'
+          : 'border-slate-700/80 bg-[#18202b] hover:border-slate-500'
+      }`}
+    >
+      <span
+        className="w-5 h-5 rounded-full border border-black/45 shadow-inner"
+        style={{ backgroundColor: color }}
+      />
+    </button>
+  );
+}
+
+export default CharacterCreatorModal;

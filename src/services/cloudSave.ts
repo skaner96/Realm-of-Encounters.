@@ -520,32 +520,58 @@ export function sanitizeAppearance(
   if (!raw || typeof raw !== 'object') return { ...fallback };
   const obj = raw as Record<string, unknown>;
   const hairStyle =
-    obj.hairStyle === 'classic' ||
-    obj.hairStyle === 'ponytail' ||
-    obj.hairStyle === 'long' ||
-    obj.hairStyle === 'spiky' ||
-    obj.hairStyle === 'bun'
-      ? obj.hairStyle
+    typeof obj.hairStyle === 'string' && obj.hairStyle.trim()
+      ? truncStr(obj.hairStyle, 40, fallback.hairStyle)
       : fallback.hairStyle;
   const hairColor = truncStr(obj.hairColor, 32, fallback.hairColor);
   const faceStyle =
-    obj.faceStyle === 'resolute' ||
-    obj.faceStyle === 'calm' ||
-    obj.faceStyle === 'sharp' ||
-    obj.faceStyle === 'mystic' ||
-    obj.faceStyle === 'fierce'
-      ? obj.faceStyle
+    typeof obj.faceStyle === 'string' && obj.faceStyle.trim()
+      ? truncStr(obj.faceStyle, 40, fallback.faceStyle)
       : fallback.faceStyle;
   const outfitStyle =
-    obj.outfitStyle === 'novice' ||
-    obj.outfitStyle === 'wanderer' ||
-    obj.outfitStyle === 'ronin' ||
-    obj.outfitStyle === 'hunter' ||
-    obj.outfitStyle === 'noble'
-      ? obj.outfitStyle
+    typeof obj.outfitStyle === 'string' && obj.outfitStyle.trim()
+      ? truncStr(obj.outfitStyle, 40, fallback.outfitStyle)
       : fallback.outfitStyle;
   const outfitColor = truncStr(obj.outfitColor, 32, fallback.outfitColor);
-  return { hairStyle, hairColor, faceStyle, outfitStyle, outfitColor };
+  const skinColor = typeof obj.skinColor === 'string' ? truncStr(obj.skinColor, 32, fallback.skinColor) : fallback.skinColor;
+  const outfitAccentColor =
+    typeof obj.outfitAccentColor === 'string'
+      ? truncStr(obj.outfitAccentColor, 32, fallback.outfitAccentColor || '#38bdf8')
+      : fallback.outfitAccentColor;
+  const hatStyle = typeof obj.hatStyle === 'string' ? truncStr(obj.hatStyle, 32, 'none') : 'none';
+  const heldItem = typeof obj.heldItem === 'string' ? truncStr(obj.heldItem, 32, 'short_sword') : 'short_sword';
+  const eyeColor = typeof obj.eyeColor === 'string' ? truncStr(obj.eyeColor, 32, fallback.eyeColor || '#38bdf8') : fallback.eyeColor;
+  const browStyle = typeof obj.browStyle === 'string' ? truncStr(obj.browStyle, 32, fallback.browStyle || 'gentle') : fallback.browStyle;
+  const mouthStyle = typeof obj.mouthStyle === 'string' ? truncStr(obj.mouthStyle, 32, fallback.mouthStyle || 'soft_smile') : fallback.mouthStyle;
+  const faceShape = typeof obj.faceShape === 'string' ? truncStr(obj.faceShape, 32, fallback.faceShape || 'round') : fallback.faceShape;
+  const faceAccessory = typeof obj.faceAccessory === 'string' ? truncStr(obj.faceAccessory, 32, 'none') : 'none';
+  const rawBodyShape = typeof obj.bodyShape === 'string' ? truncStr(obj.bodyShape, 32, 'balanced') : 'balanced';
+  const bodyShape = rawBodyShape === 'normal' ? 'balanced' : rawBodyShape;
+  const beardStyle = typeof obj.beardStyle === 'string' ? truncStr(obj.beardStyle, 32, 'none') : 'none';
+  const heightPercent =
+    typeof obj.heightPercent === 'number' && Number.isFinite(obj.heightPercent)
+      ? Math.max(75, Math.min(125, Math.round(obj.heightPercent)))
+      : fallback.heightPercent ?? 100;
+
+  return {
+    hairStyle,
+    hairColor,
+    faceStyle,
+    outfitStyle,
+    outfitColor,
+    skinColor,
+    outfitAccentColor,
+    hatStyle,
+    heldItem,
+    eyeColor,
+    browStyle,
+    mouthStyle,
+    faceShape,
+    faceAccessory,
+    bodyShape,
+    beardStyle,
+    heightPercent,
+  };
 }
 
 export function sanitizeCharacterName(raw: string): string {

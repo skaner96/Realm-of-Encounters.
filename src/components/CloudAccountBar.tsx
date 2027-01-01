@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Cloud, CloudOff, Download, Loader2, LogIn, LogOut, RefreshCw, Save, Trash2, X } from 'lucide-react';
+import { Cloud, CloudOff, Download, GitCompare, Loader2, LogIn, LogOut, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { DEV_DISABLE_CLOUD_SAVE } from '../services/cloudSave.ts';
 
@@ -8,6 +8,7 @@ interface CloudAccountBarProps {
   onManualSave: () => Promise<boolean>;
   onManualLoad: () => Promise<boolean>;
   onDeleteSave?: () => Promise<boolean>;
+  onOpenGitHubSync?: () => void;
 }
 
 function formatSavedTime(date: Date | null): string {
@@ -24,6 +25,7 @@ export const CloudAccountBar: React.FC<CloudAccountBarProps> = ({
   onManualSave,
   onManualLoad,
   onDeleteSave,
+  onOpenGitHubSync,
 }) => {
   const {
     authReady,
@@ -318,6 +320,22 @@ export const CloudAccountBar: React.FC<CloudAccountBarProps> = ({
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Đăng xuất</span>
+              </button>
+            </div>
+          )}
+
+          {onOpenGitHubSync && (
+            <div className="mt-2.5 pt-2.5 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenGitHubSync();
+                }}
+                className="flex w-full min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/20 hover:border-sky-300/50 whitespace-nowrap transition-colors cursor-pointer"
+              >
+                <GitCompare className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                <span>Kiểm tra đồng bộ GitHub</span>
               </button>
             </div>
           )}

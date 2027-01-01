@@ -48,7 +48,11 @@ import {
   getDynamicVisualImageSrc,
   shouldRemoveBgForVisual,
 } from './dynamicRenderer.ts';
-import { drawCustomNpcPartsCanvasLayer, getNpcSvgCanvasSprite } from './npcBridge.ts';
+import {
+  drawCustomNpcPartsCanvasLayer,
+  getNpcSvgCanvasSprite,
+  getPlayerSvgCanvasSprite,
+} from './npcBridge.ts';
 import {
   DEFAULT_APPEARANCE_FEMALE,
   DEFAULT_APPEARANCE_MALE,
@@ -111,6 +115,9 @@ export interface FirstPersonSceneState {
   swordSwingTimer: number;
   swordSwingColor: string;
   player: PlayerState;
+  playerAppearance?: CharacterAppearance;
+  playerGender?: CharacterGender;
+  playerName?: string;
   equippedGear?: Record<EquipSlotKey, EquipmentItem | null>;
   graveProps?: GraveProp[];
   customPropItems?: { prop: GraveProp; item: EditorPlacedItem }[];
@@ -2683,7 +2690,8 @@ export function renderFirstPersonScene(
             }
           }
 
-          const svgSprite = getNpcSvgCanvasSprite(npc);
+          const moving = Math.hypot(npc.vx, npc.vy) > 6;
+          const svgSprite = getNpcSvgCanvasSprite(npc, moving, npc.walkPhase);
           if (svgSprite && svgSprite.ready) {
             if (npc.kind === 'gate_guard') {
               ctx.strokeStyle = 'rgba(148, 163, 184, 0.48)';
@@ -2717,11 +2725,9 @@ export function renderFirstPersonScene(
               ctx.stroke();
             }
 
-            const moving = Math.hypot(npc.vx, npc.vy) > 6;
             const bobY = moving
-              ? -Math.abs(Math.sin(npc.walkPhase)) * 3.6
+              ? 0
               : Math.sin(elapsed * 2.6 + npc.id) * 1.1;
-            const tilt = moving ? Math.sin(npc.walkPhase) * 0.05 : 0;
             const extraScale =
               npc.customAppearance?.scale && svgSprite.appearance.heightPercent > 0
                 ? Math.max(0.85, Math.min(1.4, (npc.customAppearance.scale * 100) / svgSprite.appearance.heightPercent))
@@ -2733,7 +2739,6 @@ export function renderFirstPersonScene(
             try {
               ctx.translate(pr.sx, pr.sy + bobY * s);
               ctx.scale(npc.facing, 1);
-              if (tilt !== 0) ctx.rotate(tilt);
               ctx.drawImage(svgSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
             } finally {
               ctx.restore();
@@ -3113,22 +3118,40 @@ export function renderFirstPersonScene(
         ctx.ellipse(pr.sx, pr.sy, 28 * s, 9 * s, 0, 0, Math.PI * 2);
         ctx.stroke();
 
+        const moving = speed > 6;
+        const cloneSprite = getPlayerSvgCanvasSprite(
+          state.playerAppearance,
+          state.playerGender ?? 'male',
+          moving,
+          c.walkPhase,
+          activeGear,
+          state.playerName ?? 'Hiệp Sĩ'
+        );
+
         ctx.save();
-        ctx.translate(pr.sx, pr.sy - bob);
-        ctx.scale(c.facing * c.squashX * s * 1.14, c.squashY * s * 1.14);
-        drawLayeredHero({
-          ctx,
-          equipped: activeGear,
-          pose: speed > 20 ? 'run' : 'idle',
-          walkPhase: c.walkPhase,
-          elapsed,
-          attackProg: 0,
-          activeAttackStep: 0,
-          castTimer: 0,
-          castColor: '#818cf8',
-          hitFlash: c.hitFlash,
-          isClone: true,
-        });
+        if (cloneSprite && cloneSprite.ready) {
+          const drawW = 94 * s;
+          const drawH = drawW * 1.28;
+          ctx.translate(pr.sx, pr.sy + (moving ? 0 : -bob));
+          ctx.scale(c.facing * c.squashX, c.squashY);
+          ctx.drawImage(cloneSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+        } else {
+          ctx.translate(pr.sx, pr.sy - bob);
+          ctx.scale(c.facing * c.squashX * s * 1.14, c.squashY * s * 1.14);
+          drawLayeredHero({
+            ctx,
+            equipped: activeGear,
+            pose: speed > 20 ? 'run' : 'idle',
+            walkPhase: c.walkPhase,
+            elapsed,
+            attackProg: 0,
+            activeAttackStep: 0,
+            castTimer: 0,
+            castColor: '#818cf8',
+            hitFlash: c.hitFlash,
+            isClone: true,
+          });
+        }
         ctx.restore();
 
         if (pr.depth < 650) {

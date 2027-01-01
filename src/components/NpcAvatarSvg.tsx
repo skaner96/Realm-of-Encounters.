@@ -1164,6 +1164,8 @@ export interface NpcAvatarSvgProps {
   npcName?: string;
   dialogue?: string;
   className?: string;
+  walkPhase?: number;
+  isMoving?: boolean;
 }
 
 // Soft deep indigo-slate outline typical of modern Anime Chibi 2D sprites
@@ -1271,9 +1273,19 @@ export function NpcAvatarSvg({
   npcName,
   dialogue,
   className = 'w-full h-full',
+  walkPhase = 0,
+  isMoving = false,
 }: NpcAvatarSvgProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const headClipId = `chibi-head-${uid}`;
+
+  const isWalking = Boolean(isMoving);
+  const phase = Number.isFinite(walkPhase) ? walkPhase : 0;
+  // Alternating step cycles (180 degrees apart)
+  const leftCycle = isWalking ? Math.sin(phase) : 0;
+  const rightCycle = isWalking ? Math.sin(phase + Math.PI) : 0;
+  // Gentle natural upper-body bobbing: dips slightly on footstep contact
+  const torsoBobY = isWalking ? Math.abs(Math.sin(phase)) * 2.0 : 0;
 
   const {
     genderAge,
@@ -1362,7 +1374,7 @@ export function NpcAvatarSvg({
   const browOutline = getLuminance(browColor) > 150 ? '#334155' : OUTLINE;
 
   // Anime Chibi 2D Proportions: Head : Body ≈ 1 : 1.3 inside 100x128 viewBox
-  const bodyGeom = {
+  const bodyGeomMap = {
     slim: {
       shoulderW: 13.5,
       chestW: 11.5,
@@ -1423,7 +1435,8 @@ export function NpcAvatarSvg({
       torsoH: 28.5,
       headScale: 1,
     },
-  }[bodyShape];
+  };
+  const bodyGeom = bodyGeomMap[bodyShape] ?? bodyGeomMap.balanced;
 
   const heightScale = Math.max(0.75, Math.min(1.25, heightPercent / 100));
   const widthScale = bodyShape === 'heavy' ? 1.04 : bodyShape === 'slim' ? 0.95 : 1;
@@ -1837,48 +1850,70 @@ export function NpcAvatarSvg({
         ? blendHex(outfitColor, '#4b5563', 0.45)
         : blendHex(outfitColor, '#1e293b', 0.45);
 
+    const renderSingleLeg = (
+      centerX: number,
+      cycle: number,
+      isLeft: boolean
+    ) => {
+      const rotDeg = cycle * 18;
+      const liftY = Math.max(0, cycle) * -3.6;
+      const scaleY = 1 - Math.max(0, cycle) * 0.12;
+      const isBackSwing = cycle < -0.15;
+      const legPant = isBackSwing ? blendHex(pantColor, '#0a0d14', 0.22) : pantColor;
+      const legShoe = isBackSwing ? blendHex(shoeColor, '#0a0d14', 0.25) : shoeColor;
+
+      const transform = isWalking
+        ? `translate(${centerX} ${legTopY}) rotate(${rotDeg.toFixed(2)}) translate(0 ${liftY.toFixed(2)}) scale(1 ${scaleY.toFixed(3)}) translate(${-centerX} ${-legTopY})`
+        : undefined;
+
+      return (
+        <g transform={transform}>
+          <rect
+            x={centerX - legW / 2}
+            y={legTopY - 2}
+            width={legW}
+            height={footY - legTopY + 1}
+            rx={legW / 2.2}
+            fill={legPant}
+            stroke={OUTLINE}
+            strokeWidth="2"
+          />
+          <ellipse
+            cx={centerX + (isLeft ? -0.5 : 0.5)}
+            cy={footY}
+            rx={legW * 0.72}
+            ry={3.8}
+            fill={legShoe}
+            stroke={OUTLINE}
+            strokeWidth="2"
+          />
+          {!isBackSwing && (
+            <ellipse
+              cx={centerX + (isLeft ? -1.6 : -0.4)}
+              cy={footY - 1.1}
+              rx={legW * 0.25}
+              ry={1.1}
+              fill="#ffffff"
+              opacity="0.28"
+            />
+          )}
+        </g>
+      );
+    };
+
+    // Draw rear leg first so the front leg naturally overlaps in front
+    if (leftCycle <= rightCycle) {
+      return (
+        <g>
+          {renderSingleLeg(lx, leftCycle, true)}
+          {renderSingleLeg(rx, rightCycle, false)}
+        </g>
+      );
+    }
     return (
       <g>
-        <rect
-          x={lx - legW / 2}
-          y={legTopY - 2}
-          width={legW}
-          height={footY - legTopY + 1}
-          rx={legW / 2.2}
-          fill={pantColor}
-          stroke={OUTLINE}
-          strokeWidth="2"
-        />
-        <rect
-          x={rx - legW / 2}
-          y={legTopY - 2}
-          width={legW}
-          height={footY - legTopY + 1}
-          rx={legW / 2.2}
-          fill={pantColor}
-          stroke={OUTLINE}
-          strokeWidth="2"
-        />
-        <ellipse
-          cx={lx - 0.5}
-          cy={footY}
-          rx={legW * 0.72}
-          ry={3.8}
-          fill={shoeColor}
-          stroke={OUTLINE}
-          strokeWidth="2"
-        />
-        <ellipse cx={lx - 1.6} cy={footY - 1.1} rx={legW * 0.25} ry={1.1} fill="#ffffff" opacity="0.28" />
-        <ellipse
-          cx={rx + 0.5}
-          cy={footY}
-          rx={legW * 0.72}
-          ry={3.8}
-          fill={shoeColor}
-          stroke={OUTLINE}
-          strokeWidth="2"
-        />
-        <ellipse cx={rx - 0.4} cy={footY - 1.1} rx={legW * 0.25} ry={1.1} fill="#ffffff" opacity="0.28" />
+        {renderSingleLeg(rx, rightCycle, false)}
+        {renderSingleLeg(lx, leftCycle, true)}
       </g>
     );
   };
@@ -2182,39 +2217,46 @@ export function NpcAvatarSvg({
         : outfitColor;
     const w = bodyGeom.armW;
 
+    const leftArmRot = isWalking ? (-leftCycle * 14).toFixed(1) : undefined;
+    const rightArmRot = isWalking ? (-rightCycle * 14).toFixed(1) : undefined;
+
     return (
       <g>
-        <path
-          d={`M ${leftArmX + 2} ${armTopY} Q ${leftArmX - 2.5} ${(armTopY + armBottomY) / 2} ${leftArmX - 1.5} ${armBottomY - 2}`}
-          fill="none"
-          stroke={OUTLINE}
-          strokeWidth={w + 3.4}
-          strokeLinecap="round"
-        />
-        <path
-          d={`M ${leftArmX + 2} ${armTopY} Q ${leftArmX - 2.5} ${(armTopY + armBottomY) / 2} ${leftArmX - 1.5} ${armBottomY - 2}`}
-          fill="none"
-          stroke={sleeveColor}
-          strokeWidth={w}
-          strokeLinecap="round"
-        />
-        <circle cx={leftArmX - 1.5} cy={armBottomY - 1} r={w * 0.56} fill={skinColor} stroke={OUTLINE} strokeWidth="1.7" />
+        <g transform={leftArmRot ? `rotate(${leftArmRot} ${leftArmX + 2} ${armTopY})` : undefined}>
+          <path
+            d={`M ${leftArmX + 2} ${armTopY} Q ${leftArmX - 2.5} ${(armTopY + armBottomY) / 2} ${leftArmX - 1.5} ${armBottomY - 2}`}
+            fill="none"
+            stroke={OUTLINE}
+            strokeWidth={w + 3.4}
+            strokeLinecap="round"
+          />
+          <path
+            d={`M ${leftArmX + 2} ${armTopY} Q ${leftArmX - 2.5} ${(armTopY + armBottomY) / 2} ${leftArmX - 1.5} ${armBottomY - 2}`}
+            fill="none"
+            stroke={sleeveColor}
+            strokeWidth={w}
+            strokeLinecap="round"
+          />
+          <circle cx={leftArmX - 1.5} cy={armBottomY - 1} r={w * 0.56} fill={skinColor} stroke={OUTLINE} strokeWidth="1.7" />
+        </g>
 
-        <path
-          d={`M ${rightArmX - 2} ${armTopY} Q ${rightArmX + 2.5} ${(armTopY + armBottomY) / 2} ${rightArmX + 1.5} ${armBottomY - 2}`}
-          fill="none"
-          stroke={OUTLINE}
-          strokeWidth={w + 3.4}
-          strokeLinecap="round"
-        />
-        <path
-          d={`M ${rightArmX - 2} ${armTopY} Q ${rightArmX + 2.5} ${(armTopY + armBottomY) / 2} ${rightArmX + 1.5} ${armBottomY - 2}`}
-          fill="none"
-          stroke={sleeveColor}
-          strokeWidth={w}
-          strokeLinecap="round"
-        />
-        <circle cx={rightArmX + 1.5} cy={armBottomY - 1} r={w * 0.56} fill={skinColor} stroke={OUTLINE} strokeWidth="1.7" />
+        <g transform={rightArmRot ? `rotate(${rightArmRot} ${rightArmX - 2} ${armTopY})` : undefined}>
+          <path
+            d={`M ${rightArmX - 2} ${armTopY} Q ${rightArmX + 2.5} ${(armTopY + armBottomY) / 2} ${rightArmX + 1.5} ${armBottomY - 2}`}
+            fill="none"
+            stroke={OUTLINE}
+            strokeWidth={w + 3.4}
+            strokeLinecap="round"
+          />
+          <path
+            d={`M ${rightArmX - 2} ${armTopY} Q ${rightArmX + 2.5} ${(armTopY + armBottomY) / 2} ${rightArmX + 1.5} ${armBottomY - 2}`}
+            fill="none"
+            stroke={sleeveColor}
+            strokeWidth={w}
+            strokeLinecap="round"
+          />
+          <circle cx={rightArmX + 1.5} cy={armBottomY - 1} r={w * 0.56} fill={skinColor} stroke={OUTLINE} strokeWidth="1.7" />
+        </g>
       </g>
     );
   };
@@ -3298,51 +3340,55 @@ export function NpcAvatarSvg({
           3
         )}) translate(-50 ${-groundY})`}
       >
-        {renderBackCapeOrHair()}
         {renderLegs()}
-        {renderTorsoAndOutfit()}
-        {renderArms()}
-        {renderHeldItem()}
 
-        {/* Cute rounded Chibi ears */}
-        <circle
-          cx={50 - headRx + 0.5}
-          cy={adjustedHeadCy + 3}
-          r={isFemale ? 3.9 : 4.2}
-          fill={skinColor}
-          stroke={OUTLINE}
-          strokeWidth="1.9"
-        />
-        <circle cx={50 - headRx + 0.5} cy={adjustedHeadCy + 3.2} r={1.8} fill={skinShade} opacity="0.55" />
-        <circle
-          cx={50 + headRx - 0.5}
-          cy={adjustedHeadCy + 3}
-          r={isFemale ? 3.9 : 4.2}
-          fill={skinColor}
-          stroke={OUTLINE}
-          strokeWidth="1.9"
-        />
-        <circle cx={50 + headRx - 0.5} cy={adjustedHeadCy + 3.2} r={1.8} fill={skinShade} opacity="0.55" />
+        {/* Upper body bobbing group: dips naturally on footsteps */}
+        <g transform={torsoBobY !== 0 ? `translate(0 ${torsoBobY.toFixed(2)})` : undefined}>
+          {renderBackCapeOrHair()}
+          {renderTorsoAndOutfit()}
+          {renderArms()}
+          {renderHeldItem()}
 
-        {/* Anime Chibi Head with clipped cel-shading */}
-        <path d={facePathD} fill={skinColor} />
-        <g clipPath={`url(#${headClipId})`}>
-          <ellipse cx="50" cy={adjustedHeadCy - headRy * 0.72} rx={headRx * 1.1} ry={headRy * 0.45} fill={skinShade} opacity="0.42" />
-          <ellipse cx={50 - headRx * 0.85} cy={adjustedHeadCy + headRy * 0.35} rx={headRx * 0.4} ry={headRy * 0.6} fill={skinShade} opacity="0.22" />
-          <ellipse cx={50 + headRx * 0.35} cy={adjustedHeadCy - headRy * 0.1} rx={headRx * 0.35} ry={headRy * 0.25} fill={skinLight} opacity="0.24" />
+          {/* Cute rounded Chibi ears */}
+          <circle
+            cx={50 - headRx + 0.5}
+            cy={adjustedHeadCy + 3}
+            r={isFemale ? 3.9 : 4.2}
+            fill={skinColor}
+            stroke={OUTLINE}
+            strokeWidth="1.9"
+          />
+          <circle cx={50 - headRx + 0.5} cy={adjustedHeadCy + 3.2} r={1.8} fill={skinShade} opacity="0.55" />
+          <circle
+            cx={50 + headRx - 0.5}
+            cy={adjustedHeadCy + 3}
+            r={isFemale ? 3.9 : 4.2}
+            fill={skinColor}
+            stroke={OUTLINE}
+            strokeWidth="1.9"
+          />
+          <circle cx={50 + headRx - 0.5} cy={adjustedHeadCy + 3.2} r={1.8} fill={skinShade} opacity="0.55" />
+
+          {/* Anime Chibi Head with clipped cel-shading */}
+          <path d={facePathD} fill={skinColor} />
+          <g clipPath={`url(#${headClipId})`}>
+            <ellipse cx="50" cy={adjustedHeadCy - headRy * 0.72} rx={headRx * 1.1} ry={headRy * 0.45} fill={skinShade} opacity="0.42" />
+            <ellipse cx={50 - headRx * 0.85} cy={adjustedHeadCy + headRy * 0.35} rx={headRx * 0.4} ry={headRy * 0.6} fill={skinShade} opacity="0.22" />
+            <ellipse cx={50 + headRx * 0.35} cy={adjustedHeadCy - headRy * 0.1} rx={headRx * 0.35} ry={headRy * 0.25} fill={skinLight} opacity="0.24" />
+          </g>
+          <path
+            d={facePathD}
+            fill="none"
+            stroke={OUTLINE}
+            strokeWidth="2.1"
+            strokeLinejoin="round"
+          />
+
+          {renderFace()}
+          {renderBeard()}
+          {renderFrontHair()}
+          {renderHat()}
         </g>
-        <path
-          d={facePathD}
-          fill="none"
-          stroke={OUTLINE}
-          strokeWidth="2.1"
-          strokeLinejoin="round"
-        />
-
-        {renderFace()}
-        {renderBeard()}
-        {renderFrontHair()}
-        {renderHat()}
       </g>
     </svg>
   );

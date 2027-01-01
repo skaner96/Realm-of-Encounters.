@@ -99,6 +99,12 @@ export function registerDynamicSkillTemplate(tpl: SkillTemplate) {
   SKILL_TEMPLATES[tpl.id] = tpl;
 }
 
+export function unregisterDynamicSkillTemplate(skillId: SkillId) {
+  if (!CORE_SKILL_IDS.includes(skillId)) {
+    delete SKILL_TEMPLATES[skillId];
+  }
+}
+
 export function getSkillTemplate(skillId: SkillId): SkillTemplate {
   return (
     SKILL_TEMPLATES[skillId] ?? {

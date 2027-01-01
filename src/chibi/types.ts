@@ -8,11 +8,24 @@ export type FaceStyleId = 'resolute' | 'calm' | 'sharp' | 'mystic' | 'fierce';
 export type OutfitStyleId = 'novice' | 'wanderer' | 'ronin' | 'hunter' | 'noble';
 
 export interface CharacterAppearance {
-  hairStyle: HairStyleId;
+  hairStyle: HairStyleId | string;
   hairColor: string;
-  faceStyle: FaceStyleId;
-  outfitStyle: OutfitStyleId;
+  faceStyle: FaceStyleId | string;
+  outfitStyle: OutfitStyleId | string;
   outfitColor: string;
+  skinColor?: string;
+  outfitAccentColor?: string;
+  hatStyle?: string;
+  heldItem?: string;
+  faceShape?: string;
+  browStyle?: string;
+  mouthStyle?: string;
+  eyeColor?: string;
+  faceAccessory?: string;
+  heightPercent?: number;
+  bodyShape?: string;
+  beardStyle?: string;
+  svgAppearance?: NpcAppearance;
 }
 
 export type NpcBodyBuildId =
@@ -113,19 +126,43 @@ export interface NpcCustomAppearance {
 }
 
 export const DEFAULT_APPEARANCE_MALE: CharacterAppearance = {
-  hairStyle: 'classic',
-  hairColor: '#1f1726',
-  faceStyle: 'resolute',
-  outfitStyle: 'novice',
-  outfitColor: '#ffffff',
+  hairStyle: 'spiky',
+  hairColor: '#1f2937',
+  faceStyle: 'bright_gentle',
+  faceShape: 'round',
+  browStyle: 'gentle',
+  mouthStyle: 'soft_smile',
+  eyeColor: '#2563eb',
+  faceAccessory: 'none',
+  outfitStyle: 'wanderer_martial',
+  outfitColor: '#334155',
+  outfitAccentColor: '#d97706',
+  skinColor: '#fde2cf',
+  hatStyle: 'none',
+  heldItem: 'short_sword',
+  heightPercent: 100,
+  bodyShape: 'balanced',
+  beardStyle: 'none',
 };
 
 export const DEFAULT_APPEARANCE_FEMALE: CharacterAppearance = {
-  hairStyle: 'ponytail',
-  hairColor: '#1f1726',
-  faceStyle: 'resolute',
-  outfitStyle: 'novice',
-  outfitColor: '#ffffff',
+  hairStyle: 'long_straight',
+  hairColor: '#3b261a',
+  faceStyle: 'bright_gentle',
+  faceShape: 'oval',
+  browStyle: 'thin',
+  mouthStyle: 'soft_smile',
+  eyeColor: '#2563eb',
+  faceAccessory: 'none',
+  outfitStyle: 'town_dress',
+  outfitColor: '#9d174d',
+  outfitAccentColor: '#d97706',
+  skinColor: '#f7d0bc',
+  hatStyle: 'none',
+  heldItem: 'short_sword',
+  heightPercent: 96,
+  bodyShape: 'balanced',
+  beardStyle: 'none',
 };
 
 export type CharacterProfession = 'adventurer' | 'farmer' | 'blacksmith';

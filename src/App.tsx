@@ -12,6 +12,7 @@ import {
   Copy,
   Crosshair,
   Crown,
+  Download,
   Eye,
   Flame,
   Gem,
@@ -19,6 +20,7 @@ import {
   LogIn,
   Map as MapIcon,
   Orbit,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -30,24 +32,44 @@ import {
   Sword,
   Swords,
   Trash2,
+  Upload,
   Wand2,
   Wind,
   X,
   Zap,
 } from 'lucide-react';
 import { ChibiGameEngine, MAX_EQUIP_BAG, MAX_SKILL_SLOTS } from './chibi/engine.ts';
-import {
-  drawHeroPortraitCanvas,
-  EQUIP_SLOT_LABELS,
-  subscribeHeroSpritesLoaded,
-} from './chibi/gear.ts';
+import { EQUIP_SLOT_LABELS } from './chibi/gear.ts';
+import { playerAppearanceToSvgAppearance } from './chibi/npcBridge.ts';
 import {
   computeSkillCooldown,
   computeSkillDamage,
   getSkillTemplate,
   RARITY_INFO,
 } from './chibi/skills.ts';
-import { evaluateSubSkillUnlock, loadItemsCatalog } from './chibi/itemsCatalog.ts';
+import {
+  evaluateSubSkillUnlock,
+  getCatalogItemById,
+  getSkillIdForBook,
+  isBuiltInCatalogManual,
+  isSkillBookId,
+  loadItemsCatalog,
+  registerOrUpdateCatalogManual,
+  restoreOrRemoveCatalogManual,
+} from './chibi/itemsCatalog.ts';
+import {
+  catalogDefToCustomManualJson,
+  downloadCustomManualsBackup,
+  hasCustomManualOverride,
+  mergeImportedManuals,
+  readCustomManualStore,
+  removeCustomManual,
+  upsertCustomManual,
+  validateAndParseManualJson,
+  type CustomManualJson,
+} from './chibi/customManuals.ts';
+import { SecretManualEditorModal } from './components/SecretManualEditorModal.tsx';
+import { GitHubSyncModal } from './components/GitHubSyncModal.tsx';
 import { DEFAULT_APPEARANCE_MALE } from './chibi/types.ts';
 import type {
   BoneMaterialType,
@@ -355,7 +377,6 @@ function HeroPortrait({
   equippedGear,
   gender = 'male',
   appearance,
-  size = 52,
   framing = 'full',
   className = '',
 }: {
@@ -366,23 +387,29 @@ function HeroPortrait({
   framing?: 'full' | 'bust';
   className?: string;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    const redraw = () => {
-      if (canvasRef.current) {
-        drawHeroPortraitCanvas(canvasRef.current, equippedGear, 0, gender, appearance, framing);
-      }
-    };
-    redraw();
-    return subscribeHeroSpritesLoaded(redraw);
-  }, [equippedGear, gender, appearance, framing]);
+  const svgApp = React.useMemo(
+    () =>
+      playerAppearanceToSvgAppearance(appearance, gender, equippedGear, {
+        applyEquipment: true,
+      }),
+    [appearance, gender, equippedGear]
+  );
+
   return (
-    <canvas
-      ref={canvasRef}
-      width={size * 2}
-      height={size * 2}
-      className={className}
-    />
+    <div
+      className={`relative overflow-hidden flex items-center justify-center bg-[#0d131c] ${className}`}
+    >
+      <NpcAvatarSvg
+        appearance={svgApp}
+        npcName=""
+        dialogue=""
+        className={
+          framing === 'bust'
+            ? 'w-full h-full object-contain scale-[1.68] translate-y-[26%] pointer-events-none select-none'
+            : 'w-full h-full object-contain p-0.5 pointer-events-none select-none'
+        }
+      />
+    </div>
   );
 }
 
@@ -800,6 +827,16 @@ export default function App() {
   const [offerReplayToken, setOfferReplayToken] = useState(0);
   const [replaceOfferUid, setReplaceOfferUid] = useState<string | null>(null);
   const [previewReplayToken, setPreviewReplayToken] = useState(0);
+  const [manualEditorState, setManualEditorState] = useState<{
+    mode: 'create' | 'edit';
+    initialManual: CustomManualJson | null;
+  } | null>(null);
+  const [manualNotice, setManualNotice] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const manualImportRef = useRef<HTMLInputElement | null>(null);
+  const [githubSyncOpen, setGithubSyncOpen] = useState(false);
 
   // Touch drag look state (for mobile/tablet first-person camera)
   const lookDragRef = useRef<{ active: boolean; id: number | null }>({ active: false, id: null });
@@ -1040,6 +1077,8 @@ export default function App() {
     teleportModalOpen ||
     summonManagerOpen ||
     bookModalOpen ||
+    manualEditorState !== null ||
+    githubSyncOpen ||
     forgetConfirm !== null;
 
   // Auto-close teleport mini-map if Thánh Kiếm Thiên Thần is unequipped
@@ -2287,6 +2326,7 @@ export default function App() {
                 onManualSave={handleManualCloudSave}
                 onManualLoad={handleManualCloudLoad}
                 onDeleteSave={handleManualCloudDelete}
+                onOpenGitHubSync={() => setGithubSyncOpen(true)}
               />
               <button
                 type="button"
@@ -3148,8 +3188,169 @@ export default function App() {
                   const selectedSubSkill =
                     activeSubSkills.find((s) => s.id === selectedSubSkillId) ?? null;
 
+                  const openCreateManual = () => {
+                    setManualNotice(null);
+                    setManualEditorState({ mode: 'create', initialManual: null });
+                  };
+
+                  const openEditManual = (skillId: SkillId) => {
+                    const tpl = getSkillTemplate(skillId);
+                    const itemId =
+                      tpl.fromItemId && isSkillBookId(tpl.fromItemId)
+                        ? tpl.fromItemId
+                        : `mat_tich_${skillId}`;
+                    const storedItem = readCustomManualStore().items.find((it) => it.id === itemId);
+                    const catalogDef = getCatalogItemById(itemId);
+                    const initialManual: CustomManualJson = storedItem
+                      ? storedItem
+                      : catalogDef
+                        ? catalogDefToCustomManualJson(catalogDef)
+                        : {
+                            id: itemId,
+                            name: tpl.name.startsWith('Bí Kíp') ? tpl.name : `Bí Kíp: ${tpl.name}`,
+                            type: 'skill_book',
+                            rarity: 'epic',
+                            stats: {
+                              mpCost: tpl.mpCost,
+                              cooldown: tpl.cooldown,
+                              baseDamage: tpl.baseDamage,
+                              range: tpl.range,
+                            },
+                            description: tpl.vfxDescription || tpl.shortDesc,
+                            drop_vfx_description:
+                              'Mặt đất rung lắc, 4 con rồng đỏ vàng bay hội tụ vào cuốn bí kíp rồi phát ánh sáng bùng nổ.',
+                            sub_skills: (tpl.subSkills ?? []).map((s) => ({
+                              id: s.id,
+                              name: s.name,
+                              unlock_condition: {
+                                ...(s.unlockCondition.skillLevel
+                                  ? { skill_level: s.unlockCondition.skillLevel }
+                                  : {}),
+                                ...(s.unlockCondition.casts
+                                  ? { casts: s.unlockCondition.casts }
+                                  : {}),
+                                ...(s.unlockCondition.label ? { label: s.unlockCondition.label } : {}),
+                              },
+                              behavior_type: s.behaviorType,
+                              cooldown: s.cooldown,
+                              mp_cost: s.mpCost,
+                              damage_multiplier: s.damageMultiplier,
+                              vfx_description: s.vfxDescription,
+                            })),
+                          };
+                    setManualNotice(null);
+                    setManualEditorState({ mode: 'edit', initialManual });
+                  };
+
+                  const handleExportManualsJson = () => {
+                    const snap = engineRef.current?.getCustomManualPlayerStateSnapshot();
+                    const store = readCustomManualStore();
+                    downloadCustomManualsBackup(snap);
+                    setManualNotice({
+                      type: 'ok',
+                      text: `Đã xuất ${store.items.length} Mật tịch cùng phím Z / X / V ra tệp .json.`,
+                    });
+                  };
+
+                  const handleImportManualsJsonFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      try {
+                        const parsed = JSON.parse(String(reader.result ?? ''));
+                        const res = validateAndParseManualJson(parsed);
+                        if (!res.ok) {
+                          setManualNotice({ type: 'err', text: res.error });
+                          return;
+                        }
+                        const merged = mergeImportedManuals(res.items, res.playerState);
+                        engineRef.current?.syncManualStateAfterImport(res.items, merged.playerState);
+                        const firstSkillId = getSkillIdForBook(res.items[0].id);
+                        setPreviewSkillId(firstSkillId);
+                        setSelectedSubSkillId(res.items[0].sub_skills[0]?.id ?? null);
+                        setPreviewReplayToken((t) => t + 1);
+                        setManualNotice({
+                          type: 'ok',
+                          text: `Đã nạp và gộp ${res.items.length} Mật tịch từ tệp JSON.`,
+                        });
+                      } catch {
+                        setManualNotice({
+                          type: 'err',
+                          text: 'Không thể đọc tệp JSON. Vui lòng kiểm tra lại định dạng tệp.',
+                        });
+                      }
+                    };
+                    reader.readAsText(file);
+                  };
+
+                  const isManualSkill = (skillId: SkillId) => {
+                    const tpl = getSkillTemplate(skillId);
+                    return Boolean(
+                      (tpl.fromItemId && isSkillBookId(tpl.fromItemId)) ||
+                        hasCustomManualOverride(`mat_tich_${skillId}`) ||
+                        getCatalogItemById(`mat_tich_${skillId}`)
+                    );
+                  };
+
                   return (
                     <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                      {/* Mật tịch Creator & Backup Toolbar */}
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#121820]/90 p-2">
+                        <button
+                          type="button"
+                          onClick={openCreateManual}
+                          className="min-h-[38px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 text-xs font-bold text-slate-950 hover:bg-amber-400 cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Tạo Mật tịch mới</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportManualsJson}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Xuất JSON</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => manualImportRef.current?.click()}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Nạp JSON</span>
+                        </button>
+                        <input
+                          ref={manualImportRef}
+                          type="file"
+                          accept=".json,application/json"
+                          onChange={handleImportManualsJsonFile}
+                          className="hidden"
+                        />
+                      </div>
+
+                      {manualNotice && (
+                        <div
+                          className={`rounded-lg border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
+                            manualNotice.type === 'ok'
+                              ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
+                              : 'border-rose-500/40 bg-rose-950/40 text-rose-200'
+                          }`}
+                        >
+                          <span>{manualNotice.text}</span>
+                          <button
+                            type="button"
+                            onClick={() => setManualNotice(null)}
+                            className="text-current opacity-75 hover:opacity-100 cursor-pointer"
+                            aria-label="Đóng thông báo"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+
                       {/* Grid of Owned Skills (matching Balo's 3-column square box style) */}
                       <div>
                         <div className="flex items-center justify-between text-xs text-slate-400 px-1 mb-2">
@@ -3212,9 +3413,33 @@ export default function App() {
                                     <SkillIcon icon={tpl.icon} className="w-6 h-6" />
                                   </div>
 
-                                  {/* Bottom: Skill Name */}
-                                  <div className="w-full truncate text-center text-xs font-semibold text-white">
-                                    {tpl.name}
+                                  {/* Bottom: Skill Name & Edit Action for Mật tịch */}
+                                  <div className="w-full flex items-center justify-center gap-1 min-w-0">
+                                    <span className="truncate text-center text-xs font-semibold text-white">
+                                      {tpl.name}
+                                    </span>
+                                    {isManualSkill(skill.skillId) && (
+                                      <span
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openEditManual(skill.skillId);
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            openEditManual(skill.skillId);
+                                          }
+                                        }}
+                                        title={`Sửa ${tpl.name}`}
+                                        className="shrink-0 inline-flex items-center gap-0.5 rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                                      >
+                                        <Pencil className="w-2.5 h-2.5" />
+                                        Sửa
+                                      </span>
+                                    )}
                                   </div>
                                 </button>
                               );
@@ -3245,6 +3470,16 @@ export default function App() {
                                 >
                                   {getRarityInfo(selectedSkillItem.skill.rarity).label}
                                 </span>
+                                {isManualSkill(selectedSkillItem.skill.skillId) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditManual(selectedSkillItem.skill.skillId)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Sửa</span>
+                                  </button>
+                                )}
                               </div>
                               <p className="text-xs text-slate-300 mt-1 leading-relaxed">
                                 {selectedTpl.shortDesc}
@@ -3492,6 +3727,60 @@ export default function App() {
                 })()}
               </div>
             </div>
+          )}
+
+          {/* === SECRET MANUAL (MẬT TỊCH) CREATOR / EDITOR MODAL === */}
+          {manualEditorState !== null && (
+            <SecretManualEditorModal
+              mode={manualEditorState.mode}
+              initialManual={manualEditorState.initialManual}
+              hasLocalOverride={
+                manualEditorState.initialManual
+                  ? hasCustomManualOverride(manualEditorState.initialManual.id)
+                  : false
+              }
+              isBuiltIn={
+                manualEditorState.initialManual
+                  ? isBuiltInCatalogManual(manualEditorState.initialManual.id)
+                  : false
+              }
+              onApplyAndPreview={(manual) => {
+                registerOrUpdateCatalogManual(manual);
+                const skillId = getSkillIdForBook(manual.id);
+                upsertCustomManual(manual, { unlockSkillId: skillId });
+                engineRef.current?.grantAndUnlockManualForPreview(skillId, manual.rarity, true);
+                setPreviewSkillId(skillId);
+                setSelectedSubSkillId(manual.sub_skills[0]?.id ?? null);
+                setPreviewReplayToken((t) => t + 1);
+                setManualEditorState(null);
+                setManualNotice({
+                  type: 'ok',
+                  text: `Đã lưu & mở khóa thử “${manual.name}” (${manual.sub_skills.length} chiêu phụ).`,
+                });
+              }}
+              onRestoreOrDelete={(itemId) => {
+                removeCustomManual(itemId);
+                const result = restoreOrRemoveCatalogManual(itemId);
+                const skillId = getSkillIdForBook(itemId);
+                if (result === 'removed') {
+                  engineRef.current?.forgetSkillById(skillId);
+                  if (previewSkillId === skillId) setPreviewSkillId(null);
+                } else {
+                  engineRef.current?.restoreCustomManualState();
+                }
+                setSelectedSubSkillId(null);
+                setPreviewReplayToken((t) => t + 1);
+                setManualEditorState(null);
+                setManualNotice({
+                  type: 'ok',
+                  text:
+                    result === 'restored'
+                      ? 'Đã khôi phục Mật tịch về dữ liệu gốc.'
+                      : 'Đã xóa Mật tịch tự tạo khỏi thiết bị.',
+                });
+              }}
+              onClose={() => setManualEditorState(null)}
+            />
           )}
 
           {/* === 2-STEP CONFIRMATION MODAL FOR SKILL DELETION === */}
@@ -4816,6 +5105,13 @@ export default function App() {
           onExit={() => setMapEditorOpen(false)}
         />
       )}
+      <GitHubSyncModal
+        open={githubSyncOpen}
+        onClose={() => setGithubSyncOpen(false)}
+        onSynced={async () => {
+          await engineRef.current?.refreshAutoCitadelPortals(false);
+        }}
+      />
       <OfflineIndicator />
     </div>
   );

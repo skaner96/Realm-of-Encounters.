@@ -284,33 +284,35 @@ function sanitizeSafeAppearance(raw: unknown, gender: CharacterGender): Characte
   const fb = gender === 'female' ? DEFAULT_APPEARANCE_FEMALE : DEFAULT_APPEARANCE_MALE;
   if (!raw || typeof raw !== 'object') return { ...fb };
   const obj = raw as Record<string, unknown>;
+  const safeStr = (val: unknown, fallback?: string, maxLen = 40): string | undefined => {
+    if (typeof val !== 'string') return fallback;
+    const trimmed = val.trim().slice(0, maxLen);
+    return trimmed ? trimmed : fallback;
+  };
+  const rawBody = safeStr(obj.bodyShape, fb.bodyShape || 'balanced', 32);
+  const bodyShape = rawBody === 'normal' ? 'balanced' : rawBody;
+  const heightPercent =
+    typeof obj.heightPercent === 'number' && Number.isFinite(obj.heightPercent)
+      ? Math.max(75, Math.min(125, Math.round(obj.heightPercent)))
+      : fb.heightPercent ?? 100;
   return {
-    hairStyle:
-      obj.hairStyle === 'classic' ||
-      obj.hairStyle === 'ponytail' ||
-      obj.hairStyle === 'long' ||
-      obj.hairStyle === 'spiky' ||
-      obj.hairStyle === 'bun'
-        ? obj.hairStyle
-        : fb.hairStyle,
-    hairColor: typeof obj.hairColor === 'string' ? obj.hairColor.slice(0, 32) : fb.hairColor,
-    faceStyle:
-      obj.faceStyle === 'resolute' ||
-      obj.faceStyle === 'calm' ||
-      obj.faceStyle === 'sharp' ||
-      obj.faceStyle === 'mystic' ||
-      obj.faceStyle === 'fierce'
-        ? obj.faceStyle
-        : fb.faceStyle,
-    outfitStyle:
-      obj.outfitStyle === 'novice' ||
-      obj.outfitStyle === 'wanderer' ||
-      obj.outfitStyle === 'ronin' ||
-      obj.outfitStyle === 'hunter' ||
-      obj.outfitStyle === 'noble'
-        ? obj.outfitStyle
-        : fb.outfitStyle,
-    outfitColor: typeof obj.outfitColor === 'string' ? obj.outfitColor.slice(0, 32) : fb.outfitColor,
+    hairStyle: safeStr(obj.hairStyle, fb.hairStyle) || fb.hairStyle,
+    hairColor: safeStr(obj.hairColor, fb.hairColor, 32) || fb.hairColor,
+    faceStyle: safeStr(obj.faceStyle, fb.faceStyle) || fb.faceStyle,
+    outfitStyle: safeStr(obj.outfitStyle, fb.outfitStyle) || fb.outfitStyle,
+    outfitColor: safeStr(obj.outfitColor, fb.outfitColor, 32) || fb.outfitColor,
+    skinColor: safeStr(obj.skinColor, fb.skinColor, 32),
+    outfitAccentColor: safeStr(obj.outfitAccentColor, fb.outfitAccentColor, 32),
+    hatStyle: safeStr(obj.hatStyle, 'none', 32),
+    heldItem: safeStr(obj.heldItem, 'none', 32),
+    eyeColor: safeStr(obj.eyeColor, fb.eyeColor, 32),
+    browStyle: safeStr(obj.browStyle, fb.browStyle, 32),
+    mouthStyle: safeStr(obj.mouthStyle, fb.mouthStyle, 32),
+    faceShape: safeStr(obj.faceShape, fb.faceShape, 32),
+    faceAccessory: safeStr(obj.faceAccessory, 'none', 32),
+    bodyShape,
+    beardStyle: gender === 'female' ? 'none' : safeStr(obj.beardStyle, 'none', 32),
+    heightPercent,
   };
 }
 

@@ -118,7 +118,14 @@ import {
   loadPublicMapsIndex,
   parseDropVfxFromVietnameseText,
   parseVfxFromVietnameseDesc,
+  registerOrUpdateCatalogManual,
 } from './itemsCatalog.ts';
+import {
+  readCustomManualStore,
+  updateCustomManualPlayerState,
+  type CustomManualJson,
+  type CustomManualPlayerState,
+} from './customManuals.ts';
 import {
   createDropConvergeEvent,
   drawDropCinematicVignette,
@@ -253,6 +260,7 @@ import { renderFirstPersonScene } from './firstPersonRenderer.ts';
 import {
   drawCustomNpcPartsCanvasLayer,
   getNpcSvgCanvasSprite,
+  getPlayerSvgCanvasSprite,
   npcAppearanceToLegacyCustomAppearance,
   worldNpcToSvgAppearance,
 } from './npcBridge.ts';
@@ -743,6 +751,7 @@ export class ChibiGameEngine {
   private subSkillMaxCooldowns: Record<string, number> = {};
   private subSkillBindings: Partial<Record<SubSkillHotkey, string>> = {};
   private subSkillAutoCombo: Record<string, boolean> = {};
+  private unlockedSkillIds = new Set<string>();
   private pendingAutoComboQueue: {
     subSkillId: string;
     timer: number;
@@ -850,6 +859,14 @@ export class ChibiGameEngine {
 
   public getNetworkPingMs(): number | null {
     return this.coopClient?.getPingMs() ?? null;
+  }
+
+  private getRenderDpr(): number {
+    const raw = window.devicePixelRatio || 1;
+    const isMobileLike =
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      Math.min(window.innerWidth || 0, window.innerHeight || 0) <= 900;
+    return isMobileLike ? Math.min(raw, 1.25) : Math.min(raw, 2);
   }
 
   public isInCullRect(wx: number, wy: number, pad = 120): boolean {
@@ -1027,6 +1044,7 @@ export class ChibiGameEngine {
     void preloadDragonHeadSprite();
     void preloadDragonBodySprite();
     void loadItemsCatalog().then(() => {
+      this.restoreCustomManualState();
       this.emitHud();
     });
     void this.refreshAutoCitadelPortals();
@@ -1332,6 +1350,8 @@ export class ChibiGameEngine {
       this.subSkillMaxCooldowns = {};
       this.subSkillBindings = {};
       this.subSkillAutoCombo = {};
+      this.unlockedSkillIds.clear();
+      this.restoreCustomManualState();
       this.npcChatCooldown = 12 + Math.random() * 8;
       this.equipBag = [];
       this.forgeResources = createInitialForgeResources();
@@ -1692,7 +1712,7 @@ export class ChibiGameEngine {
 
   public resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = this.getRenderDpr();
     this.viewW = Math.max(320, rect.width || window.innerWidth);
     this.viewH = Math.max(320, rect.height || window.innerHeight);
     this.canvas.width = Math.round(this.viewW * dpr);
@@ -2895,12 +2915,194 @@ export class ChibiGameEngine {
     if (hotkey) {
       this.subSkillBindings[hotkey] = subSkillId;
     }
+    this.persistManualPlayerState();
     this.emitHud();
   }
 
   public toggleSubSkillAutoCombo(subSkillId: string, enabled?: boolean) {
     const cur = this.subSkillAutoCombo[subSkillId] !== false;
     this.subSkillAutoCombo[subSkillId] = enabled !== undefined ? enabled : !cur;
+    this.persistManualPlayerState();
+    this.emitHud();
+  }
+
+  private isSubSkillUnlocked(
+    skillId: string,
+    skillLevel: number,
+    castCount: number,
+    sub: SubSkillDef
+  ): { unlocked: boolean; progressText: string } {
+    if (this.unlockedSkillIds.has(skillId)) {
+      return { unlocked: true, progressText: 'Đã mở khóa (Xem thử)' };
+    }
+    return evaluateSubSkillUnlock(sub.unlockCondition, skillLevel, castCount);
+  }
+
+  public getCustomManualPlayerStateSnapshot(): CustomManualPlayerState {
+    const store = readCustomManualStore();
+    const customSkillIds = new Set(store.items.map((it) => getSkillIdForBook(it.id)));
+    const skillProgress: CustomManualPlayerState['skillProgress'] = {
+      ...store.playerState.skillProgress,
+    };
+    const recordOwned = (sk: OwnedSkill) => {
+      if (!customSkillIds.has(sk.skillId) && !this.unlockedSkillIds.has(sk.skillId)) return;
+      skillProgress[sk.skillId] = {
+        level: sk.level,
+        rarity: sk.rarity,
+        castCount: this.skillCastCounts[sk.skillId] ?? 0,
+      };
+    };
+    for (const slot of this.slots) {
+      if (slot) recordOwned(slot.skill);
+    }
+    for (const b of this.bag) {
+      recordOwned(b);
+    }
+    return {
+      unlockedSkillIds: Array.from(this.unlockedSkillIds),
+      subSkillBindings: { ...this.subSkillBindings },
+      subSkillAutoCombo: { ...this.subSkillAutoCombo },
+      skillProgress,
+    };
+  }
+
+  private persistManualPlayerState() {
+    updateCustomManualPlayerState(this.getCustomManualPlayerStateSnapshot());
+  }
+
+  public restoreCustomManualState() {
+    const store = readCustomManualStore();
+    for (const manual of store.items) {
+      registerOrUpdateCatalogManual(manual);
+    }
+    const ps = store.playerState;
+    for (const sid of ps.unlockedSkillIds) {
+      this.unlockedSkillIds.add(sid);
+    }
+    (['Z', 'X', 'V'] as SubSkillHotkey[]).forEach((hk) => {
+      if (ps.subSkillBindings[hk]) {
+        this.subSkillBindings[hk] = ps.subSkillBindings[hk];
+      }
+    });
+    for (const [subId, enabled] of Object.entries(ps.subSkillAutoCombo)) {
+      this.subSkillAutoCombo[subId] = enabled;
+    }
+
+    // Ensure every custom manual skill saved locally exists in slots or bag after reload
+    const hasSkill = (sid: string) =>
+      this.slots.some((s) => s?.skill.skillId === sid) ||
+      this.bag.some((b) => b.skillId === sid);
+
+    for (const [sid, prog] of Object.entries(ps.skillProgress)) {
+      if (prog.castCount > (this.skillCastCounts[sid] ?? 0)) {
+        this.skillCastCounts[sid] = prog.castCount;
+      }
+      if (!hasSkill(sid)) {
+        const owned: OwnedSkill = {
+          uid: `sk_saved_${sid}`,
+          skillId: sid,
+          rarity: prog.rarity,
+          level: Math.max(1, prog.level),
+          bonusDmgPct: 12,
+        };
+        const emptySlotIdx = this.slots.findIndex((s) => s === null);
+        if (emptySlotIdx !== -1 && emptySlotIdx < MAX_SKILL_SLOTS) {
+          const maxCd = Math.max(0.75, Number((computeSkillCooldown(owned) * 0.92).toFixed(2)));
+          this.slots[emptySlotIdx] = { skill: owned, cooldownLeft: 0, maxCooldown: maxCd };
+        } else {
+          this.bag.push(owned);
+        }
+      }
+    }
+
+    for (const manual of store.items) {
+      const sid = getSkillIdForBook(manual.id);
+      if (!hasSkill(sid)) {
+        const owned: OwnedSkill = {
+          uid: `sk_custom_${sid}`,
+          skillId: sid,
+          rarity: manual.rarity,
+          level: 1,
+          bonusDmgPct: 12,
+        };
+        const emptySlotIdx = this.slots.findIndex((s) => s === null);
+        if (emptySlotIdx !== -1 && emptySlotIdx < MAX_SKILL_SLOTS) {
+          const maxCd = Math.max(0.75, Number((computeSkillCooldown(owned) * 0.92).toFixed(2)));
+          this.slots[emptySlotIdx] = { skill: owned, cooldownLeft: 0, maxCooldown: maxCd };
+        } else {
+          this.bag.push(owned);
+        }
+      }
+    }
+  }
+
+  public grantAndUnlockManualForPreview(
+    skillId: SkillId,
+    rarity: SkillRarity = 'epic',
+    autoBindHotkeys = true
+  ) {
+    this.unlockedSkillIds.add(skillId);
+    const existingSlot = this.slots.find((s) => s && s.skill.skillId === skillId);
+    const existingBag = this.bag.find((b) => b.skillId === skillId);
+    if (existingSlot) {
+      existingSlot.skill.rarity = rarity;
+      existingSlot.cooldownLeft = 0;
+    } else if (existingBag) {
+      existingBag.rarity = rarity;
+    } else {
+      const newOwned: OwnedSkill = {
+        uid: `sk_manual_${skillId}_${Date.now().toString(36)}`,
+        skillId,
+        rarity,
+        level: 1,
+        bonusDmgPct: 15,
+      };
+      const emptyIdx = this.slots.findIndex((s) => s === null);
+      if (emptyIdx !== -1 && emptyIdx < MAX_SKILL_SLOTS) {
+        const maxCd = Math.max(0.75, Number((computeSkillCooldown(newOwned) * 0.92).toFixed(2)));
+        this.slots[emptyIdx] = { skill: newOwned, cooldownLeft: 0, maxCooldown: maxCd };
+      } else {
+        this.bag.unshift(newOwned);
+      }
+    }
+
+    if (autoBindHotkeys) {
+      const tpl = getSkillTemplate(skillId);
+      const hotkeys: SubSkillHotkey[] = ['Z', 'X', 'V'];
+      for (const sub of tpl.subSkills ?? []) {
+        if (this.getHotkeyForSubSkill(sub.id)) continue;
+        const freeHk = hotkeys.find((hk) => !this.subSkillBindings[hk]);
+        if (!freeHk) break;
+        this.subSkillBindings[freeHk] = sub.id;
+      }
+    }
+
+    this.persistManualPlayerState();
+    this.emitHud();
+  }
+
+  public syncManualStateAfterImport(
+    items: CustomManualJson[],
+    importedPlayerState?: CustomManualPlayerState
+  ) {
+    for (const manual of items) {
+      registerOrUpdateCatalogManual(manual);
+    }
+    if (importedPlayerState) {
+      for (const sid of importedPlayerState.unlockedSkillIds) {
+        this.unlockedSkillIds.add(sid);
+      }
+      (['Z', 'X', 'V'] as SubSkillHotkey[]).forEach((hk) => {
+        if (importedPlayerState.subSkillBindings[hk]) {
+          this.subSkillBindings[hk] = importedPlayerState.subSkillBindings[hk];
+        }
+      });
+      for (const [subId, enabled] of Object.entries(importedPlayerState.subSkillAutoCombo)) {
+        this.subSkillAutoCombo[subId] = enabled;
+      }
+    }
+    this.restoreCustomManualState();
+    this.persistManualPlayerState();
     this.emitHud();
   }
 
@@ -2961,7 +3163,7 @@ export class ChibiGameEngine {
       if (!tpl.subSkills || tpl.subSkills.length === 0) continue;
       const castCount = this.skillCastCounts[skill.skillId] ?? 0;
       for (const sub of tpl.subSkills) {
-        const evalRes = evaluateSubSkillUnlock(sub.unlockCondition, skill.level, castCount);
+        const evalRes = this.isSubSkillUnlocked(skill.skillId, skill.level, castCount, sub);
         entries.push({
           subSkill: sub,
           parentSkillId: skill.skillId,
@@ -2990,7 +3192,12 @@ export class ChibiGameEngine {
     const ctx = this.findSubSkillContext(subSkillId);
     if (!ctx) return false;
     const castCount = this.skillCastCounts[ctx.skill.skillId] ?? 0;
-    const unlock = evaluateSubSkillUnlock(ctx.subSkill.unlockCondition, ctx.skill.level, castCount);
+    const unlock = this.isSubSkillUnlocked(
+      ctx.skill.skillId,
+      ctx.skill.level,
+      castCount,
+      ctx.subSkill
+    );
     if (!unlock.unlocked) {
       this.spawnFloatingText(this.player.x, this.player.y - 78, unlock.progressText, '#fbbf24', 13);
       return false;
@@ -4424,11 +4631,14 @@ export class ChibiGameEngine {
     // Track main skill casts for sub-skill unlock progression + trigger Auto-Combo chain
     const nextCastCount = (this.skillCastCounts[skill.skillId] ?? 0) + 1;
     this.skillCastCounts[skill.skillId] = nextCastCount;
+    if (this.unlockedSkillIds.has(skill.skillId) || tpl.fromItemId?.startsWith('mat_tich_')) {
+      this.persistManualPlayerState();
+    }
 
     if (tpl.subSkills && tpl.subSkills.length > 0) {
       let comboDelay = 0.24;
       for (const sub of tpl.subSkills) {
-        const evalRes = evaluateSubSkillUnlock(sub.unlockCondition, skill.level, nextCastCount);
+        const evalRes = this.isSubSkillUnlocked(skill.skillId, skill.level, nextCastCount, sub);
         if (!evalRes.unlocked) continue;
         if (this.subSkillAutoCombo[sub.id] === false) continue;
         if ((this.subSkillCooldowns[sub.id] ?? 0) > 0) continue;
@@ -5762,6 +5972,8 @@ export class ChibiGameEngine {
       removed = true;
     }
     if (removed) {
+      this.unlockedSkillIds.delete(skillId);
+      this.persistManualPlayerState();
       chibiAudio.equipItem();
       this.spawnFloatingText(
         this.player.x,
@@ -7611,7 +7823,7 @@ export class ChibiGameEngine {
       }
       if (speed > 26) {
         p.walkPhase += dt * (12.5 + speed * 0.015);
-        p.tilt += ((p.vx / moveSpeed) * 0.18 - p.tilt) * Math.min(1, 14 * dt);
+        p.tilt += ((p.vx / moveSpeed) * 0.035 - p.tilt) * Math.min(1, 14 * dt);
         if (Math.random() < 0.34) {
           this.spawnParticlePooled({
             x: p.x + (Math.random() - 0.5) * 16,
@@ -9555,6 +9767,9 @@ export class ChibiGameEngine {
         swordSwingTimer: this.swordSwingTimer,
         swordSwingColor: this.swordSwingColor,
         player: this.player,
+        playerAppearance: this.playerAppearance,
+        playerGender: this.playerGender,
+        playerName: this.playerName,
         equippedGear: this.equippedGear,
         graveProps: inCitadel
           ? customProps
@@ -9615,7 +9830,7 @@ export class ChibiGameEngine {
       return;
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = this.getRenderDpr();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -9681,24 +9896,28 @@ export class ChibiGameEngine {
 
     if (this.zone === 'citadel') {
       drawCitadelFloor2D(ctx, CITADEL_W, CITADEL_H, this.elapsed);
-      drawWoodenCitadelGate(
-        ctx,
-        CITADEL_W - 24,
-        CITADEL_GATE_Y,
-        'right',
-        this.gateOpen,
-        this.elapsed,
-        'Ra Nghĩa Trang'
-      );
-      drawRusticFarmGate2D(
-        ctx,
-        FARM_GATE_CITADEL_X,
-        FARM_GATE_CITADEL_Y,
-        this.farmGateOpen,
-        this.elapsed,
-        'Farm',
-        -1
-      );
+      if (this.isInCullRect(CITADEL_W - 24, CITADEL_GATE_Y, 200)) {
+        drawWoodenCitadelGate(
+          ctx,
+          CITADEL_W - 24,
+          CITADEL_GATE_Y,
+          'right',
+          this.gateOpen,
+          this.elapsed,
+          'Ra Nghĩa Trang'
+        );
+      }
+      if (this.isInCullRect(FARM_GATE_CITADEL_X, FARM_GATE_CITADEL_Y, 200)) {
+        drawRusticFarmGate2D(
+          ctx,
+          FARM_GATE_CITADEL_X,
+          FARM_GATE_CITADEL_Y,
+          this.farmGateOpen,
+          this.elapsed,
+          'Farm',
+          -1
+        );
+      }
     } else if (this.zone === 'farm') {
       drawFarmFloor2D(
         ctx,
@@ -9940,28 +10159,37 @@ export class ChibiGameEngine {
 
     const drawList: { y: number; draw: () => void }[] = [];
     if (this.zone === 'citadel') {
-      drawList.push({
-        y: BLACKSMITH_Y + BLACKSMITH_HALF_H - 12,
-        draw: () => drawBlacksmithShop2D(ctx, this.elapsed, this.nearBlacksmith),
-      });
+      if (this.isInCullRect(BLACKSMITH_X, BLACKSMITH_Y, Math.max(BLACKSMITH_HALF_W, BLACKSMITH_HALF_H) + 140)) {
+        drawList.push({
+          y: BLACKSMITH_Y + BLACKSMITH_HALF_H - 12,
+          draw: () => drawBlacksmithShop2D(ctx, this.elapsed, this.nearBlacksmith),
+        });
+      }
       for (const prop of CITADEL_PROPS) {
+        if (!this.isInCullRect(prop.x, prop.y, 160)) continue;
         drawList.push({ y: prop.y + 8, draw: () => drawCitadelProp2D(ctx, prop, this.elapsed) });
       }
       for (const res of this.citadelResidents) {
+        if (!this.isInCullRect(res.x, res.y, 130)) continue;
         drawList.push({ y: res.y, draw: () => this.drawWorldNpc2D(ctx, res) });
       }
-      drawList.push({
-        y: this.farmGatekeeper.y,
-        draw: () => this.drawWorldNpc2D(ctx, this.farmGatekeeper),
-      });
-      drawList.push({
-        y: this.smithyGatekeeper.y,
-        draw: () => this.drawWorldNpc2D(ctx, this.smithyGatekeeper),
-      });
+      if (this.isInCullRect(this.farmGatekeeper.x, this.farmGatekeeper.y, 130)) {
+        drawList.push({
+          y: this.farmGatekeeper.y,
+          draw: () => this.drawWorldNpc2D(ctx, this.farmGatekeeper),
+        });
+      }
+      if (this.isInCullRect(this.smithyGatekeeper.x, this.smithyGatekeeper.y, 130)) {
+        drawList.push({
+          y: this.smithyGatekeeper.y,
+          draw: () => this.drawWorldNpc2D(ctx, this.smithyGatekeeper),
+        });
+      }
       for (const mn of this.minions) {
+        if (!this.isInCullRect(mn.x, mn.y, 110)) continue;
         drawList.push({ y: mn.y, draw: () => this.drawSummonedMinion(ctx, mn) });
       }
-      if (!this.hasAngelSwordOwned()) {
+      if (!this.hasAngelSwordOwned() && this.isInCullRect(ANGEL_SWORD_GROUND_X, ANGEL_SWORD_GROUND_Y, 180)) {
         drawList.push({
           y: ANGEL_SWORD_GROUND_Y,
           draw: () => this.drawGroundAngelSword(ctx),
@@ -10063,12 +10291,15 @@ export class ChibiGameEngine {
       for (const rp of this.remotePlayers.values()) {
         if (rp.zone !== this.zone) continue;
         for (const rmn of rp.minions) {
+          if (!this.isInCullRect(rmn.x, rmn.y, 120)) continue;
           drawList.push({
             y: rmn.y,
             draw: () => this.drawRemoteMinion(ctx, rmn, rp.name),
           });
         }
-        drawList.push({ y: rp.ry, draw: () => this.drawRemotePlayer(ctx, rp) });
+        if (this.isInCullRect(rp.rx, rp.ry, 150)) {
+          drawList.push({ y: rp.ry, draw: () => this.drawRemotePlayer(ctx, rp) });
+        }
       }
     }
     drawList.push({ y: this.player.y, draw: () => this.drawPlayer(ctx) });
@@ -10089,6 +10320,7 @@ export class ChibiGameEngine {
               : [...this.gateGuards, ...customActiveNpcs];
     for (const npc of activeNpcs) {
       if (npc.dialogueShowTimer > 0 && npc.dialogues.length > 0) {
+        if (!this.isInCullRect(npc.x, npc.y, 220)) continue;
         const line = npc.dialogues[npc.dialogueIndex % npc.dialogues.length];
         const alpha = Math.min(1, npc.dialogueShowTimer * 1.8);
         const bubbleY = npc.customAppearance
@@ -10118,7 +10350,7 @@ export class ChibiGameEngine {
     }
 
     // Overhead world chat bubbles for self & friends
-    if (this.localChatTimer > 0 && this.localChatText) {
+    if (this.localChatTimer > 0 && this.localChatText && this.isInCullRect(this.player.x, this.player.y - 118, 220)) {
       drawNpcSpeechBubble(
         ctx,
         this.player.x,
@@ -10131,6 +10363,7 @@ export class ChibiGameEngine {
     for (const rp of this.remotePlayers.values()) {
       if (isUnconqueredGrave) continue;
       if (rp.zone !== this.zone || !rp.chatText || !rp.chatExpiresAt) continue;
+      if (!this.isInCullRect(rp.rx, rp.ry - 118, 220)) continue;
       const remain = (rp.chatExpiresAt - Date.now()) / 1000;
       if (remain > 0) {
         drawNpcSpeechBubble(
@@ -10375,25 +10608,40 @@ export class ChibiGameEngine {
 
     // Dash / Blink afterimages
     for (const img of this.afterimages) {
+      const afterSprite = getPlayerSvgCanvasSprite(
+        this.playerAppearance,
+        this.playerGender,
+        img.pose === 'run',
+        p.walkPhase,
+        this.equippedGear,
+        this.playerName
+      );
       ctx.save();
-      ctx.translate(img.x, img.y);
-      ctx.rotate(img.tilt);
+      ctx.translate(img.x, img.y + 4);
       ctx.scale(img.facing * img.scaleX, img.scaleY);
-      ctx.globalAlpha = img.alpha * 0.55;
-      drawLayeredHero({
-        ctx,
-        equipped: this.equippedGear,
-        pose: img.pose,
-        walkPhase: p.walkPhase,
-        elapsed: this.elapsed,
-        attackProg: 0,
-        activeAttackStep: p.activeAttackStep,
-        castTimer: 0,
-        castColor: img.tint,
-        isClone: true,
-        gender: this.playerGender,
-        appearance: this.playerAppearance,
-      });
+      ctx.globalAlpha = img.alpha * 0.48;
+      if (afterSprite && afterSprite.ready) {
+        const drawW = 94;
+        const drawH = drawW * 1.28;
+        ctx.drawImage(afterSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+      } else {
+        ctx.translate(0, -4);
+        ctx.rotate(img.tilt);
+        drawLayeredHero({
+          ctx,
+          equipped: this.equippedGear,
+          pose: img.pose,
+          walkPhase: p.walkPhase,
+          elapsed: this.elapsed,
+          attackProg: 0,
+          activeAttackStep: p.activeAttackStep,
+          castTimer: 0,
+          castColor: img.tint,
+          isClone: true,
+          gender: this.playerGender,
+          appearance: this.playerAppearance,
+        });
+      }
       ctx.restore();
     }
 
@@ -10471,35 +10719,61 @@ export class ChibiGameEngine {
     }
 
     const speed = Math.hypot(p.vx, p.vy);
-    const bobY =
-      (speed > 26 ? Math.abs(Math.sin(p.walkPhase)) * -7 : Math.sin(this.elapsed * 3.2) * 2) -
-      totalLift;
+    const moving = speed > 6;
+    const bobY = (speed > 26 ? 0 : Math.sin(this.elapsed * 3.2) * 1.5) - totalLift;
     const scaleIdleY = speed > 26 ? 1 : 1 + Math.sin(this.elapsed * 3.2) * 0.022;
 
-    ctx.save();
-    ctx.translate(p.x, p.y + bobY);
-    ctx.rotate(p.tilt);
-    ctx.transform(1, 0, this.heroShear * 0.45, 1, 0, 0);
-    ctx.scale(p.facing * p.squashX * 1.06, p.squashY * scaleIdleY * 1.06);
+    const heroSprite = getPlayerSvgCanvasSprite(
+      this.playerAppearance,
+      this.playerGender,
+      moving,
+      p.walkPhase,
+      this.equippedGear,
+      this.playerName
+    );
 
+    ctx.save();
     if (p.invulnTimer > 0 && Math.floor(this.elapsed * 20) % 2 === 0 && p.dashTimer <= 0) {
       ctx.globalAlpha = 0.65;
     }
 
-    drawLayeredHero({
-      ctx,
-      equipped: this.equippedGear,
-      pose: activePose,
-      walkPhase: p.walkPhase,
-      elapsed: this.elapsed,
-      attackProg,
-      activeAttackStep: p.activeAttackStep,
-      castTimer: this.heroCastTimer,
-      castColor: this.heroCastColor,
-      hitFlash: p.hitFlash,
-      gender: this.playerGender,
-      appearance: this.playerAppearance,
-    });
+    if (heroSprite && heroSprite.ready) {
+      const drawW = 94;
+      const drawH = drawW * 1.28;
+      ctx.translate(p.x, p.y + 4 + bobY);
+      if (!moving && Math.abs(p.tilt) > 0.005) {
+        ctx.rotate(p.tilt * 0.5);
+      }
+      if (Math.abs(this.heroShear) > 0.001) {
+        ctx.transform(1, 0, this.heroShear * 0.25, 1, 0, 0);
+      }
+      ctx.scale(p.facing * p.squashX, p.squashY * scaleIdleY);
+      ctx.drawImage(heroSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+      if (p.hitFlash > 0) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(0.45, p.hitFlash * 2.5);
+        ctx.drawImage(heroSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+      }
+    } else {
+      ctx.translate(p.x, p.y + bobY);
+      ctx.rotate(p.tilt);
+      ctx.transform(1, 0, this.heroShear * 0.45, 1, 0, 0);
+      ctx.scale(p.facing * p.squashX * 1.06, p.squashY * scaleIdleY * 1.06);
+      drawLayeredHero({
+        ctx,
+        equipped: this.equippedGear,
+        pose: activePose,
+        walkPhase: p.walkPhase,
+        elapsed: this.elapsed,
+        attackProg,
+        activeAttackStep: p.activeAttackStep,
+        castTimer: this.heroCastTimer,
+        castColor: this.heroCastColor,
+        hitFlash: p.hitFlash,
+        gender: this.playerGender,
+        appearance: this.playerAppearance,
+      });
+    }
 
     ctx.restore();
 
@@ -10535,7 +10809,7 @@ export class ChibiGameEngine {
 
   private drawRemotePlayer(ctx: CanvasRenderingContext2D, rp: RemotePlayerState & { rx: number; ry: number }) {
     const speed = Math.hypot(rp.vx, rp.vy);
-    const bobY = speed > 26 ? Math.abs(Math.sin(rp.walkPhase)) * -6 : Math.sin(this.elapsed * 3.1 + rp.rx * 0.01) * 2;
+    const bobY = speed > 26 ? 0 : Math.sin(this.elapsed * 3.1 + rp.rx * 0.01) * 2;
     const equippedRec = this.compactToEquipRecord(rp.equipped);
 
     // Ground shadow
@@ -10559,22 +10833,40 @@ export class ChibiGameEngine {
       ctx.restore();
     }
 
+    const moving = speed > 6;
+    const remoteSprite = getPlayerSvgCanvasSprite(
+      rp.appearance,
+      rp.gender,
+      moving,
+      rp.walkPhase,
+      equippedRec,
+      rp.name
+    );
+
     ctx.save();
-    ctx.translate(rp.rx, rp.ry + bobY);
-    ctx.scale(rp.facing * 1.04, 1.04);
-    drawLayeredHero({
-      ctx,
-      equipped: equippedRec,
-      pose: rp.pose,
-      walkPhase: rp.walkPhase,
-      elapsed: this.elapsed,
-      attackProg: rp.pose === 'strike' ? 0.55 : 0,
-      activeAttackStep: 0,
-      castTimer: rp.castTimer ?? 0,
-      castColor: rp.castColor || '#38bdf8',
-      gender: rp.gender,
-      appearance: rp.appearance,
-    });
+    if (remoteSprite && remoteSprite.ready) {
+      const drawW = 94;
+      const drawH = drawW * 1.28;
+      ctx.translate(rp.rx, rp.ry + 4 + bobY);
+      ctx.scale(rp.facing, 1);
+      ctx.drawImage(remoteSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+    } else {
+      ctx.translate(rp.rx, rp.ry + bobY);
+      ctx.scale(rp.facing * 1.04, 1.04);
+      drawLayeredHero({
+        ctx,
+        equipped: equippedRec,
+        pose: rp.pose,
+        walkPhase: rp.walkPhase,
+        elapsed: this.elapsed,
+        attackProg: rp.pose === 'strike' ? 0.55 : 0,
+        activeAttackStep: 0,
+        castTimer: rp.castTimer ?? 0,
+        castColor: rp.castColor || '#38bdf8',
+        gender: rp.gender,
+        appearance: rp.appearance,
+      });
+    }
     ctx.restore();
 
     // Overhead nameplate & HP bar
@@ -10744,7 +11036,8 @@ export class ChibiGameEngine {
       }
     }
 
-    const svgSprite = getNpcSvgCanvasSprite(npc);
+    const moving = Math.hypot(npc.vx, npc.vy) > 6;
+    const svgSprite = getNpcSvgCanvasSprite(npc, moving, npc.walkPhase);
     if (svgSprite && svgSprite.ready) {
       if (npc.kind === 'gate_guard') {
         ctx.save();
@@ -10780,16 +11073,13 @@ export class ChibiGameEngine {
         ctx.restore();
       }
 
-      const moving = Math.hypot(npc.vx, npc.vy) > 6;
       const isAttacking = npc.attackAnimTimer > 0;
       const bobY = moving
-        ? -Math.abs(Math.sin(npc.walkPhase)) * 3.6
+        ? 0
         : Math.sin(this.elapsed * 2.6 + npc.id) * 1.1;
-      const tilt = moving
-        ? Math.sin(npc.walkPhase) * 0.05
-        : isAttacking
-          ? Math.sin(this.elapsed * 18) * 0.08
-          : 0;
+      const tilt = isAttacking
+        ? Math.sin(this.elapsed * 18) * 0.08
+        : 0;
       const extraScale =
         npc.customAppearance?.scale && svgSprite.appearance.heightPercent > 0
           ? Math.max(0.85, Math.min(1.4, (npc.customAppearance.scale * 100) / svgSprite.appearance.heightPercent))
@@ -11256,7 +11546,7 @@ export class ChibiGameEngine {
   private drawPlayerClone(ctx: CanvasRenderingContext2D, c: PlayerClone) {
     const fade = c.life < 1.2 ? Math.max(0.25, c.life / 1.2) : 1;
     const speed = Math.hypot(c.vx, c.vy);
-    const bobY = speed > 15 ? Math.abs(Math.sin(c.walkPhase)) * -6 : Math.sin(this.elapsed * 3.2 + c.id) * 2;
+    const bobY = speed > 15 ? 0 : Math.sin(this.elapsed * 3.2 + c.id) * 2;
     const pose: HeroPose = speed > 22 ? 'run' : 'idle';
 
     ctx.save();
@@ -11273,25 +11563,51 @@ export class ChibiGameEngine {
     ctx.ellipse(c.x, c.y + 3, 26, 10, 0, 0, Math.PI * 2);
     ctx.stroke();
 
+    const moving = speed > 6;
+    const cloneSprite = getPlayerSvgCanvasSprite(
+      this.playerAppearance,
+      this.playerGender,
+      moving,
+      c.walkPhase,
+      this.equippedGear,
+      this.playerName
+    );
+
     ctx.save();
-    ctx.translate(c.x, c.y + bobY);
-    ctx.rotate(c.tilt);
-    ctx.scale(c.facing * c.squashX * 1.05, c.squashY * 1.05);
-    drawLayeredHero({
-      ctx,
-      equipped: this.equippedGear,
-      pose,
-      walkPhase: c.walkPhase,
-      elapsed: this.elapsed,
-      attackProg: 0,
-      activeAttackStep: 0,
-      castTimer: 0,
-      castColor: tint,
-      hitFlash: c.hitFlash,
-      isClone: true,
-      gender: this.playerGender,
-      appearance: this.playerAppearance,
-    });
+    if (cloneSprite && cloneSprite.ready) {
+      const drawW = 94;
+      const drawH = drawW * 1.28;
+      ctx.translate(c.x, c.y + 4 + bobY);
+      if (!moving && Math.abs(c.tilt) > 0.005) {
+        ctx.rotate(c.tilt * 0.5);
+      }
+      ctx.scale(c.facing * c.squashX, c.squashY);
+      ctx.drawImage(cloneSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+      if (c.hitFlash > 0) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(0.45, c.hitFlash * 2.5);
+        ctx.drawImage(cloneSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+      }
+    } else {
+      ctx.translate(c.x, c.y + bobY);
+      ctx.rotate(c.tilt);
+      ctx.scale(c.facing * c.squashX * 1.05, c.squashY * 1.05);
+      drawLayeredHero({
+        ctx,
+        equipped: this.equippedGear,
+        pose,
+        walkPhase: c.walkPhase,
+        elapsed: this.elapsed,
+        attackProg: 0,
+        activeAttackStep: 0,
+        castTimer: 0,
+        castColor: tint,
+        hitFlash: c.hitFlash,
+        isClone: true,
+        gender: this.playerGender,
+        appearance: this.playerAppearance,
+      });
+    }
     ctx.restore();
 
     const barW = 54;
@@ -11737,6 +12053,7 @@ export class ChibiGameEngine {
   private drawSlashes(ctx: CanvasRenderingContext2D) {
     if (this.slashes.length === 0) return;
     for (const s of this.slashes) {
+      if (!this.isInCullRect(s.x, s.y, s.radius + 80)) continue;
       // Skip Angel Sword 2D slash arc (angel_wave already draws the divine light beam cleanly)
       if (s.color === '#fef08a') continue;
       const t = 1 - s.life / Math.max(0.01, s.maxLife);
@@ -11984,6 +12301,7 @@ export class ChibiGameEngine {
     if (this.projectiles.length === 0) return;
     const bladeImg = vfxSprites.get('crimson');
     for (const pr of this.projectiles) {
+      if (!this.isInCullRect(pr.x, pr.y, Math.max(80, (pr.radius || 30) + 90))) continue;
       ctx.save();
       ctx.translate(pr.x, pr.y);
       if (pr.kind === 'enemy_spin_sword' || pr.kind === 'ally_spin_sword') {
@@ -12183,6 +12501,7 @@ export class ChibiGameEngine {
   private drawAreaGroundIndicators(ctx: CanvasRenderingContext2D) {
     for (const a of this.areas) {
       if (a.delay <= 0) continue;
+      if (!this.isInCullRect(a.x, a.y, a.radius + (a.kind === 'meteor' ? 460 : 80))) continue;
       const maxD = a.maxDelay || 0.45;
       const prog = 1 - Math.max(0, a.delay / maxD);
       ctx.save();
@@ -12252,6 +12571,10 @@ export class ChibiGameEngine {
 
     for (const a of this.areas) {
       if (a.delay > 0) continue;
+      const areaPad = a.radius + 140;
+      const endVisible =
+        a.x2 !== undefined && a.y2 !== undefined && this.isInCullRect(a.x2, a.y2, 140);
+      if (!this.isInCullRect(a.x, a.y, areaPad) && !endVisible) continue;
       const prog = 1 - Math.max(0, a.life / Math.max(0.01, a.maxLife));
       const { scale, alpha } = popHoldFade(prog);
       ctx.save();

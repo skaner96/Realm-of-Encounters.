@@ -1,5 +1,6 @@
 import { sanitizeDynamicImageSrc } from './dynamicRenderer.ts';
-import { registerDynamicSkillTemplate, RARITY_INFO } from './skills.ts';
+import { registerDynamicSkillTemplate, unregisterDynamicSkillTemplate, RARITY_INFO } from './skills.ts';
+import { readCustomManualStore, type CustomManualJson } from './customManuals.ts';
 import type {
   DropVfxProfile,
   DynamicVisualSpec,
@@ -53,6 +54,7 @@ export interface CatalogItemDef {
   subSkills?: SubSkillDef[];
 }
 
+const baseCatalogMap = new Map<string, CatalogItemDef>();
 const catalogMap = new Map<string, CatalogItemDef>();
 let catalogLoaded = false;
 let catalogPromise: Promise<CatalogItemDef[]> | null = null;
@@ -622,6 +624,7 @@ export async function loadItemsCatalog(): Promise<CatalogItemDef[]> {
       }
       const raw = (await res.json()) as { items?: unknown[] } | unknown[];
       const list = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [];
+      baseCatalogMap.clear();
       catalogMap.clear();
       for (const entry of list) {
         if (!entry || typeof entry !== 'object') continue;
@@ -721,6 +724,7 @@ export async function loadItemsCatalog(): Promise<CatalogItemDef[]> {
           })(),
           subSkills: parseSubSkillsList(obj.sub_skills ?? obj.subSkills, id),
         };
+        baseCatalogMap.set(id, def);
         catalogMap.set(id, def);
         if (isSkillBookId(id) || def.type === 'skill_book') {
           registerSkillFromCatalogItem(def);
@@ -729,12 +733,58 @@ export async function loadItemsCatalog(): Promise<CatalogItemDef[]> {
     } catch {
       // Ignore fetch errors cleanly so base game still runs offline
     } finally {
+      // Apply locally persisted custom/edited Mật tịch manuals on top of base catalog
+      const stored = readCustomManualStore();
+      for (const manual of stored.items) {
+        registerOrUpdateCatalogManual(manual);
+      }
       catalogLoaded = true;
     }
     return Array.from(catalogMap.values());
   })();
 
   return catalogPromise;
+}
+
+export function isBuiltInCatalogManual(itemId: string): boolean {
+  return baseCatalogMap.has(itemId);
+}
+
+export function registerOrUpdateCatalogManual(manual: CustomManualJson): CatalogItemDef {
+  const cleanId = manual.id.startsWith('mat_tich_') ? manual.id : `mat_tich_${manual.id}`;
+  const def: CatalogItemDef = {
+    id: cleanId,
+    name: manual.name.trim() || cleanId,
+    type: 'skill_book',
+    rarity: normalizeRarity(manual.rarity),
+    image: sanitizeDynamicImageSrc(manual.image),
+    stats: {
+      mpCost: manual.stats.mpCost,
+      cooldown: manual.stats.cooldown,
+      baseDamage: manual.stats.baseDamage,
+      range: manual.stats.range,
+      ...(manual.stats.healAmount ? { healAmount: manual.stats.healAmount } : {}),
+    },
+    description: manual.description,
+    dropVfx: manual.drop_vfx_description || undefined,
+    subSkills: parseSubSkillsList(manual.sub_skills, cleanId),
+  };
+  catalogMap.set(cleanId, def);
+  registerSkillFromCatalogItem(def);
+  return def;
+}
+
+export function restoreOrRemoveCatalogManual(itemId: string): 'restored' | 'removed' {
+  const cleanId = itemId.startsWith('mat_tich_') ? itemId : `mat_tich_${itemId}`;
+  const baseDef = baseCatalogMap.get(cleanId);
+  if (baseDef) {
+    catalogMap.set(cleanId, baseDef);
+    registerSkillFromCatalogItem(baseDef);
+    return 'restored';
+  }
+  catalogMap.delete(cleanId);
+  unregisterDynamicSkillTemplate(getSkillIdForBook(cleanId));
+  return 'removed';
 }
 
 export function getCatalogItemById(itemId: string): CatalogItemDef | undefined {
@@ -973,47 +1023,105 @@ export function createEquipmentFromCatalog(itemId: string): EquipmentItem | null
   };
 }
 
+export const MAPS_INDEX_SYNC_CACHE_KEY = 'roe_synced_maps_index_v1';
+
+export function parseMapsIndexPayload(raw: unknown): PublicMapSummary[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { maps?: unknown[] }).maps)
+      ? (raw as { maps: unknown[] }).maps
+      : [];
+  const result: PublicMapSummary[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const file = typeof obj.file === 'string' ? obj.file.trim() : '';
+    if (!file) continue;
+    const rawPos = obj.portal_pos ?? obj.portalPos;
+    let portalPos: { x: number; y: number } | undefined;
+    if (rawPos && typeof rawPos === 'object' && !Array.isArray(rawPos)) {
+      const p = rawPos as Record<string, unknown>;
+      if (
+        typeof p.x === 'number' &&
+        Number.isFinite(p.x) &&
+        typeof p.y === 'number' &&
+        Number.isFinite(p.y)
+      ) {
+        portalPos = { x: Math.round(p.x), y: Math.round(p.y) };
+      }
+    }
+    const pX =
+      typeof obj.portalX === 'number' && Number.isFinite(obj.portalX)
+        ? Math.round(obj.portalX)
+        : undefined;
+    const pY =
+      typeof obj.portalY === 'number' && Number.isFinite(obj.portalY)
+        ? Math.round(obj.portalY)
+        : undefined;
+    result.push({
+      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : file,
+      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : file,
+      file,
+      description: typeof obj.description === 'string' ? obj.description : undefined,
+      ...(portalPos ? { portal_pos: portalPos } : {}),
+      ...(pX !== undefined ? { portalX: pX } : {}),
+      ...(pY !== undefined ? { portalY: pY } : {}),
+    });
+  }
+  return result;
+}
+
+export function readSyncedMapsIndexCache(): PublicMapSummary[] | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(MAPS_INDEX_SYNC_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    const list = parseMapsIndexPayload(parsed);
+    return list.length > 0 ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSyncedMapsIndexCache(maps: PublicMapSummary[]): void {
+  mapsIndexCache = maps.map((m) => ({ ...m }));
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      MAPS_INDEX_SYNC_CACHE_KEY,
+      JSON.stringify({ maps: mapsIndexCache, syncedAt: new Date().toISOString() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearMapsIndexCache(): void {
+  mapsIndexCache = null;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(MAPS_INDEX_SYNC_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export async function loadPublicMapsIndex(forceReload = false): Promise<PublicMapSummary[]> {
-  if (mapsIndexCache && !forceReload) {
-    return mapsIndexCache;
+  if (!forceReload) {
+    if (mapsIndexCache) return mapsIndexCache;
+    const cached = readSyncedMapsIndexCache();
+    if (cached) {
+      mapsIndexCache = cached;
+      return cached;
+    }
   }
   try {
     const url = forceReload ? `/maps/index.json?_t=${Date.now()}` : '/maps/index.json';
     const res = await fetch(url, { cache: forceReload ? 'no-store' : 'no-cache' });
     if (!res.ok) return [];
-    const raw = (await res.json()) as { maps?: unknown[] } | unknown[];
-    const list = Array.isArray(raw) ? raw : Array.isArray(raw?.maps) ? raw.maps : [];
-    const result: PublicMapSummary[] = [];
-    for (const entry of list) {
-      if (!entry || typeof entry !== 'object') continue;
-      const obj = entry as Record<string, unknown>;
-      const file = typeof obj.file === 'string' ? obj.file.trim() : '';
-      if (!file) continue;
-      const rawPos = obj.portal_pos ?? obj.portalPos;
-      let portalPos: { x: number; y: number } | undefined;
-      if (rawPos && typeof rawPos === 'object' && !Array.isArray(rawPos)) {
-        const p = rawPos as Record<string, unknown>;
-        if (
-          typeof p.x === 'number' &&
-          Number.isFinite(p.x) &&
-          typeof p.y === 'number' &&
-          Number.isFinite(p.y)
-        ) {
-          portalPos = { x: Math.round(p.x), y: Math.round(p.y) };
-        }
-      }
-      const pX = typeof obj.portalX === 'number' && Number.isFinite(obj.portalX) ? Math.round(obj.portalX) : undefined;
-      const pY = typeof obj.portalY === 'number' && Number.isFinite(obj.portalY) ? Math.round(obj.portalY) : undefined;
-      result.push({
-        id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : file,
-        name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : file,
-        file,
-        description: typeof obj.description === 'string' ? obj.description : undefined,
-        ...(portalPos ? { portal_pos: portalPos } : {}),
-        ...(pX !== undefined ? { portalX: pX } : {}),
-        ...(pY !== undefined ? { portalY: pY } : {}),
-      });
-    }
+    const raw = (await res.json()) as unknown;
+    const result = parseMapsIndexPayload(raw);
     mapsIndexCache = result;
     return result;
   } catch {
