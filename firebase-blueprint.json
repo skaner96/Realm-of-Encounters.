@@ -124,7 +124,7 @@
         },
         "progress": {
           "type": "object",
-          "description": "Kills, dropsCollected, current zone ('citadel' or 'graveyard'), and matchElapsed."
+          "description": "Kills, dropsCollected, current zone ('citadel', 'graveyard', 'training', 'farm', 'smithy', or 'custom'), and matchElapsed."
         },
         "boneMaterials": {
           "type": "object",
@@ -153,6 +153,23 @@
         "minions": {
           "type": "array",
           "description": "Permanent summoned undead minions (max 20, total soul cost <= 20)."
+        },
+        "skillCastCounts": {
+          "type": "object",
+          "description": "Optional map of skillId to lifetime cast count (<= 64 keys)."
+        },
+        "subSkillBindings": {
+          "type": "object",
+          "description": "Optional map of hotkey (Z, X, V) to bound sub-skill ID."
+        },
+        "subSkillAutoCombo": {
+          "type": "object",
+          "description": "Optional map of sub-skill ID to auto-combo enabled flag."
+        },
+        "giangLongUsedSubIds": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "Optional list of unique Giáng Long sub-skill IDs cast in the current 0/8 Ultimate charge cycle."
         },
         "conqueredMaps": {
           "type": "object",

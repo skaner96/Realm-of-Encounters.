@@ -1201,12 +1201,14 @@ export function playerAppearanceToSvgAppearance(
     if (weapon) {
       const wName = (weapon.name || '').toLowerCase();
       const wKind: string = weapon.weaponKind || weapon.icon || '';
-      if (wName.includes('trượng') || wName.includes('gậy') || wKind === 'staff') heldItem = 'magic_staff';
+      const wVid = (weapon.visualId || '').toLowerCase();
+      if (wVid === 'angel_sword' || wName.includes('thánh kiếm')) heldItem = 'angel_sword';
+      else if (wName.includes('trượng') || wName.includes('gậy') || wKind === 'staff') heldItem = 'magic_staff';
       else if (wName.includes('búa') || wKind === 'hammer') heldItem = 'smith_hammer';
       else if (wName.includes('cuốc') || wKind === 'pickaxe') heldItem = 'pickaxe';
       else if (wName.includes('sách') || wKind === 'spellbook' || wKind === 'book') heldItem = 'spellbook';
       else if (wName.includes('khiên') || wKind === 'small_shield' || wKind === 'heavy_shield' || wKind === 'shield') heldItem = 'iron_shield';
-      else if (wName.includes('đại đao') || wName.includes('thần kiếm') || wName.includes('trường kiếm') || wName.includes('thánh kiếm') || wKind === 'long_sword' || wKind === 'great_sword' || wKind === 'greatsword') heldItem = 'long_sword';
+      else if (wName.includes('đại đao') || wName.includes('thần kiếm') || wName.includes('trường kiếm') || wKind === 'long_sword' || wKind === 'great_sword' || wKind === 'greatsword') heldItem = 'long_sword';
       else heldItem = 'short_sword';
     }
   }
@@ -1263,7 +1265,8 @@ export function getPlayerSvgCanvasSprite(
   moving = false,
   walkPhase = 0,
   equippedGear?: Record<EquipSlotKey, EquipmentItem | null>,
-  playerName = 'Hiệp Sĩ'
+  playerName = 'Hiệp Sĩ',
+  hideHeldWeapon = false
 ): CachedNpcSvgSprite | null {
   if (typeof Image === 'undefined') return null;
   const svgApp = playerAppearanceToSvgAppearance(appearance, gender, equippedGear, {
@@ -1276,7 +1279,7 @@ export function getPlayerSvgCanvasSprite(
   const normalizedPhase = ((walkPhase % TWO_PI) + TWO_PI) % TWO_PI;
   const frameIdx = moving ? Math.floor((normalizedPhase / TWO_PI) * WALK_FRAMES) % WALK_FRAMES : -1;
   const framePhase = moving ? (frameIdx / WALK_FRAMES) * TWO_PI : 0;
-  const stateKey = moving ? `hero_walk_${frameIdx}` : 'hero_idle';
+  const stateKey = `${moving ? `hero_walk_${frameIdx}` : 'hero_idle'}_${hideHeldWeapon ? 'nowpn' : 'wpn'}`;
 
   const key = JSON.stringify(['__player__', playerName, svgApp, stateKey]);
 
@@ -1293,6 +1296,7 @@ export function getPlayerSvgCanvasSprite(
           className: '',
           isMoving: moving,
           walkPhase: framePhase,
+          hideHeldWeapon,
         })
       );
       const sizedMarkup = markup.includes('width=')

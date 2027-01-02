@@ -2782,10 +2782,11 @@ function bonePartColor(
   return bone ? BONE_TIER_META[bone].color : fallback;
 }
 
-function drawWeaponInHand(
+export function drawWeaponInHand(
   ctx: CanvasRenderingContext2D,
   weapon: EquipmentItem | null,
-  isClone: boolean
+  isClone: boolean,
+  elapsed = 0
 ) {
   const outline = INK_COOL;
 
@@ -2803,119 +2804,240 @@ function drawWeaponInHand(
     ctx.restore();
   }
 
-  // 0. Thánh Kiếm Thiên Thần — radiant holy winged greatsword with constant divine glow
+  // 0. Thánh Kiếm Thiên Thần — 2x broad metallic gold greatsword with glowing blue energy core & shimmering aura
   if (weapon?.visualId === ANGEL_SWORD_VISUAL_ID) {
+    const t = elapsed > 0 ? elapsed : performance.now() * 0.001;
+    const pulse = 0.8 + 0.2 * Math.sin(t * 5.2);
+
     if (!isClone) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const pulse = 0.78 + 0.22 * Math.sin(performance.now() * 0.008);
-      const auraGrad = ctx.createRadialGradient(0, -32, 4, 0, -32, 40);
-      auraGrad.addColorStop(0, `rgba(255, 255, 255, ${0.82 * pulse})`);
-      auraGrad.addColorStop(0.45, `rgba(254, 240, 138, ${0.52 * pulse})`);
-      auraGrad.addColorStop(0.8, `rgba(56, 189, 248, ${0.32 * pulse})`);
+      // Soft outer halo hugging the 2x blade
+      const auraGrad = ctx.createRadialGradient(0, -66, 6, 0, -66, 78);
+      auraGrad.addColorStop(0, `rgba(224, 242, 254, ${0.42 * pulse})`);
+      auraGrad.addColorStop(0.35, `rgba(253, 224, 71, ${0.34 * pulse})`);
+      auraGrad.addColorStop(0.7, `rgba(56, 189, 248, ${0.22 * pulse})`);
       auraGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
       ctx.fillStyle = auraGrad;
       ctx.beginPath();
-      ctx.ellipse(0, -32, 26, 50, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -66, 30, 80, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = `rgba(254, 240, 138, ${0.75 * pulse})`;
-      ctx.lineWidth = 12;
+
+      // Golden-cyan rim glow along blade silhouette
+      ctx.strokeStyle = `rgba(253, 224, 71, ${0.52 * pulse})`;
+      ctx.lineWidth = 16;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(0, 4);
-      ctx.lineTo(0, -68);
+      ctx.moveTo(0, -10);
+      ctx.lineTo(0, -124);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.55 * pulse})`;
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.moveTo(0, -12);
+      ctx.lineTo(0, -120);
       ctx.stroke();
       ctx.restore();
     }
 
     ctx.save();
-    // Translate hand grip origin so blade points upright along the hand axis
     ctx.translate(0, 4);
 
-    const bladeColor = isClone ? '#818cf8' : '#fef9c3';
-    const coreColor = isClone ? '#c7d2fe' : '#38bdf8';
-    const goldColor = isClone ? '#6366f1' : '#f59e0b';
+    // 2x Broad Radiant Metallic Gold Greatsword Blade (~138px reach)
+    const bladeGrad = ctx.createLinearGradient(-11, -12, 11, -110);
+    if (isClone) {
+      bladeGrad.addColorStop(0, '#c7d2fe');
+      bladeGrad.addColorStop(0.5, '#818cf8');
+      bladeGrad.addColorStop(1, '#4f46e5');
+    } else {
+      bladeGrad.addColorStop(0, '#fffbeb');
+      bladeGrad.addColorStop(0.28, '#fde047');
+      bladeGrad.addColorStop(0.68, '#f59e0b');
+      bladeGrad.addColorStop(1, '#d97706');
+    }
 
-    // Golden-ivory long radiant blade
-    ctx.fillStyle = bladeColor;
-    ctx.strokeStyle = isClone ? '#312e81' : '#78350f';
-    ctx.lineWidth = 1.6;
+    ctx.fillStyle = bladeGrad;
+    ctx.strokeStyle = isClone ? '#312e81' : '#451a03';
+    ctx.lineWidth = 2.1;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(-4.8, -6);
-    ctx.lineTo(-4.2, -54);
-    ctx.lineTo(0, -72);
-    ctx.lineTo(4.2, -54);
-    ctx.lineTo(4.8, -6);
+    ctx.moveTo(-10.5, -13);
+    ctx.lineTo(-9.2, -104);
+    ctx.lineTo(0, -132);
+    ctx.lineTo(9.2, -104);
+    ctx.lineTo(10.5, -13);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
 
-    // Glowing cyan-white divine fuller core
-    ctx.strokeStyle = coreColor;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(0, -10);
-    ctx.lineTo(0, -60);
-    ctx.stroke();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(0, -10);
-    ctx.lineTo(0, -65);
-    ctx.stroke();
-
-    // Ornate angelic wing crossguard
-    ctx.fillStyle = goldColor;
-    ctx.strokeStyle = '#451a03';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(-14, -13);
-    ctx.lineTo(-11, -6);
-    ctx.lineTo(-6, -3);
-    ctx.lineTo(0, -2.5);
-    ctx.lineTo(6, -3);
-    ctx.lineTo(11, -6);
-    ctx.lineTo(14, -13);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // White feather accent tips on guard
+    // Right-half metallic bevel shading for sculpted greatsword volume
     if (!isClone) {
-      ctx.fillStyle = '#ffffff';
+      const bevelGrad = ctx.createLinearGradient(0, -13, 10.5, -110);
+      bevelGrad.addColorStop(0, 'rgba(245, 158, 11, 0.55)');
+      bevelGrad.addColorStop(1, 'rgba(146, 64, 14, 0.65)');
+      ctx.fillStyle = bevelGrad;
       ctx.beginPath();
-      ctx.arc(-11.5, -10.5, 2.2, 0, Math.PI * 2);
-      ctx.arc(11.5, -10.5, 2.2, 0, Math.PI * 2);
+      ctx.moveTo(0, -13);
+      ctx.lineTo(0, -131);
+      ctx.lineTo(9.1, -104);
+      ctx.lineTo(10.4, -13);
+      ctx.closePath();
       ctx.fill();
     }
 
-    // Center heavenly gem on guard
-    ctx.fillStyle = coreColor;
+    // Crisp outer rim stroke
     ctx.beginPath();
-    ctx.moveTo(0, -11.5);
-    ctx.lineTo(3, -7);
-    ctx.lineTo(0, -2.5);
-    ctx.lineTo(-3, -7);
+    ctx.moveTo(-10.5, -13);
+    ctx.lineTo(-9.2, -104);
+    ctx.lineTo(0, -132);
+    ctx.lineTo(9.2, -104);
+    ctx.lineTo(10.5, -13);
     ctx.closePath();
-    ctx.fill();
+    ctx.stroke();
 
-    // Grip & glowing diamond pommel
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 1.2;
-    ctx.fillRect(-2.4, -2.5, 4.8, 11);
-    ctx.strokeRect(-2.4, -2.5, 4.8, 11);
+    // Glowing Blue Energy Core down the fuller
+    if (!isClone) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.72 * pulse})`;
+      ctx.lineWidth = 8.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, -18);
+      ctx.lineTo(0, -110);
+      ctx.stroke();
+      ctx.restore();
+    }
 
-    ctx.fillStyle = '#fde047';
+    const coreGrad = ctx.createLinearGradient(0, -18, 0, -114);
+    if (isClone) {
+      coreGrad.addColorStop(0, '#818cf8');
+      coreGrad.addColorStop(1, '#e0e7ff');
+    } else {
+      coreGrad.addColorStop(0, '#0284c7');
+      coreGrad.addColorStop(0.55, '#38bdf8');
+      coreGrad.addColorStop(1, '#e0f2fe');
+    }
+    ctx.strokeStyle = coreGrad;
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(0, 13);
-    ctx.lineTo(3.4, 9);
-    ctx.lineTo(0, 5.5);
-    ctx.lineTo(-3.4, 9);
+    ctx.moveTo(0, -18);
+    ctx.lineTo(0, -112);
+    ctx.stroke();
+
+    // White plasma center vein
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(0, -20);
+    ctx.lineTo(0, -118);
+    ctx.stroke();
+
+    // Subtle twinkling sparkles around blade edges on dark backgrounds
+    if (!isClone) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 4; i++) {
+        const sparkWave = 0.5 + 0.5 * Math.sin(t * 5.6 + i * 1.7);
+        const sx = (i % 2 === 0 ? -1 : 1) * (12 + (i % 2) * 2.5);
+        const sy = -36 - i * 24;
+        const sr = 2.6 + sparkWave * 2.4;
+        ctx.globalAlpha = 0.35 + sparkWave * 0.55;
+        ctx.strokeStyle = i % 2 === 0 ? '#fef08a' : '#bae6fd';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(sx - sr, sy);
+        ctx.lineTo(sx + sr, sy);
+        ctx.moveTo(sx, sy - sr);
+        ctx.lineTo(sx, sy + sr);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Ornate Metallic Gold Winged Crossguard
+    const guardGrad = ctx.createLinearGradient(-22, -20, 22, -6);
+    if (isClone) {
+      guardGrad.addColorStop(0, '#6366f1');
+      guardGrad.addColorStop(1, '#312e81');
+    } else {
+      guardGrad.addColorStop(0, '#fde047');
+      guardGrad.addColorStop(0.5, '#f59e0b');
+      guardGrad.addColorStop(1, '#b45309');
+    }
+    ctx.fillStyle = guardGrad;
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -16);
+    ctx.lineTo(-22, -23);
+    ctx.lineTo(-17.5, -10.5);
+    ctx.lineTo(-9.5, -5.5);
+    ctx.lineTo(0, -4.5);
+    ctx.lineTo(9.5, -5.5);
+    ctx.lineTo(17.5, -10.5);
+    ctx.lineTo(22, -23);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    // Glowing cyan wing tips & hilt energy gem
+    if (!isClone) {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(-18.5, -18.5, 2.5, 0, Math.PI * 2);
+      ctx.arc(18.5, -18.5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = isClone ? '#c7d2fe' : '#38bdf8';
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, -19);
+    ctx.lineTo(4.6, -12);
+    ctx.lineTo(0, -5);
+    ctx.lineTo(-4.6, -12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Grip & glowing gold-cyan diamond pommel
+    ctx.fillStyle = isClone ? '#4f46e5' : '#78350f';
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-3.4, -4.5, 6.8, 15);
+    ctx.strokeRect(-3.4, -4.5, 6.8, 15);
+
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-3.2, 0.5);
+    ctx.lineTo(3.2, 0.5);
+    ctx.moveTo(-3.2, 5.5);
+    ctx.lineTo(3.2, 5.5);
+    ctx.stroke();
+
+    ctx.fillStyle = isClone ? '#818cf8' : '#fde047';
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 19);
+    ctx.lineTo(5.2, 13);
+    ctx.lineTo(0, 8);
+    ctx.lineTo(-5.2, 13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    if (!isClone) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(0, 13.5, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
     return;
   }

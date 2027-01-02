@@ -6,10 +6,10 @@ import {
 } from './itemsCatalog.ts';
 import type { PublicMapSummary } from './types.ts';
 
-export const GITHUB_REPO_URL = 'https://github.com/skaner96/Realm-of-Encounters';
+export const GITHUB_REPO_URL = 'https://github.com/skaner96/Realm-of-Encounters.';
 
 export const GITHUB_MAPS_INDEX_URL =
-  'https://raw.githubusercontent.com/skaner96/Realm-of-Encounters/main/public/maps/index.json';
+  'https://raw.githubusercontent.com/skaner96/Realm-of-Encounters./main/public/maps/index.json';
 
 export class GitHubSyncError extends Error {
   public readonly status: number | null;

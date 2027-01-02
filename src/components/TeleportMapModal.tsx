@@ -89,13 +89,15 @@ export function TeleportMapModal({ data, onSelectPoint, onClose }: TeleportMapMo
     ctx.fillStyle =
       data.zone === 'citadel'
         ? '#3a322b'
-        : data.zone === 'farm'
-          ? '#274428'
-          : data.zone === 'smithy'
-            ? '#1c1718'
-            : data.zone === 'custom'
-              ? '#212c26'
-              : '#1d2722';
+        : data.zone === 'training'
+          ? '#3b2817'
+          : data.zone === 'farm'
+            ? '#274428'
+            : data.zone === 'smithy'
+              ? '#1c1718'
+              : data.zone === 'custom'
+                ? '#212c26'
+                : '#1d2722';
     ctx.fillRect(0, 0, mapW, mapH);
 
     if (data.zone === 'farm') {
@@ -108,7 +110,7 @@ export function TeleportMapModal({ data, onSelectPoint, onClose }: TeleportMapMo
 
     // Subtle terrain grid lines
     ctx.strokeStyle =
-      data.zone === 'citadel'
+      data.zone === 'citadel' || data.zone === 'training'
         ? 'rgba(255,244,214,0.06)'
         : data.zone === 'farm'
           ? 'rgba(134,239,172,0.08)'
@@ -119,13 +121,15 @@ export function TeleportMapModal({ data, onSelectPoint, onClose }: TeleportMapMo
     const step =
       data.zone === 'citadel'
         ? 160
-        : data.zone === 'farm'
-          ? 420
-          : data.zone === 'smithy'
-            ? 180
-            : data.zone === 'custom'
-              ? 240
-              : 280;
+        : data.zone === 'training'
+          ? 140
+          : data.zone === 'farm'
+            ? 420
+            : data.zone === 'smithy'
+              ? 180
+              : data.zone === 'custom'
+                ? 240
+                : 280;
     for (let x = step; x < data.worldW; x += step) {
       ctx.beginPath();
       ctx.moveTo(x * sx, 0);
@@ -305,15 +309,17 @@ export function TeleportMapModal({ data, onSelectPoint, onClose }: TeleportMapMo
               <p className="text-[11px] sm:text-xs text-slate-300 truncate">
                 {data.zone === 'citadel'
                   ? 'Tòa Thành · Chọn bất kỳ vị trí nào để dịch chuyển tức thì (Hồi chiêu 1s)'
-                  : data.zone === 'farm'
-                    ? 'Nông Trại (Farm) · Chọn vị trí trên bờ để dịch chuyển tức thì (Hồi chiêu 1s)'
-                    : data.zone === 'smithy'
-                      ? 'Hang Thợ Rèn · Chọn vị trí trong hang để dịch chuyển tức thì (Hồi chiêu 1s)'
-                      : data.zone === 'custom'
-                        ? 'Bản Đồ Tự Thiết Kế · Chọn vị trí để dịch chuyển tức thì (Hồi chiêu 1s)'
-                        : data.conquered
-                          ? 'Nghĩa Trang đã soi sáng toàn bộ · Chọn điểm bất kỳ để dịch chuyển (Hồi chiêu 1s)'
-                          : 'Chỉ dịch chuyển được vào vùng đã soi sáng · Hồi chiêu 1s'}
+                  : data.zone === 'training'
+                    ? 'Phòng Tập Luyện · Chọn vị trí để dịch chuyển tức thì (Hồi chiêu 1s)'
+                    : data.zone === 'farm'
+                      ? 'Nông Trại (Farm) · Chọn vị trí trên bờ để dịch chuyển tức thì (Hồi chiêu 1s)'
+                      : data.zone === 'smithy'
+                        ? 'Hang Thợ Rèn · Chọn vị trí trong hang để dịch chuyển tức thì (Hồi chiêu 1s)'
+                        : data.zone === 'custom'
+                          ? 'Bản Đồ Tự Thiết Kế · Chọn vị trí để dịch chuyển tức thì (Hồi chiêu 1s)'
+                          : data.conquered
+                            ? 'Nghĩa Trang đã soi sáng toàn bộ · Chọn điểm bất kỳ để dịch chuyển (Hồi chiêu 1s)'
+                            : 'Chỉ dịch chuyển được vào vùng đã soi sáng · Hồi chiêu 1s'}
               </p>
             </div>
           </div>

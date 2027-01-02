@@ -154,6 +154,7 @@ export type NpcHeldItem =
   | 'shovel'
   | 'short_sword'
   | 'long_sword'
+  | 'angel_sword'
   | 'iron_shield'
   | 'magic_staff'
   | 'spellbook'
@@ -1023,7 +1024,10 @@ export function sanitizeNpcAppearance(
       ? o.outfitAccentColor.trim()
       : def.outfitAccentColor,
     hatStyle: pickWithCustom('hatStyle', HAT_STYLE_OPTIONS, o.hatStyle, def.hatStyle),
-    heldItem: pickWithCustom('heldItem', HELD_ITEM_OPTIONS, o.heldItem, def.heldItem),
+    heldItem:
+      o.heldItem === 'angel_sword'
+        ? 'angel_sword'
+        : pickWithCustom('heldItem', HELD_ITEM_OPTIONS, o.heldItem, def.heldItem),
   };
 }
 
@@ -1166,6 +1170,7 @@ export interface NpcAvatarSvgProps {
   className?: string;
   walkPhase?: number;
   isMoving?: boolean;
+  hideHeldWeapon?: boolean;
 }
 
 // Soft deep indigo-slate outline typical of modern Anime Chibi 2D sprites
@@ -1275,6 +1280,7 @@ export function NpcAvatarSvg({
   className = 'w-full h-full',
   walkPhase = 0,
   isMoving = false,
+  hideHeldWeapon = false,
 }: NpcAvatarSvgProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const headClipId = `chibi-head-${uid}`;
@@ -3163,6 +3169,7 @@ export function NpcAvatarSvg({
   const customHeldGradients = sanitizeIconGradientsList(customHeld?.iconGradients);
 
   const renderHeldItem = () => {
+    if (hideHeldWeapon) return null;
     if (customHeld) {
       if (customHeld.iconViewBoxSize) {
         const vb = customHeld.iconViewBoxSize;
@@ -3209,6 +3216,56 @@ export function NpcAvatarSvg({
             <path d="M -5 -28 L 5 -28 L 4 -19 Q 0 -16 -4 -19 Z" fill="#cbd5e1" stroke={OUTLINE} strokeWidth="1.6" />
           </g>
         );
+      case 'angel_sword': {
+        const goldGradId = `${heldGradPrefix}-angel-gold`;
+        const goldDarkGradId = `${heldGradPrefix}-angel-gold-dark`;
+        const blueCoreGradId = `${heldGradPrefix}-angel-blue`;
+        return (
+          <g transform={`translate(${hx}, ${hy}) rotate(22)`}>
+            {/* Subtle shimmering golden-blue aura hugging the greatsword */}
+            <ellipse cx="0" cy="-54" rx="19" ry="62" fill="#38bdf8" opacity="0.2" />
+            <ellipse cx="0" cy="-54" rx="13.5" ry="56" fill="#fde047" opacity="0.26" />
+            {/* Wrapped grip & glowing gold-cyan pommel */}
+            <rect x="-2.8" y="-3" width="5.6" height="13" rx="1.6" fill="#78350f" stroke="#451a03" strokeWidth="1.4" />
+            <line x1="-2.5" y1="1.5" x2="2.5" y2="1.5" stroke="#fde047" strokeWidth="1.2" />
+            <line x1="-2.5" y1="5.5" x2="2.5" y2="5.5" stroke="#fde047" strokeWidth="1.2" />
+            <path d="M 0 16 L 4.6 10.5 L 0 6.5 L -4.6 10.5 Z" fill={`url(#${goldGradId})`} stroke="#451a03" strokeWidth="1.3" />
+            <circle cx="0" cy="11" r="1.7" fill="#38bdf8" />
+            {/* 2x Broad Radiant Metallic Gold Greatsword Blade (split bevel for metallic shine) */}
+            <path
+              d="M -8.6 -10 L -7.4 -84 L 0 -106 L 7.4 -84 L 8.6 -10 Z"
+              fill={`url(#${goldGradId})`}
+              stroke="#451a03"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M 0 -10 L 0 -105 L 7.1 -84 L 8.2 -10 Z"
+              fill={`url(#${goldDarkGradId})`}
+              opacity="0.7"
+            />
+            {/* Glowing blue energy core + bright inner plasma vein */}
+            <line x1="0" y1="-15" x2="0" y2="-91" stroke="#38bdf8" strokeWidth="6.2" strokeLinecap="round" opacity="0.48" />
+            <line x1="0" y1="-15" x2="0" y2="-92" stroke={`url(#${blueCoreGradId})`} strokeWidth="3.4" strokeLinecap="round" />
+            <line x1="0" y1="-16" x2="0" y2="-96" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" />
+            {/* Ornate metallic gold winged crossguard */}
+            <path
+              d="M 0 -13.5 L -18.5 -19 L -14.5 -9 L -8.2 -5 L 0 -4.2 L 8.2 -5 L 14.5 -9 L 18.5 -19 Z"
+              fill={`url(#${goldGradId})`}
+              stroke="#451a03"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            {/* Radiant crossguard accents & blue energy gem */}
+            <circle cx="-15.5" cy="-15.5" r="2.2" fill="#e0f2fe" />
+            <circle cx="15.5" cy="-15.5" r="2.2" fill="#e0f2fe" />
+            <path d="M 0 -16 L 3.8 -10.5 L 0 -5 L -3.8 -10.5 Z" fill="#38bdf8" stroke="#e0f2fe" strokeWidth="0.9" />
+            {/* Subtle twinkling edge glints */}
+            <path d="M -10 -46 L -8.5 -46 M -9.25 -47.5 L -9.25 -44.5" stroke="#fef08a" strokeWidth="1.2" strokeLinecap="round" />
+            <path d="M 8.5 -72 L 10 -72 M 9.25 -73.5 L 9.25 -70.5" stroke="#e0f2fe" strokeWidth="1.2" strokeLinecap="round" />
+          </g>
+        );
+      }
       case 'short_sword':
       case 'long_sword': {
         const len = heldItem === 'long_sword' ? 32 : 22;
@@ -3277,6 +3334,7 @@ export function NpcAvatarSvg({
   return (
     <svg
       viewBox="0 0 100 128"
+      overflow="visible"
       className={className}
       xmlns="http://www.w3.org/2000/svg"
       role="img"
@@ -3286,6 +3344,21 @@ export function NpcAvatarSvg({
         <clipPath id={headClipId}>
           <path d={facePathD} />
         </clipPath>
+        <linearGradient id={`${heldGradPrefix}-angel-gold`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#fffbeb" />
+          <stop offset="35%" stopColor="#fde047" />
+          <stop offset="75%" stopColor="#f59e0b" />
+          <stop offset="100%" stopColor="#d97706" />
+        </linearGradient>
+        <linearGradient id={`${heldGradPrefix}-angel-gold-dark`} x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#f59e0b" />
+          <stop offset="100%" stopColor="#b45309" />
+        </linearGradient>
+        <linearGradient id={`${heldGradPrefix}-angel-blue`} x1="0%" y1="100%" x2="0%" y2="0%">
+          <stop offset="0%" stopColor="#0284c7" />
+          <stop offset="50%" stopColor="#38bdf8" />
+          <stop offset="100%" stopColor="#e0f2fe" />
+        </linearGradient>
         {customHeldGradients.map((g) => {
           const gid = `${heldGradPrefix}-${g.id}`;
           const stopEls = g.stops.map((st, idx) => (

@@ -104,7 +104,7 @@ export const GitHubSyncModal: React.FC<GitHubSyncModalProps> = ({
                 Kiểm tra đồng bộ GitHub
               </h2>
               <p className="text-[11px] font-mono text-slate-400 truncate">
-                skaner96/Realm-of-Encounters · main
+                skaner96/Realm-of-Encounters. · main
               </p>
             </div>
           </div>

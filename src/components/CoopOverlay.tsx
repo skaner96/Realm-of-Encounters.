@@ -157,13 +157,15 @@ export const CoopOverlay: React.FC<CoopOverlayProps> = ({
                       >
                         {pl.zone === 'graveyard'
                           ? 'Nghĩa Trang'
-                          : pl.zone === 'farm'
-                            ? 'Farm'
-                            : pl.zone === 'smithy'
-                              ? 'Thợ Rèn'
-                              : pl.zone === 'custom'
-                                ? 'Map Riêng'
-                                : 'Tòa Thành'}
+                          : pl.zone === 'training'
+                            ? 'Phòng Tập'
+                            : pl.zone === 'farm'
+                              ? 'Farm'
+                              : pl.zone === 'smithy'
+                                ? 'Thợ Rèn'
+                                : pl.zone === 'custom'
+                                  ? 'Map Riêng'
+                                  : 'Tòa Thành'}
                       </span>
                     </div>
                   );
@@ -188,7 +190,7 @@ export const CoopOverlay: React.FC<CoopOverlayProps> = ({
                         {msg.name}
                       </span>
                       <span className="text-slate-500 mx-1">
-                        [{msg.zone === 'graveyard' ? 'Mộ' : msg.zone === 'farm' ? 'Farm' : msg.zone === 'smithy' ? 'Rèn' : msg.zone === 'custom' ? 'Map' : 'Thành'}]:
+                        [{msg.zone === 'graveyard' ? 'Mộ' : msg.zone === 'training' ? 'Tập' : msg.zone === 'farm' ? 'Farm' : msg.zone === 'smithy' ? 'Rèn' : msg.zone === 'custom' ? 'Map' : 'Thành'}]:
                       </span>
                       <span className="text-slate-100 break-words">{msg.text}</span>
                     </div>

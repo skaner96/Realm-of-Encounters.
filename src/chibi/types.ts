@@ -201,6 +201,80 @@ export type KeywordVfxDelivery =
   | 'strike'
   | 'heal_nova';
 
+export type ModularShapeKind =
+  | 'orb'
+  | 'house'
+  | 'tent'
+  | 'tower'
+  | 'pillar'
+  | 'wall'
+  | 'fence'
+  | 'cage'
+  | 'trap'
+  | 'sword'
+  | 'blade'
+  | 'spear'
+  | 'hammer'
+  | 'bow'
+  | 'arrow'
+  | 'tree'
+  | 'thorn'
+  | 'rock'
+  | 'flower'
+  | 'dragon'
+  | 'phoenix'
+  | 'tiger'
+  | 'wolf'
+  | 'snake'
+  | 'spirit';
+
+export type ModularElementKind =
+  | 'fire'
+  | 'ice'
+  | 'thunder'
+  | 'poison'
+  | 'earth'
+  | 'water'
+  | 'wind'
+  | 'heal'
+  | 'arcane';
+
+export type ModularTrajectoryKind =
+  | 'shoot'
+  | 'sky_fall'
+  | 'orbit'
+  | 'erupt'
+  | 'place';
+
+export interface ModularStructureEntity {
+  id: number;
+  shape: ModularShapeKind;
+  element: ModularElementKind;
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  life: number;
+  maxLife: number;
+  isShelter: boolean;
+  isBarrier: boolean;
+  isCage: boolean;
+  isTrap: boolean;
+  regenHpPctPerSec: number;
+  regenMpPctPerSec: number;
+  damage: number;
+  tickTimer: number;
+  color: string;
+  secondaryColor: string;
+  glowColor: string;
+  hitFlash: number;
+  seed: number;
+  trappedMonsterIds?: Set<number>;
+}
+
 export type SubSkillBehaviorType =
   | 'homing_projectiles'
   | 'flight_dash'
@@ -226,6 +300,15 @@ export interface SubSkillDef {
   vfxDescription: string;
 }
 
+export type PlayerBuffKind =
+  | 'stat'
+  | 'shield'
+  | 'reflect'
+  | 'block'
+  | 'counter'
+  | 'haste'
+  | 'unstoppable';
+
 export interface ActivePlayerBuff {
   id: string;
   skillId: SkillId;
@@ -236,6 +319,18 @@ export interface ActivePlayerBuff {
   atkSpdPct: number;
   spdPct: number;
   lifestealPct: number;
+  manaStealPct?: number;
+  buffKind?: PlayerBuffKind;
+  shieldHp?: number;
+  shieldMaxHp?: number;
+  reflectPct?: number;
+  blockPct?: number;
+  blockStacks?: number;
+  counterReducePct?: number;
+  counterRadius?: number;
+  counterDamage?: number;
+  counterKnockback?: number;
+  unstoppable?: boolean;
   color: string;
   glow: string;
 }
@@ -252,8 +347,11 @@ export interface SubSkillHudEntry {
   autoCombo: boolean;
 }
 
+export type DotEffectKind = 'burn' | 'poison' | 'bleed' | 'internal_injury';
+
 export interface KeywordVfxProfile {
   tags: KeywordVfxTag[];
+  primaryVisual?: KeywordVfxTag;
   delivery: KeywordVfxDelivery;
   primaryColor: string;
   secondaryColor: string;
@@ -267,10 +365,82 @@ export interface KeywordVfxProfile {
     atkSpdPct: number;
     spdPct: number;
     lifestealPct: number;
+    manaStealPct?: number;
   };
   appliesSlow: boolean;
+  slowPct?: number;
+  slowDuration?: number;
+  appliesSilence?: boolean;
+  silenceDuration?: number;
+  appliesBlind?: boolean;
+  blindMissPct?: number;
+  blindDuration?: number;
+  appliesArmorBreak?: boolean;
+  armorBreakPct?: number;
+  armorBreakDuration?: number;
   appliesPoison: boolean;
   appliesKnockback: boolean;
+  knockbackDist?: number;
+  appliesPull?: boolean;
+  pullStrength?: number;
+  appliesStun?: boolean;
+  stunKind?: 'stun' | 'freeze' | 'bind';
+  stunDuration?: number;
+  dotKind?: DotEffectKind;
+  dotKinds?: DotEffectKind[];
+  dotDuration?: number;
+  appliesDash?: boolean;
+  dashDistance?: number;
+  appliesDragonRide?: boolean;
+  dragonRideDuration?: number;
+  appliesShield?: boolean;
+  shieldPctMaxHp?: number;
+  shieldDuration?: number;
+  appliesReflect?: boolean;
+  reflectPct?: number;
+  reflectDuration?: number;
+  appliesBlock?: boolean;
+  blockPct?: number;
+  blockStacks?: number;
+  blockDuration?: number;
+  appliesCounterStance?: boolean;
+  counterReducePct?: number;
+  counterDuration?: number;
+  counterRadius?: number;
+  counterKnockback?: number;
+  appliesHaste?: boolean;
+  hastePct?: number;
+  hasteDuration?: number;
+  appliesUnstoppable?: boolean;
+  unstoppableDuration?: number;
+  lifestealPct?: number;
+  manaStealPct?: number;
+  appliesPierce?: boolean;
+  appliesExecute?: boolean;
+  executeThresholdPct?: number;
+  hasSummon?: boolean;
+  appliesProtectVortex?: boolean;
+  appliesFanBurst?: boolean;
+  appliesBackSweep?: boolean;
+  appliesDragonRain?: boolean;
+  appliesPullItems?: boolean;
+  pullToFront?: boolean;
+  bindAfterPull?: boolean;
+  appliesGiantDragonTrail?: boolean;
+  followPlayer?: boolean;
+  isToggleAura?: boolean;
+  isMagnet?: boolean;
+  shape?: ModularShapeKind;
+  element?: ModularElementKind;
+  trajectory?: ModularTrajectoryKind;
+  isShelter?: boolean;
+  isBarrier?: boolean;
+  isCage?: boolean;
+  isTrap?: boolean;
+  structureHpPct?: number;
+  regenHpPctPerSec?: number;
+  regenMpPctPerSec?: number;
+  hasExplicitVisual?: boolean;
   healsPlayer: boolean;
 }
 
@@ -421,6 +591,22 @@ export type MonsterKind = 'raider' | 'captain';
 
 export type MonsterAIState = 'patrol' | 'chase' | 'windup' | 'recover' | 'channel_heal';
 
+export interface MonsterSpawnDef {
+  id: number;
+  name: string;
+  tier: MonsterTier;
+  kind: MonsterKind;
+  x: number;
+  y: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  radius: number;
+  scale: number;
+  tint: string;
+  isSparringDummy?: boolean;
+}
+
 export interface MonsterState {
   id: number;
   name: string;
@@ -452,6 +638,30 @@ export interface MonsterState {
   slowTimer: number;
   chilledTimer: number;
   necroCursedTimer: number;
+  isStunned?: boolean;
+  stunTimer?: number;
+  stunKind?: 'stun' | 'freeze' | 'bind';
+  silenceTimer?: number;
+  blindTimer?: number;
+  blindMissPct?: number;
+  armorBreakTimer?: number;
+  armorBreakPct?: number;
+  burnTimer?: number;
+  poisonTimer?: number;
+  bleedTimer?: number;
+  internalInjuryTimer?: number;
+  dotTickTimer?: number;
+  dotDamagePerTick?: number;
+  isTrainingDummy?: boolean;
+  isSparringDummy?: boolean;
+  dummyAttackTimer?: number;
+  dummyTotalDamage?: number;
+  dummyWindowDamage?: number;
+  dummyWindowStart?: number;
+  dummyLastHitAt?: number;
+  dummyDps?: number;
+  dummyIdleResetTimer?: number;
+  dummyHealTimer?: number;
   walkPhase: number;
   alive: boolean;
   respawnTimer: number;
@@ -541,6 +751,8 @@ export interface SummonedMinion {
   soulCost: number;
   skills: string[];
   isTemporary?: boolean;
+  isDead?: boolean;
+  recalled?: boolean;
   healTimer?: number;
   specialTimer?: number;
   auraTimer?: number;
@@ -643,7 +855,9 @@ export interface Projectile {
   pierce: boolean;
   homing: boolean;
   isEnemy?: boolean;
+  sourceMonsterId?: number;
   isAlly?: boolean;
+  appliesExecute?: boolean;
   kind:
     | 'wave'
     | 'dagger'
@@ -698,6 +912,35 @@ export interface AreaEffect {
   color: string;
   tickTimer: number;
   seed?: number;
+  appliesPull?: boolean;
+  pullStrength?: number;
+  appliesPullItems?: boolean;
+  pullToFront?: boolean;
+  bindAfterPull?: boolean;
+  bindTriggered?: boolean;
+  appliesDragonRain?: boolean;
+  rainSpawnTimer?: number;
+  isSpeedTrail?: boolean;
+  isFanBurst?: boolean;
+  followPlayer?: boolean;
+  persistent?: boolean;
+  toggleKey?: string;
+  isMagnet?: boolean;
+  appliesStun?: boolean;
+  stunKind?: 'stun' | 'freeze' | 'bind';
+  stunDuration?: number;
+  appliesSilence?: boolean;
+  silenceDuration?: number;
+  appliesBlind?: boolean;
+  blindMissPct?: number;
+  blindDuration?: number;
+  appliesArmorBreak?: boolean;
+  armorBreakPct?: number;
+  armorBreakDuration?: number;
+  appliesExecute?: boolean;
+  dotKind?: DotEffectKind;
+  dotKinds?: DotEffectKind[];
+  dotDuration?: number;
 }
 
 export type NpcKind =
@@ -902,7 +1145,7 @@ export interface EquipmentItem {
 }
 
 export type CameraViewMode = 'topdown' | 'firstperson';
-export type GameZone = 'graveyard' | 'citadel' | 'farm' | 'smithy' | 'custom';
+export type GameZone = 'graveyard' | 'citadel' | 'farm' | 'smithy' | 'training' | 'custom';
 
 export type EditorMode = 'overlay' | 'blank';
 export type EditorCategory = 'tree' | 'wall' | 'npc' | 'monster' | 'portal';
@@ -987,8 +1230,13 @@ export interface HudSnapshot {
   bossCountdown: number;
   boneAuraActive: boolean;
   heavyShieldActive: boolean;
+  activeToggleSkillIds?: string[];
   soulUsed: number;
   soulMax: number;
+  deadMinionsCount: number;
+  recalledMinionsCount: number;
+  activeMinionsCount: number;
+  resurrectMpCost: number;
   minions: SummonedMinion[];
   zone: GameZone;
   isSafeZone: boolean;
@@ -1036,7 +1284,27 @@ export interface HudSnapshot {
   subSkillAutoCombo?: Record<string, boolean>;
   subSkills?: SubSkillHudEntry[];
   activeBuffs?: ActivePlayerBuff[];
+  shieldHp?: number;
+  shieldMaxHp?: number;
   isFlying?: boolean;
+  nearBookshelf?: boolean;
+  bookshelfOpenSeq?: number;
+  giangLongOwned?: boolean;
+  giangLongUltimateChargedSubs?: string[];
+  giangLongUltimateReady?: boolean;
+  bookshelfSkills?: {
+    skillId: SkillId;
+    name: string;
+    shortDesc: string;
+    color: string;
+    rarity: SkillRarity;
+    icon: SkillTemplate['icon'];
+    image?: string;
+    learned: boolean;
+    equippedSlotIndex: number | null;
+    isManual: boolean;
+    subSkillCount: number;
+  }[];
 }
 
 export interface TeleportMapData {

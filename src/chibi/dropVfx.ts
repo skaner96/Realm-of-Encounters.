@@ -1442,6 +1442,197 @@ function drawFireDragonHeadSprite(
   }
 }
 
+/**
+ * Shared zero-allocation renderer for the original multi-segment undulating fire dragon
+ * (uploaded dragon head sprite + scaled fire dragon body chain / glowing fireball fallback).
+ * Reused across drop-converge cinematics, VfxEffectPool (Giáng Long / Kháng Long Hữu Hối),
+ * and Keyword VFX projectiles/areas so mobile FPS stays silky smooth.
+ */
+export function drawSegmentedFireDragon2D(
+  ctx: CanvasRenderingContext2D,
+  headX: number,
+  headY: number,
+  headAngle: number,
+  scale: number,
+  elapsed: number,
+  fadeAlpha = 1,
+  phaseOffset = 0,
+  segmentCount = 16,
+  lengthScale = 1,
+  additiveAtten = 1
+) {
+  if (fadeAlpha <= 0.02) return;
+  const clampedFade = Math.max(0, Math.min(1, fadeAlpha));
+  const count = Math.max(6, Math.min(DRAGON_BODY_SEGMENTS, segmentCount));
+
+  const stamps = getDropVfxStamps();
+  const headSprite = getDragonHeadSprite();
+  const bodySprite = getDragonBodySprite();
+
+  const headSpriteW = 168 * scale;
+  const headSpriteH = headSprite
+    ? headSpriteW * (headSprite.height / Math.max(1, headSprite.width))
+    : 108 * scale;
+
+  const cos = Math.cos(headAngle);
+  const sin = Math.sin(headAngle);
+  const nx = -sin;
+  const ny = cos;
+
+  // Populate undulating serpentine segment positions behind the head (zero allocations)
+  const firstSegSize = headSpriteH * 0.8;
+  let backDist = 28 * scale;
+  for (let idx = 0; idx < count; idx++) {
+    const t = idx / Math.max(1, count - 1);
+    const curSize = firstSegSize * (1 - 0.8 * Math.pow(t, 0.9));
+    segSize[idx] = curSize;
+    if (idx > 0) {
+      const avgSize = (segSize[idx - 1] + curSize) * 0.5;
+      backDist += avgSize * 0.5 * lengthScale;
+    }
+    const waveAmp = (10 + t * 24) * scale;
+    const sway = Math.sin(elapsed * 14 - t * 6.4 + phaseOffset) * waveAmp;
+    segX[idx] = headX - cos * backDist + nx * sway;
+    segY[idx] = headY - sin * backDist + ny * sway;
+
+    if (idx === 0) {
+      segAngle[0] = headAngle;
+    } else {
+      const dtx = segX[idx - 1] - segX[idx];
+      const dty = segY[idx - 1] - segY[idx];
+      segAngle[idx] = dtx * dtx + dty * dty > 0.01 ? Math.atan2(dty, dtx) : segAngle[idx - 1];
+    }
+  }
+
+  // Layer 1: Dark-warm smoke undertone beneath the body so fire pops richly against any floor
+  if (stamps) {
+    ctx.save();
+    ctx.globalAlpha = clampedFade * 0.3;
+    for (let idx = count - 1; idx >= 0; idx -= 2) {
+      const t = idx / Math.max(1, count - 1);
+      const size = segSize[idx] * (1.24 - t * 0.25);
+      ctx.drawImage(stamps.inkPuff, segX[idx] - size * 0.5, segY[idx] - size * 0.5, size, size);
+    }
+    ctx.restore();
+  }
+
+  // Layer 2: Soft billowing fiery smoke wake + fallback fireball spine OR subtle under-glow
+  if (stamps) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (let idx = count - 1; idx >= 1; idx -= 2) {
+      const frac = idx / Math.max(1, count - 1);
+      const flicker = 0.92 + 0.14 * Math.sin(elapsed * 12 + idx * 1.4 + phaseOffset);
+      const smokeSize = segSize[idx] * 1.48 * flicker;
+      ctx.globalAlpha =
+        clampedFade * (1 - frac * 0.72) * (bodySprite ? 0.12 : 0.4) * additiveAtten;
+      ctx.drawImage(
+        stamps.fireSmoke,
+        segX[idx] - smokeSize * 0.5,
+        segY[idx] - smokeSize * 0.5,
+        smokeSize,
+        smokeSize
+      );
+    }
+
+    if (!bodySprite) {
+      // Exact glowing fireball-orb + white-hot core spine fallback while body sprite loads
+      for (let idx = count - 1; idx >= 0; idx--) {
+        const frac = idx / Math.max(1, count - 1);
+        const pulse = 0.95 + 0.09 * Math.sin(elapsed * 15 - idx * 0.7 + phaseOffset);
+        const orbSize = (94 * Math.pow(1 - frac, 0.88) + 10) * scale * pulse;
+        ctx.globalAlpha = clampedFade * (1 - frac * 0.68) * 0.52 * additiveAtten;
+        ctx.drawImage(
+          stamps.fireOrb,
+          segX[idx] - orbSize * 0.5,
+          segY[idx] - orbSize * 0.5,
+          orbSize,
+          orbSize
+        );
+        if (idx % 2 === 0 && frac < 0.75) {
+          const coreSize = orbSize * 0.52;
+          ctx.globalAlpha = clampedFade * (1 - frac * 0.86) * 0.42 * additiveAtten;
+          ctx.drawImage(
+            stamps.fireCore,
+            segX[idx] - coreSize * 0.5,
+            segY[idx] - coreSize * 0.5,
+            coreSize,
+            coreSize
+          );
+        }
+      }
+    } else {
+      for (let idx = count - 1; idx >= 0; idx -= 2) {
+        const frac = idx / Math.max(1, count - 1);
+        const underSize = segSize[idx] * 1.16;
+        ctx.globalAlpha = clampedFade * (1 - frac * 0.65) * 0.09 * additiveAtten;
+        ctx.drawImage(
+          stamps.fireOrb,
+          segX[idx] - underSize * 0.5,
+          segY[idx] - underSize * 0.5,
+          underSize,
+          underSize
+        );
+      }
+    }
+
+    ctx.restore();
+  }
+
+  // Layer 2c: Scaled fire dragon body segments (tail -> neck)
+  if (bodySprite) {
+    const aspectH = bodySprite.height / Math.max(1, bodySprite.width);
+    ctx.save();
+    for (let idx = count - 1; idx >= 0; idx--) {
+      const frac = idx / Math.max(1, count - 1);
+      const breathe = 0.96 + 0.05 * Math.sin(elapsed * 13 - idx * 0.65 + phaseOffset);
+      const drawW = segSize[idx] * breathe;
+      const drawH = drawW * aspectH;
+      const waveRot = segAngle[idx] + Math.sin(elapsed * 9.5 - idx * 0.55 + phaseOffset) * 0.08;
+
+      ctx.save();
+      ctx.translate(segX[idx], segY[idx]);
+      ctx.rotate(waveRot);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = Math.min(1, clampedFade * (0.86 - frac * 0.1));
+      ctx.drawImage(bodySprite, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // Layer 2d: Golden ember flecks peeling off along the fiery wake
+  if (stamps) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let idx = 2; idx < count; idx += 3) {
+      const frac = idx / Math.max(1, count - 1);
+      const jitter = Math.sin(elapsed * 9 + idx * 2.3 + phaseOffset) * (24 * scale);
+      const fx = segX[idx] + jitter;
+      const fy = segY[idx] + Math.cos(elapsed * 7.5 + idx * 1.9 + phaseOffset) * (18 * scale);
+      const fs = (15 + (idx % 3) * 4) * scale * (1 - frac * 0.55);
+      ctx.globalAlpha = clampedFade * 0.72 * additiveAtten;
+      ctx.drawImage(stamps.goldFleck, fx - fs * 0.5, fy - fs * 0.5, fs, fs);
+    }
+    ctx.restore();
+  }
+
+  // Layer 3: Uploaded Fire Dragon Head Sprite (neck-aligned so body merges seamlessly)
+  drawFireDragonHeadSprite(
+    ctx,
+    headSprite,
+    null as unknown as DropDragonStream,
+    headX,
+    headY,
+    headAngle,
+    scale,
+    clampedFade,
+    additiveAtten,
+    stamps
+  );
+}
+
 export function drawDropConvergeDragons(
   ctx: CanvasRenderingContext2D,
   effects: DropConvergeEvent[],

@@ -133,7 +133,7 @@ service cloud.firestore {
         && prog.keys().hasOnly(['kills', 'dropsCollected', 'zone', 'matchElapsed'])
         && isBoundedInt(prog.kills, 0, 10000000)
         && isBoundedInt(prog.dropsCollected, 0, 10000000)
-        && prog.zone is string && prog.zone.size() <= 20 && (prog.zone == 'citadel' || prog.zone == 'graveyard')
+        && prog.zone is string && prog.zone.size() <= 20 && (prog.zone in ['citadel', 'graveyard', 'training', 'farm', 'smithy', 'custom'])
         && isNonNegNumber(prog.matchElapsed, 100000000);
     }
 
@@ -211,8 +211,7 @@ service cloud.firestore {
         && sk.keys().hasAll(['uid', 'skillId', 'rarity', 'level', 'bonusDmgPct'])
         && sk.keys().hasOnly(['uid', 'skillId', 'rarity', 'level', 'bonusDmgPct'])
         && sk.uid is string && sk.uid.size() >= 1 && sk.uid.size() <= 80
-        && sk.skillId is string && sk.skillId.size() <= 32
-        && (sk.skillId == 'shadow_clone' || sk.skillId == 'necromancy_summon' || sk.skillId == 'condensed_wind')
+        && sk.skillId is string && sk.skillId.size() >= 1 && sk.skillId.size() <= 80 && sk.skillId.matches('^[a-zA-Z0-9_\\-]+$')
         && sk.rarity is string && sk.rarity.size() <= 16
         && isBoundedInt(sk.level, 1, 99)
         && isNonNegNumber(sk.bonusDmgPct, 1000);
@@ -315,6 +314,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'schemaVersion', 'character', 'progress', 'boneMaterials',
           'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions',
+          'skillCastCounts', 'subSkillBindings', 'subSkillAutoCombo', 'giangLongUsedSubIds',
           'conqueredMaps', 'graveyardQuest', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
@@ -330,6 +330,10 @@ service cloud.firestore {
         && isValidSlotList(data.slots)
         && isValidSkillBag(data.bag)
         && isValidMinionList(data.minions)
+        && (!('skillCastCounts' in data) || (data.skillCastCounts is map && data.skillCastCounts.keys().size() <= 64))
+        && (!('subSkillBindings' in data) || (data.subSkillBindings is map && data.subSkillBindings.keys().hasOnly(['Z', 'X', 'V'])))
+        && (!('subSkillAutoCombo' in data) || (data.subSkillAutoCombo is map && data.subSkillAutoCombo.keys().size() <= 128))
+        && (!('giangLongUsedSubIds' in data) || (data.giangLongUsedSubIds is list && data.giangLongUsedSubIds.size() <= 8))
         && isValidConqueredMaps(data.conqueredMaps)
         && (!('graveyardQuest' in data) || isValidGraveyardQuest(data.graveyardQuest))
         && data.createdAt is timestamp
@@ -578,6 +582,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'schemaVersion', 'character', 'progress', 'boneMaterials',
             'forgeResources', 'equippedGear', 'equipBag', 'slots', 'bag', 'minions',
+            'skillCastCounts', 'subSkillBindings', 'subSkillAutoCombo', 'giangLongUsedSubIds',
             'conqueredMaps', 'graveyardQuest', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(saveId) && saveId == 'main';

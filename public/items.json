@@ -265,49 +265,89 @@
         "baseDamage": 115,
         "range": 350
       },
-      "description": "Tuyệt kỹ chí cương phóng ra chưởng lực hóa rồng vàng cuồn cuộn lao thẳng về phía trước, đẩy lùi và nghiền nát kẻ địch.",
+      "description": "Chiêu Trấn Phái: Giáng Long Thập Bát Chưởng — tích đủ 8/8 chiêu phụ, phóng 1 rồng vàng khổng lồ (rộng bằng nửa bản đồ, tầm bay 1 màn hình, sát thương cao nhất), để lại vệt sáng vàng trên mặt đất giúp nhân vật và đồng đội tăng 50% tốc độ di chuyển trong 5 giây.",
       "dropVfx": "Màn hình rung chuyển dữ dội, 9 con rồng lửa cỡ lớn vàng cam bay lượn quanh bản đồ trong 10 giây rồi lao tụ lại một điểm lóe sáng rực rỡ, để lại cột ánh sáng dọc tỏa sáng khắp màn hình.",
       "drop_vfx_description": "Màn hình rung chuyển dữ dội, 9 con rồng lửa cỡ lớn vàng cam bay lượn quanh bản đồ trong 10 giây rồi lao tụ lại một điểm lóe sáng rực rỡ, để lại cột ánh sáng dọc tỏa sáng khắp màn hình.",
       "sub_skills": [
         {
-          "id": "giang_long_tam_long_tuan_thien",
-          "name": "Tam Long Tuần Thiên",
-          "unlock_condition": { "skill_level": 1, "casts": 1, "label": "Mở khóa ngay ở Lv.1" },
-          "behavior_type": "homing_projectiles",
-          "cooldown": 7.5,
-          "mp_cost": 32,
-          "damage_multiplier": 1.45,
-          "vfx_description": "Phóng 3 con rồng vàng xanh bay uốn lượn tự động truy đuổi mục tiêu gần nhất và phát nổ chấn động."
-        },
-        {
-          "id": "giang_long_phi_van",
-          "name": "Ngự Long Đằng Vân",
-          "unlock_condition": { "skill_level": 2, "casts": 5, "label": "Đạt Lv.2 hoặc thi triển 5 lần" },
-          "behavior_type": "flight_dash",
-          "cooldown": 10.0,
-          "mp_cost": 30,
-          "damage_multiplier": 0.9,
-          "vfx_description": "Nhân vật bay vút lên cao trong 3.5 giây, lướt xuyên địa hình kèm hào quang vàng kim và bóng mờ dưới chân."
-        },
-        {
-          "id": "giang_long_kim_cang_cuong_hoa",
-          "name": "Chí Cương Hộ Thể",
-          "unlock_condition": { "skill_level": 3, "casts": 9, "label": "Đạt Lv.3 hoặc thi triển 9 lần" },
-          "behavior_type": "buff",
-          "cooldown": 14.0,
-          "mp_cost": 30,
-          "damage_multiplier": 0,
-          "vfx_description": "Vòng sáng rồng vàng tỏa quanh nhân vật trong 8 giây, tăng 35% sát thương, 30% tốc đánh và 15% hút máu."
-        },
-        {
-          "id": "giang_long_than_thu",
-          "name": "Kim Long Hiện Thế",
-          "unlock_condition": { "skill_level": 4, "casts": 14, "label": "Đạt Lv.4 hoặc thi triển 14 lần" },
+          "id": "giang_long_tiem_long_vat_dung",
+          "name": "Tiềm Long Vật Dụng",
+          "unlock_condition": { "skill_level": 1, "label": "Mở khóa ngay khi học Giáng Long" },
           "behavior_type": "aoe_summon",
-          "cooldown": 16.0,
-          "mp_cost": 45,
+          "cooldown": 6.5,
+          "mp_cost": 22,
+          "damage_multiplier": 1.15,
+          "vfx_description": "Tụ lực tại chỗ tạo vòng xoáy năng lượng bảo vệ quanh nhân vật, kích hoạt phản đòn và hất tung kẻ địch áp sát trong 4 giây."
+        },
+        {
+          "id": "giang_long_kien_long_tai_dien",
+          "name": "Phi Long Tại Thiên",
+          "unlock_condition": { "skill_level": 1, "label": "Mở khóa ngay khi học Giáng Long" },
+          "behavior_type": "flight_dash",
+          "cooldown": 6.5,
+          "mp_cost": 26,
+          "damage_multiplier": 1.35,
+          "vfx_description": "Chưởng ra rồng lửa lớn rồi nhảy lên cưỡi rồng bay theo hướng di chuyển trong 3 giây, lướt qua vật cản, gây sát thương mỗi 0.5 giây và đẩy lùi nhẹ kẻ địch sang hai bên."
+        },
+        {
+          "id": "giang_long_hong_tiem_vu_luc",
+          "name": "Kiến Long Tại Điền",
+          "unlock_condition": { "skill_level": 1, "label": "Mở khóa ngay khi học Giáng Long" },
+          "behavior_type": "aoe_summon",
+          "cooldown": 6.5,
+          "mp_cost": 25,
+          "damage_multiplier": 1.4,
+          "vfx_description": "Tung chưởng tỏa hình quạt và lưới năng lượng rồng vàng rộng phía trước, gây sát thương diện rộng, làm choáng 1.6 giây và làm chậm 40% nhiều mục tiêu."
+        },
+        {
+          "id": "giang_long_long_chien_vu_da",
+          "name": "Long Chiến Vu Dã",
+          "unlock_condition": { "skill_level": 1, "label": "Mở khóa ngay khi học Giáng Long" },
+          "behavior_type": "aoe_summon",
+          "cooldown": 7.5,
+          "mp_cost": 28,
+          "damage_multiplier": 1.45,
+          "vfx_description": "Tạo vùng mưa chưởng và nhiều rồng nhỏ càn quét liên tục trong vùng chỉ định suốt 3.5 giây gây thiêu đốt và nội thương rút máu."
+        },
+        {
+          "id": "giang_long_ly_suong_bang_chi",
+          "name": "Lý Sương Băng Chí",
+          "unlock_condition": { "skill_level": 1, "label": "Mở khóa ngay khi học Giáng Long" },
+          "behavior_type": "aoe_summon",
+          "cooldown": 8.0,
+          "mp_cost": 28,
+          "damage_multiplier": 1.3,
+          "vfx_description": "Hàn long chưởng khí xanh băng tỏa sóng lạnh làm chậm 45% và câm lặng khóa chiêu thức địch 3 giây."
+        },
+        {
+          "id": "giang_long_chan_kinh_bach_ly",
+          "name": "Khống Hạc Cầm Long",
+          "unlock_condition": { "skill_level": 1, "label": "Mở khóa ngay khi học Giáng Long" },
+          "behavior_type": "aoe_summon",
+          "cooldown": 8.0,
+          "mp_cost": 28,
+          "damage_multiplier": 1.25,
+          "vfx_description": "Tạo luồng xoáy hút từ xa, kéo mạnh kẻ địch và vật phẩm về phía trước mặt nhân vật, sau đó trói chặt khống chế trong 2.5 giây."
+        },
+        {
+          "id": "giang_long_ngu_duoc_vu_uyen",
+          "name": "Song Long Truy Kích",
+          "unlock_condition": { "skill_level": 1, "label": "Mở khóa ngay khi học Giáng Long" },
+          "behavior_type": "homing_projectiles",
+          "cooldown": 7.0,
+          "mp_cost": 26,
           "damage_multiplier": 1.5,
-          "vfx_description": "Gây chấn động lửa vàng diện rộng và triệu hồi linh thú kim long hỗ trợ chiến đấu trong 10 giây."
+          "vfx_description": "Phóng 3 con rồng vàng uốn lượn tự động truy đuổi mục tiêu và phát nổ gây sát thương diện rộng."
+        },
+        {
+          "id": "giang_long_than_long_bai_vi",
+          "name": "Thần Long Bái Vĩ",
+          "unlock_condition": { "skill_level": 1, "label": "Mở khóa ngay khi học Giáng Long" },
+          "behavior_type": "buff",
+          "cooldown": 9.5,
+          "mp_cost": 28,
+          "damage_multiplier": 1.35,
+          "vfx_description": "Tung đòn đuôi rồng quét ngược bất ngờ ra phía sau lưng và kích hoạt phản công tức thì đẩy lùi kẻ địch khi bị đánh lén hoặc tập kích trong 6 giây."
         }
       ]
     },

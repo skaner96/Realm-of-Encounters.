@@ -31,6 +31,13 @@ import { BONE_TIER_META } from './forge.ts';
 import { ANGEL_SWORD_VISUAL_ID, drawLayeredHero } from './gear.ts';
 import { drawBonePile2D, drawSkeleton2D } from './graveyardRenderer.ts';
 import {
+  drawStrawDummy2D,
+  TRAINING_EXIT_GATE_X,
+  TRAINING_EXIT_GATE_Y,
+  TRAINING_GATE_CITADEL_Y,
+  TRAINING_GATE_HALF_H,
+} from './trainingRenderer.ts';
+import {
   drawCitadelResidentSprite,
   drawFarmGatekeeperSprite,
   drawGateGuardSprite,
@@ -909,6 +916,7 @@ export function renderFirstPersonScene(
   const inCitadel = state.zone === 'citadel';
   const inFarm = state.zone === 'farm';
   const inSmithy = state.zone === 'smithy';
+  const inTraining = state.zone === 'training';
 
   // 1. Sky / Cavern Ceiling Gradient
   const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 12);
@@ -917,6 +925,11 @@ export function renderFirstPersonScene(
     skyGrad.addColorStop(0.48, '#281d18');
     skyGrad.addColorStop(0.84, '#47311f');
     skyGrad.addColorStop(1, '#5c3f26');
+  } else if (inTraining) {
+    skyGrad.addColorStop(0, '#1c1410');
+    skyGrad.addColorStop(0.48, '#362214');
+    skyGrad.addColorStop(0.84, '#59361d');
+    skyGrad.addColorStop(1, '#784925');
   } else if (inFarm) {
     skyGrad.addColorStop(0, '#0284c7');
     skyGrad.addColorStop(0.55, '#38bdf8');
@@ -1019,7 +1032,7 @@ export function renderFirstPersonScene(
         ctx.stroke();
       }
     }
-  } else if (!inCitadel) {
+  } else if (!inCitadel && !inTraining) {
     ctx.fillStyle = '#0e1419';
     ctx.strokeStyle = '#0e1419';
     const treeSilCount = 24;
@@ -1060,6 +1073,10 @@ export function renderFirstPersonScene(
     floorGrad.addColorStop(0, '#2a1d14');
     floorGrad.addColorStop(0.32, '#3d2a1b');
     floorGrad.addColorStop(1, '#291b12');
+  } else if (inTraining) {
+    floorGrad.addColorStop(0, '#3a2414');
+    floorGrad.addColorStop(0.35, '#5b391e');
+    floorGrad.addColorStop(1, '#442a16');
   } else if (inFarm) {
     floorGrad.addColorStop(0, '#3f7634');
     floorGrad.addColorStop(0.35, '#4b863c');
@@ -1079,11 +1096,13 @@ export function renderFirstPersonScene(
   // Perspective floor lines
   ctx.strokeStyle = inCitadel
     ? 'rgba(24, 14, 8, 0.45)'
-    : inFarm
-      ? 'rgba(34, 84, 34, 0.25)'
-      : inSmithy
-        ? 'rgba(251, 146, 60, 0.08)'
-        : 'rgba(12, 18, 16, 0.52)';
+    : inTraining
+      ? 'rgba(42, 20, 8, 0.42)'
+      : inFarm
+        ? 'rgba(34, 84, 34, 0.25)'
+        : inSmithy
+          ? 'rgba(251, 146, 60, 0.08)'
+          : 'rgba(12, 18, 16, 0.52)';
   ctx.lineWidth = 1.4;
   const gridStep = 100;
   for (let gx = 0; gx <= worldW; gx += gridStep) {
@@ -1384,7 +1403,7 @@ export function renderFirstPersonScene(
   };
 
   // 3. Perimeter Walls & True Multi-Layered Citadel Fortress Architecture
-  if (!inCitadel && !inFarm && !inSmithy) {
+  if (!inCitadel && !inFarm && !inSmithy && !inTraining) {
     // A. Background Citadel Castle Skyline behind the West Wall (Grand Keep + Twin Inner Towers!)
     const gY = GRAVEYARD_GATE_Y;
     // Inner Flanking Castle Towers
@@ -1619,12 +1638,11 @@ export function renderFirstPersonScene(
     drawFortressWatchtower3D(ctx, 16, gY - 124, 38, 224, 326, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal, false, elapsed, true);
     drawFortressWatchtower3D(ctx, 16, gY + 124, 38, 224, 326, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal, false, elapsed, true);
   } else if (inCitadel) {
-    // Inside Citadel: Fortified Stone-and-Timber Ramparts + 4 Corner Watchtowers + East Exit Gatehouse
+    // Inside Citadel: Fortified Stone-and-Timber Ramparts + 4 Corner Watchtowers + East Exit Gatehouse + West Training Gate
     const wallSegs = 6;
     const citEdges: [number, number, number, number][] = [
       [0, 0, worldW, 0],
       [worldW, worldH, 0, worldH],
-      [0, worldH, 0, 0],
     ];
     for (const [ex1, ey1, ex2, ey2] of citEdges) {
       for (let s = 0; s < wallSegs; s++) {
@@ -1651,6 +1669,54 @@ export function renderFirstPersonScene(
           s % 2 === 1
         );
       }
+    }
+
+    // West wall split around Training Room Gatehouse
+    const wTopY = TRAINING_GATE_CITADEL_Y - TRAINING_GATE_HALF_H - 18;
+    const wBotY = TRAINING_GATE_CITADEL_Y + TRAINING_GATE_HALF_H + 18;
+    for (let s = 0; s < 3; s++) {
+      const f0 = s / 3;
+      const f1 = (s + 1) / 3;
+      drawFortressWallSegment3D(
+        ctx,
+        0,
+        wTopY * f0,
+        0,
+        wTopY * f1,
+        144,
+        4,
+        player.x,
+        player.y,
+        eyeH,
+        cosY,
+        sinY,
+        cx,
+        horizonY,
+        focal,
+        true,
+        elapsed,
+        s === 2
+      );
+      drawFortressWallSegment3D(
+        ctx,
+        0,
+        wBotY + (worldH - wBotY) * f0,
+        0,
+        wBotY + (worldH - wBotY) * f1,
+        144,
+        4,
+        player.x,
+        player.y,
+        eyeH,
+        cosY,
+        sinY,
+        cx,
+        horizonY,
+        focal,
+        true,
+        elapsed,
+        s === 0
+      );
     }
 
     // East wall split around Exit Gatehouse
@@ -1746,6 +1812,48 @@ export function renderFirstPersonScene(
       focal,
       'rgba(56, 189, 248, 0.52)',
       '#0f172a',
+      1.6
+    );
+
+    // West Training Room Gatehouse Arch & Warm Amber Portal
+    drawPoly3D(
+      ctx,
+      [
+        [10, TRAINING_GATE_CITADEL_Y - TRAINING_GATE_HALF_H - 16, 128],
+        [10, TRAINING_GATE_CITADEL_Y + TRAINING_GATE_HALF_H + 16, 128],
+        [10, TRAINING_GATE_CITADEL_Y + TRAINING_GATE_HALF_H + 16, 178],
+        [10, TRAINING_GATE_CITADEL_Y - TRAINING_GATE_HALF_H - 16, 178],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      '#78350f',
+      'rgba(18, 12, 8, 0.7)',
+      1.5
+    );
+    drawPoly3D(
+      ctx,
+      [
+        [6, TRAINING_GATE_CITADEL_Y - TRAINING_GATE_HALF_H, 0],
+        [6, TRAINING_GATE_CITADEL_Y + TRAINING_GATE_HALF_H, 0],
+        [6, TRAINING_GATE_CITADEL_Y + TRAINING_GATE_HALF_H, 128],
+        [6, TRAINING_GATE_CITADEL_Y - TRAINING_GATE_HALF_H, 128],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      'rgba(245, 158, 11, 0.45)',
+      '#451a03',
       1.6
     );
 
@@ -2032,6 +2140,107 @@ export function renderFirstPersonScene(
       '#27160b',
       1.8
     );
+  } else if (inTraining) {
+    // Timber Martial Training Hall Walls + East Return Gate to Citadel
+    const wallSegs = 5;
+    const trainEdges: [number, number, number, number][] = [
+      [0, 0, worldW, 0],
+      [worldW, worldH, 0, worldH],
+      [0, worldH, 0, 0],
+    ];
+    for (const [ex1, ey1, ex2, ey2] of trainEdges) {
+      for (let s = 0; s < wallSegs; s++) {
+        const f0 = s / wallSegs;
+        const f1 = (s + 1) / wallSegs;
+        drawPoly3D(
+          ctx,
+          [
+            [ex1 + (ex2 - ex1) * f0, ey1 + (ey2 - ey1) * f0, 0],
+            [ex1 + (ex2 - ex1) * f1, ey1 + (ey2 - ey1) * f1, 0],
+            [ex1 + (ex2 - ex1) * f1, ey1 + (ey2 - ey1) * f1, 138],
+            [ex1 + (ex2 - ex1) * f0, ey1 + (ey2 - ey1) * f0, 138],
+          ],
+          player.x,
+          player.y,
+          eyeH,
+          cosY,
+          sinY,
+          cx,
+          horizonY,
+          focal,
+          s % 2 === 0 ? '#6b4223' : '#58341b',
+          '#27160b',
+          1.4
+        );
+      }
+    }
+    const eTopY = TRAINING_EXIT_GATE_Y - TRAINING_GATE_HALF_H - 18;
+    const eBotY = TRAINING_EXIT_GATE_Y + TRAINING_GATE_HALF_H + 18;
+    for (let s = 0; s < 2; s++) {
+      const f0 = s / 2;
+      const f1 = (s + 1) / 2;
+      drawPoly3D(
+        ctx,
+        [
+          [worldW, eTopY * f0, 0],
+          [worldW, eTopY * f1, 0],
+          [worldW, eTopY * f1, 138],
+          [worldW, eTopY * f0, 138],
+        ],
+        player.x,
+        player.y,
+        eyeH,
+        cosY,
+        sinY,
+        cx,
+        horizonY,
+        focal,
+        s % 2 === 0 ? '#6b4223' : '#58341b',
+        '#27160b',
+        1.4
+      );
+      drawPoly3D(
+        ctx,
+        [
+          [worldW, eBotY + (worldH - eBotY) * f0, 0],
+          [worldW, eBotY + (worldH - eBotY) * f1, 0],
+          [worldW, eBotY + (worldH - eBotY) * f1, 138],
+          [worldW, eBotY + (worldH - eBotY) * f0, 138],
+        ],
+        player.x,
+        player.y,
+        eyeH,
+        cosY,
+        sinY,
+        cx,
+        horizonY,
+        focal,
+        s % 2 === 0 ? '#6b4223' : '#58341b',
+        '#27160b',
+        1.4
+      );
+    }
+    // East Return Portal to Citadel
+    drawPoly3D(
+      ctx,
+      [
+        [TRAINING_EXIT_GATE_X, TRAINING_EXIT_GATE_Y - TRAINING_GATE_HALF_H, 0],
+        [TRAINING_EXIT_GATE_X, TRAINING_EXIT_GATE_Y + TRAINING_GATE_HALF_H, 0],
+        [TRAINING_EXIT_GATE_X, TRAINING_EXIT_GATE_Y + TRAINING_GATE_HALF_H, 128],
+        [TRAINING_EXIT_GATE_X, TRAINING_EXIT_GATE_Y - TRAINING_GATE_HALF_H, 128],
+      ],
+      player.x,
+      player.y,
+      eyeH,
+      cosY,
+      sinY,
+      cx,
+      horizonY,
+      focal,
+      'rgba(245, 158, 11, 0.45)',
+      '#451a03',
+      1.8
+    );
   }
 
   // Farm Return Wooden Gate on North Pass (if inside Farm)
@@ -2059,7 +2268,7 @@ export function renderFirstPersonScene(
   }
 
   // Pathway & puddles
-  if (!inCitadel && !inFarm && !inSmithy) {
+  if (!inCitadel && !inFarm && !inSmithy && !inTraining) {
     drawFloorRect(worldW * 0.5 - 126, 0, Math.PI * 0.5, worldH, 252, 'rgba(71, 85, 105, 0.25)', 1.2, 'rgba(51, 65, 72, 0.22)');
     drawFloorRect(0, worldH * 0.5 - 102, 0, worldW, 204, 'rgba(71, 85, 105, 0.25)', 1.2, 'rgba(51, 65, 72, 0.22)');
     drawFloorCircle(565, 360, 44, 'rgba(148, 197, 214, 0.25)', 1.4, 'rgba(74, 114, 134, 0.34)', 18);
@@ -2067,11 +2276,14 @@ export function renderFirstPersonScene(
     drawFloorCircle(980, 295, 36, 'rgba(148, 197, 214, 0.22)', 1.2, 'rgba(74, 114, 134, 0.3)', 16);
   } else if (inCitadel) {
     drawFloorRect(760, 500, 0, worldW - 760, 128, 'rgba(196, 152, 86, 0.28)', 1.4, 'rgba(168, 122, 62, 0.22)');
+    drawFloorRect(0, TRAINING_GATE_CITADEL_Y, 0, 500, 96, 'rgba(196, 152, 86, 0.25)', 1.4, 'rgba(168, 122, 62, 0.2)');
+  } else if (inTraining) {
+    drawFloorCircle(worldW * 0.5, worldH * 0.5, 96, 'rgba(251, 191, 36, 0.45)', 2.2, 'rgba(217, 119, 6, 0.14)', 32);
   }
 
   // Horizon atmospheric veil
   const fogGrad = ctx.createLinearGradient(0, horizonY - 28, 0, horizonY + 46);
-  if (inCitadel) {
+  if (inCitadel || inTraining) {
     fogGrad.addColorStop(0, 'rgba(54, 34, 18, 0)');
     fogGrad.addColorStop(0.5, 'rgba(68, 44, 24, 0.32)');
     fogGrad.addColorStop(1, 'rgba(54, 34, 18, 0)');
@@ -3174,6 +3386,7 @@ export function renderFirstPersonScene(
 
   // Allied Summoned Undead Minions (or Floating Spirit Wisps in Citadel safe zone)
   for (const mn of state.minions ?? []) {
+    if (mn.recalled) continue;
     const pr = projectPoint(mn.x, mn.y, 0, player.x, player.y, eyeH, cosY, sinY, cx, horizonY, focal);
     if (!pr || pr.sx < -260 || pr.sx > viewW + 260) continue;
     drawables.push({
@@ -3338,20 +3551,22 @@ export function renderFirstPersonScene(
         ctx.save();
         ctx.translate(pr.sx, pr.sy - bob);
         ctx.rotate(monsterTilt);
-        const drewDynamic = m.visual
-          ? drawDynamicMonster2D(
-              ctx,
-              m.visual,
-              m.name,
-              0,
-              0,
-              m.facing,
-              m.scale * s * 1.15,
-              elapsed,
-              m.walkPhase,
-              m.hitFlash
-            )
-          : false;
+        const drewDynamic = m.isTrainingDummy
+          ? (drawStrawDummy2D(ctx, m, elapsed, m.scale * s * 1.15), true)
+          : m.visual
+            ? drawDynamicMonster2D(
+                ctx,
+                m.visual,
+                m.name,
+                0,
+                0,
+                m.facing,
+                m.scale * s * 1.15,
+                elapsed,
+                m.walkPhase,
+                m.hitFlash
+              )
+            : false;
         if (!drewDynamic) {
           drawSkeleton2D({
             ctx,
@@ -3362,64 +3577,118 @@ export function renderFirstPersonScene(
             aiState: m.aiState,
             attackAnimTimer: m.attackAnimTimer,
             hitFlash: m.hitFlash,
-            frozen,
+            frozen: false,
             boneAuraActive: Boolean(state.boneAuraActive),
             scale: m.scale * s * 1.18,
           });
         }
         ctx.restore();
 
-        // Frost shell & ice crystal coat in first-person
-        const drawSize = 96 * m.scale * s;
-        if (frozen) {
-          ctx.save();
-          ctx.translate(pr.sx, pr.sy - bob - drawSize * 0.44);
-          ctx.globalCompositeOperation = 'lighter';
-          const iceCoat = ctx.createRadialGradient(0, 0, 4 * s, 0, 0, drawSize * 0.48);
-          iceCoat.addColorStop(0, 'rgba(224, 242, 254, 0.5)');
-          iceCoat.addColorStop(0.6, 'rgba(56, 189, 248, 0.32)');
-          iceCoat.addColorStop(1, 'rgba(34, 211, 238, 0)');
-          ctx.fillStyle = iceCoat;
-          ctx.beginPath();
-          ctx.ellipse(0, 0, drawSize * 0.34, drawSize * 0.44, 0, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.fillStyle = 'rgba(186, 230, 253, 0.78)';
-          for (let ic = 0; ic < 4; ic++) {
-            const ang = (ic / 4) * Math.PI * 2 + elapsed * 0.5;
-            const ix = Math.cos(ang) * drawSize * 0.26;
-            const iy = Math.sin(ang) * drawSize * 0.22;
-            ctx.beginPath();
-            ctx.moveTo(ix, iy - 10 * s);
-            ctx.lineTo(ix + 5 * s, iy);
-            ctx.lineTo(ix, iy + 8 * s);
-            ctx.lineTo(ix - 5 * s, iy);
-            ctx.closePath();
-            ctx.fill();
-          }
-          ctx.restore();
-        }
+        // Status logic runs silently underneath; no blocking shapes, icons, frost shells,
+        // smoke clouds, padlocks, shields, stars, or glowing blobs over targets in first-person.
+        const stunT = m.stunTimer ?? 0;
+        const burnT = m.burnTimer ?? 0;
+        const poisonT = m.poisonTimer ?? 0;
+        const bleedT = m.bleedTimer ?? 0;
+        const internalT = m.internalInjuryTimer ?? 0;
+        const blindT = m.blindTimer ?? 0;
+        const silenceT = m.silenceTimer ?? 0;
+        const armorBreakT = m.armorBreakTimer ?? 0;
 
         // Compact floating HP bar in first-person
         if (pr.depth < 780) {
-          const barW = Math.max(40, Math.min(104, (m.tier === 'boss' ? 86 : 64) * m.scale * s));
+          const barW = Math.max(46, Math.min(116, (m.isTrainingDummy ? 86 : m.tier === 'boss' ? 86 : 64) * m.scale * s));
           const barH = Math.max(4, Math.min(8, 6 * s));
           const barY =
             pr.sy - (m.tier === 'boss' ? 132 : m.tier === 'sub_boss' ? 112 : 98) * m.scale * s;
-          ctx.fillStyle = 'rgba(10, 14, 22, 0.85)';
-          ctx.fillRect(pr.sx - barW / 2, barY, barW, barH);
-          const pct = Math.max(0, m.hp / Math.max(1, m.maxHp));
-          ctx.fillStyle = tierColor;
-          ctx.fillRect(pr.sx - barW / 2 + 1, barY + 1, Math.max(0, (barW - 2) * pct), Math.max(2, barH - 2));
 
-          if (pr.depth < 520 || m.tier === 'boss' || m.tier === 'sub_boss') {
-            ctx.font = `700 ${Math.max(10, Math.min(14, 11.5 * s * 0.88))}px "Be Vietnam Pro", sans-serif`;
+          if (m.isTrainingDummy) {
+            // Immortal HP bar + active status tags + DPS readout
+            ctx.fillStyle = 'rgba(10, 14, 22, 0.88)';
+            ctx.fillRect(pr.sx - barW / 2, barY, barW, barH + 2);
+            ctx.fillStyle = '#f59e0b';
+            ctx.fillRect(pr.sx - barW / 2 + 1, barY + 1, barW - 2, barH);
+
+            ctx.font = `700 ${Math.max(10, Math.min(13, 11 * s * 0.88))}px "Be Vietnam Pro", sans-serif`;
             ctx.textAlign = 'center';
-            ctx.strokeStyle = 'rgba(10, 14, 22, 0.92)';
+            ctx.strokeStyle = 'rgba(10, 14, 22, 0.94)';
             ctx.lineWidth = 3;
-            ctx.strokeText(m.name, pr.sx, barY - 5);
+            const titleText = `${m.name} · BẤT TỬ · ∞`;
+            ctx.strokeText(titleText, pr.sx, barY - 6);
+            ctx.fillStyle = '#fde68a';
+            ctx.fillText(titleText, pr.sx, barY - 6);
+
+            const statusTags: string[] = [];
+            if (m.isStunned && stunT > 0) {
+              statusTags.push(m.stunKind === 'freeze' ? 'ĐÓNG BĂNG' : m.stunKind === 'bind' ? 'TRÓI' : 'CHOÁNG');
+            }
+            if (silenceT > 0) statusTags.push('CÂM LẶNG');
+            if (blindT > 0) statusTags.push('MÙ');
+            if (armorBreakT > 0) statusTags.push('PHÁ GIÁP');
+            if (m.slowTimer > 0) statusTags.push('CHẬM 50%');
+            else if (m.chilledTimer > 0) statusTags.push('LẠNH 30%');
+            if (burnT > 0) statusTags.push('THIÊU ĐỐT');
+            if (internalT > 0) statusTags.push('NỘI THƯƠNG');
+            if (poisonT > 0) statusTags.push('ĐỘC');
+            if (bleedT > 0) statusTags.push('CHẢY MÁU');
+
+            let infoY = barY - 20;
+            if (statusTags.length > 0) {
+              const tagLine = statusTags.join(' · ');
+              ctx.font = `700 10px "Be Vietnam Pro", sans-serif`;
+              ctx.strokeText(tagLine, pr.sx, infoY);
+              ctx.fillStyle = '#38bdf8';
+              ctx.fillText(tagLine, pr.sx, infoY);
+              infoY -= 14;
+            }
+            const dpsVal = Math.round(m.dummyDps ?? 0);
+            const totalDmgVal = Math.round(m.dummyTotalDamage ?? 0);
+            if (dpsVal > 0 || totalDmgVal > 0) {
+              const dpsLine = `DPS: ${dpsVal.toLocaleString('vi-VN')} · Tổng: ${totalDmgVal.toLocaleString('vi-VN')}`;
+              ctx.font = `700 10.5px "JetBrains Mono", monospace`;
+              ctx.strokeText(dpsLine, pr.sx, infoY);
+              ctx.fillStyle = '#fde047';
+              ctx.fillText(dpsLine, pr.sx, infoY);
+            }
+          } else {
+            ctx.fillStyle = 'rgba(10, 14, 22, 0.85)';
+            ctx.fillRect(pr.sx - barW / 2, barY, barW, barH);
+            const pct = Math.max(0, m.hp / Math.max(1, m.maxHp));
             ctx.fillStyle = tierColor;
-            ctx.fillText(m.name, pr.sx, barY - 5);
+            ctx.fillRect(pr.sx - barW / 2 + 1, barY + 1, Math.max(0, (barW - 2) * pct), Math.max(2, barH - 2));
+
+            if (pr.depth < 520 || m.tier === 'boss' || m.tier === 'sub_boss') {
+              ctx.font = `700 ${Math.max(10, Math.min(14, 11.5 * s * 0.88))}px "Be Vietnam Pro", sans-serif`;
+              ctx.textAlign = 'center';
+              ctx.strokeStyle = 'rgba(10, 14, 22, 0.92)';
+              ctx.lineWidth = 3;
+              ctx.strokeText(m.name, pr.sx, barY - 5);
+              ctx.fillStyle = tierColor;
+              ctx.fillText(m.name, pr.sx, barY - 5);
+            }
+            const statusTags: string[] = [];
+            if (m.isStunned && stunT > 0) {
+              statusTags.push(m.stunKind === 'freeze' ? 'Đóng băng' : m.stunKind === 'bind' ? 'Trói' : 'Choáng');
+            }
+            if (m.slowTimer > 0 || m.chilledTimer > 0) statusTags.push('Làm chậm');
+            if (silenceT > 0) statusTags.push('Câm lặng');
+            if (blindT > 0) statusTags.push('Mù');
+            if (armorBreakT > 0) statusTags.push('Phá giáp');
+            if (burnT > 0) statusTags.push('Thiêu đốt');
+            if (internalT > 0) statusTags.push('Nội thương');
+            if (poisonT > 0) statusTags.push('Độc');
+            if (bleedT > 0) statusTags.push('Chảy máu');
+            if (statusTags.length > 0) {
+              const tagLine = statusTags.join(' · ');
+              ctx.font = `700 9.5px "Be Vietnam Pro", sans-serif`;
+              ctx.textAlign = 'center';
+              ctx.strokeStyle = 'rgba(10, 14, 22, 0.94)';
+              ctx.lineWidth = 3;
+              const ty = barY - (pr.depth < 520 || m.tier === 'boss' || m.tier === 'sub_boss' ? 19 : 7);
+              ctx.strokeText(tagLine, pr.sx, ty);
+              ctx.fillStyle = '#e2e8f0';
+              ctx.fillText(tagLine, pr.sx, ty);
+            }
           }
         }
       },
@@ -4962,12 +5231,34 @@ function drawMiniRadar(ctx: CanvasRenderingContext2D, state: FirstPersonSceneSta
     const gt = mapPt(worldW, CITADEL_GATE_Y);
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(gt.x - 3, gt.y - 3, 6, 6);
+    const tg = mapPt(18, TRAINING_GATE_CITADEL_Y);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(tg.x - 3, tg.y - 3, 6, 6);
     const fg = mapPt(FARM_GATE_CITADEL_X, worldH);
     ctx.fillStyle = '#f59e0b';
     ctx.fillRect(fg.x - 3, fg.y - 3, 6, 6);
     const sg = mapPt(SMITHY_GATE_CITADEL_X, 24);
     ctx.fillStyle = '#fb923c';
     ctx.fillRect(sg.x - 3, sg.y - 3, 6, 6);
+  } else if (state.zone === 'training') {
+    const ex = mapPt(TRAINING_EXIT_GATE_X, TRAINING_EXIT_GATE_Y);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(ex.x - 3, ex.y - 3, 6, 6);
+    for (const c of state.clones ?? []) {
+      const pt = mapPt(c.x, c.y);
+      ctx.fillStyle = '#818cf8';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const mn of state.minions ?? []) {
+      if (mn.recalled) continue;
+      const pt = mapPt(mn.x, mn.y);
+      ctx.fillStyle = mn.isDead ? '#ef4444' : '#10b981';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (state.zone === 'farm') {
     const ex = mapPt(FARM_EXIT_GATE_X, FARM_EXIT_GATE_Y);
     ctx.fillStyle = '#f59e0b';
@@ -4985,8 +5276,9 @@ function drawMiniRadar(ctx: CanvasRenderingContext2D, state: FirstPersonSceneSta
     ctx.fillStyle = '#fb923c';
     ctx.fillRect(mp.x - 3.5, mp.y - 3.5, 7, 7);
     for (const mn of state.minions ?? []) {
+      if (mn.recalled) continue;
       const pt = mapPt(mn.x, mn.y);
-      ctx.fillStyle = '#10b981';
+      ctx.fillStyle = mn.isDead ? '#ef4444' : '#10b981';
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
       ctx.fill();
@@ -5001,8 +5293,9 @@ function drawMiniRadar(ctx: CanvasRenderingContext2D, state: FirstPersonSceneSta
       ctx.fill();
     }
     for (const mn of state.minions ?? []) {
+      if (mn.recalled) continue;
       const pt = mapPt(mn.x, mn.y);
-      ctx.fillStyle = '#10b981';
+      ctx.fillStyle = mn.isDead ? '#ef4444' : '#10b981';
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
       ctx.fill();

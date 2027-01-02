@@ -740,7 +740,9 @@ export class CoopWorldClient {
                   ? 'farm'
                   : raw.zone === 'smithy'
                     ? 'smithy'
-                    : 'citadel',
+                    : raw.zone === 'training'
+                      ? 'training'
+                      : 'citadel',
             x: Number(raw.x) || 760,
             y: Number(raw.y) || 620,
             vx: Number(raw.vx) || 0,
@@ -995,7 +997,9 @@ export class CoopWorldClient {
                   ? 'farm'
                   : data.zone === 'smithy'
                     ? 'smithy'
-                    : 'citadel',
+                    : data.zone === 'training'
+                      ? 'training'
+                      : 'citadel',
             text: String(data.text ?? '').slice(0, 120),
             timestamp: Number(data.createdAtMs ?? Date.now()),
           });

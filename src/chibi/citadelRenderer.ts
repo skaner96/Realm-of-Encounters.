@@ -405,7 +405,8 @@ function getCitadelBackdrop(): HTMLCanvasElement | null {
     CITADEL_H - 24,
     wt
   );
-  drawWoodenLogWall(ctx, 24, 24, 24, CITADEL_H - 24, wt);
+  drawWoodenLogWall(ctx, 24, 24, 24, CITADEL_GATE_Y - GATE_HALF_H, wt);
+  drawWoodenLogWall(ctx, 24, CITADEL_GATE_Y + GATE_HALF_H, 24, CITADEL_H - 24, wt);
   drawWoodenLogWall(ctx, CITADEL_W - 24, 24, CITADEL_W - 24, CITADEL_GATE_Y - GATE_HALF_H, wt);
   drawWoodenLogWall(
     ctx,

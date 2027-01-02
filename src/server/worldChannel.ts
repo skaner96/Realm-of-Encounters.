@@ -25,6 +25,8 @@ const FARM_W = 4200;
 const FARM_H = 3400;
 const SMITHY_W = 1800;
 const SMITHY_H = 1500;
+const TRAINING_W = 1400;
+const TRAINING_H = 960;
 const BOSS_SPAWN_X = 2420;
 const BOSS_SPAWN_Y = 470;
 const SUB_BOSS_SPAWN_SEC = 180;
@@ -464,7 +466,9 @@ export class SharedWorldChannel {
             ? 'farm'
             : data.zone === 'smithy'
               ? 'smithy'
-              : 'citadel';
+              : data.zone === 'training'
+                ? 'training'
+                : 'citadel';
       const maxX =
         zone === 'citadel'
           ? CITADEL_W
@@ -472,7 +476,9 @@ export class SharedWorldChannel {
             ? FARM_W
             : zone === 'smithy'
               ? SMITHY_W
-              : GRAVEYARD_W;
+              : zone === 'training'
+                ? TRAINING_W
+                : GRAVEYARD_W;
       const maxY =
         zone === 'citadel'
           ? CITADEL_H
@@ -480,7 +486,9 @@ export class SharedWorldChannel {
             ? FARM_H
             : zone === 'smithy'
               ? SMITHY_H
-              : GRAVEYARD_H;
+              : zone === 'training'
+                ? TRAINING_H
+                : GRAVEYARD_H;
 
       // Replace duplicate session for the same UID cleanly
       const prev = this.clientsByUid.get(uid);
@@ -546,7 +554,9 @@ export class SharedWorldChannel {
             ? 'farm'
             : data.zone === 'smithy'
               ? 'smithy'
-              : 'citadel';
+              : data.zone === 'training'
+                ? 'training'
+                : 'citadel';
       const maxX =
         zone === 'citadel'
           ? CITADEL_W
@@ -554,7 +564,9 @@ export class SharedWorldChannel {
             ? FARM_W
             : zone === 'smithy'
               ? SMITHY_W
-              : GRAVEYARD_W;
+              : zone === 'training'
+                ? TRAINING_W
+                : GRAVEYARD_W;
       const maxY =
         zone === 'citadel'
           ? CITADEL_H
@@ -562,7 +574,9 @@ export class SharedWorldChannel {
             ? FARM_H
             : zone === 'smithy'
               ? SMITHY_H
-              : GRAVEYARD_H;
+              : zone === 'training'
+                ? TRAINING_H
+                : GRAVEYARD_H;
       p.zone = zone;
       p.x = clamp(Number(data.x), 0, maxX);
       p.y = clamp(Number(data.y), 0, maxY);

@@ -17,6 +17,7 @@ import {
   Flame,
   Gem,
   Grid3X3,
+  Lock,
   LogIn,
   Map as MapIcon,
   Orbit,
@@ -172,6 +173,110 @@ function SkillIcon({ icon, className }: { icon: SkillTemplate['icon']; className
     case 'wind':
       return <Wind className={className} />;
   }
+}
+
+function DragonHeadIcon({ className, active }: { className?: string; active?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* Swept-back dragon horns */}
+      <path
+        d="M11 10L6 4L14 7.5L18.5 3.5L17.5 9"
+        stroke={active ? '#fde047' : '#fcd34d'}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Main dragon head & snout silhouette */}
+      <path
+        d="M8.5 14C8.5 10.2 12 7.5 16.5 7.5C20.5 7.5 23.2 9.8 24.5 12.2L27.5 13.8L25.5 16.5L21 16.5L23.5 19.5L19.5 22.5L14 21.5L11.5 25.5L8 23.5L9.5 18.5C8.8 17 8.5 15.5 8.5 14Z"
+        fill={active ? 'rgba(251, 191, 36, 0.34)' : 'rgba(251, 191, 36, 0.2)'}
+        stroke={active ? '#fef08a' : '#fbbf24'}
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      {/* Glowing dragon eye */}
+      <circle cx="17.8" cy="12.5" r="1.45" fill="#fef08a" />
+      {/* Jaw fang accent */}
+      <path
+        d="M22.2 16.5L21 18.5L19.5 16.5"
+        stroke="#fef9c3"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SubSkillIcon({
+  name,
+  desc,
+  behaviorType,
+  className,
+}: {
+  name: string;
+  desc: string;
+  behaviorType: string;
+  className?: string;
+}) {
+  const txt = `${name} ${desc}`.toLowerCase();
+  if (txt.includes('băng') || txt.includes('sương') || txt.includes('tuyết') || txt.includes('lạnh')) {
+    return <Snowflake className={`${className ?? ''} text-sky-300`} />;
+  }
+  if (
+    behaviorType === 'flight_dash' ||
+    txt.includes('cưỡi rồng') ||
+    txt.includes('phi long') ||
+    txt.includes('bay')
+  ) {
+    return <Wind className={`${className ?? ''} text-cyan-200`} />;
+  }
+  if (
+    txt.includes('khống hạc') ||
+    txt.includes('nam châm') ||
+    txt.includes('hút') ||
+    txt.includes('kéo') ||
+    txt.includes('xoáy')
+  ) {
+    if (txt.includes('bảo vệ') || txt.includes('phản đòn') || txt.includes('tụ lực')) {
+      return <Shield className={`${className ?? ''} text-amber-200`} />;
+    }
+    return <Orbit className={`${className ?? ''} text-violet-300`} />;
+  }
+  if (
+    behaviorType === 'buff' ||
+    txt.includes('tiềm long') ||
+    txt.includes('bảo vệ') ||
+    txt.includes('hộ thể')
+  ) {
+    return <Shield className={`${className ?? ''} text-emerald-300`} />;
+  }
+  if (
+    txt.includes('kiến long') ||
+    txt.includes('hình quạt') ||
+    txt.includes('quét ngược') ||
+    txt.includes('sau lưng') ||
+    txt.includes('bái vĩ')
+  ) {
+    return <Swords className={`${className ?? ''} text-amber-300`} />;
+  }
+  if (
+    behaviorType === 'homing_projectiles' ||
+    txt.includes('song long') ||
+    txt.includes('truy đuổi') ||
+    txt.includes('truy kích')
+  ) {
+    return <Crosshair className={`${className ?? ''} text-orange-300`} />;
+  }
+  if (txt.includes('mưa') || txt.includes('long chiến') || txt.includes('sấm') || txt.includes('sét')) {
+    return <Zap className={`${className ?? ''} text-yellow-300`} />;
+  }
+  return <Flame className={`${className ?? ''} text-amber-300`} />;
 }
 
 function EquipIcon({
@@ -483,6 +588,7 @@ const INITIAL_HUD: HudSnapshot = {
   slots: [null, null, null, null, null],
   bookSlots: [null, null],
   heavyShieldActive: false,
+  activeToggleSkillIds: [],
   maxSlots: MAX_SKILL_SLOTS,
   bag: [],
   equipment: [],
@@ -504,6 +610,10 @@ const INITIAL_HUD: HudSnapshot = {
   boneAuraActive: false,
   soulUsed: 0,
   soulMax: 20,
+  deadMinionsCount: 0,
+  recalledMinionsCount: 0,
+  activeMinionsCount: 0,
+  resurrectMpCost: 0,
   minions: [],
   zone: 'citadel',
   isSafeZone: true,
@@ -527,7 +637,15 @@ const INITIAL_HUD: HudSnapshot = {
   subSkillAutoCombo: {},
   subSkills: [],
   activeBuffs: [],
+  shieldHp: 0,
+  shieldMaxHp: 0,
   isFlying: false,
+  nearBookshelf: false,
+  bookshelfOpenSeq: 0,
+  giangLongOwned: false,
+  giangLongUltimateChargedSubs: [],
+  giangLongUltimateReady: false,
+  bookshelfSkills: [],
 };
 
 export default function App() {
@@ -550,6 +668,7 @@ export default function App() {
   } = useFirebase();
   const [phase, setPhase] = useState<GamePhase>('title');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [giangLongExpanded, setGiangLongExpanded] = useState(false);
   const [coopState, setCoopState] = useState<{
     status: CoopConnectionStatus;
     players: OnlinePlayerSummary[];
@@ -740,7 +859,7 @@ export default function App() {
   const [zoneBanner, setZoneBanner] = useState<{
     title: string;
     subtitle: string;
-    zone: 'citadel' | 'farm' | 'smithy' | 'graveyard' | 'custom';
+    zone: 'citadel' | 'farm' | 'smithy' | 'training' | 'graveyard' | 'custom';
     fading: boolean;
   } | null>(null);
 
@@ -755,23 +874,27 @@ export default function App() {
       title:
         currentZone === 'citadel'
           ? 'Tòa Thành'
-          : currentZone === 'farm'
-            ? 'Farm (Nông Trại)'
-            : currentZone === 'smithy'
-              ? 'Thợ Rèn'
-              : currentZone === 'custom'
-                ? 'Map Trống'
-                : 'Nghĩa Trang',
+          : currentZone === 'training'
+            ? 'Phòng Tập Luyện'
+            : currentZone === 'farm'
+              ? 'Farm (Nông Trại)'
+              : currentZone === 'smithy'
+                ? 'Thợ Rèn'
+                : currentZone === 'custom'
+                  ? 'Map Trống'
+                  : 'Nghĩa Trang',
       subtitle:
         currentZone === 'citadel'
           ? 'Khu vực an toàn'
-          : currentZone === 'farm'
-            ? 'Khu vực canh tác & chăn nuôi'
-            : currentZone === 'smithy'
-              ? 'Hang động cửa ngõ khai thác'
-              : currentZone === 'custom'
-                ? 'Bản đồ tự thiết kế'
-                : 'Khu vực chiến đấu',
+          : currentZone === 'training'
+            ? 'Thử nghiệm kỹ năng & Người rơm bất tử'
+            : currentZone === 'farm'
+              ? 'Khu vực canh tác & chăn nuôi'
+              : currentZone === 'smithy'
+                ? 'Hang động cửa ngõ khai thác'
+                : currentZone === 'custom'
+                  ? 'Bản đồ tự thiết kế'
+                  : 'Khu vực chiến đấu',
       zone: currentZone,
       fading: false,
     });
@@ -807,6 +930,8 @@ export default function App() {
   const [bookTargetSlot, setBookTargetSlot] = useState<0 | 1 | null>(null);
   const [bookMsg, setBookMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [forgeOpen, setForgeOpen] = useState(false);
+  const [bookshelfOpen, setBookshelfOpen] = useState(false);
+  const lastBookshelfSeqRef = useRef(0);
   const [appearanceModalOpen, setAppearanceModalOpen] = useState(false);
   const [teleportModalOpen, setTeleportModalOpen] = useState(false);
   const [mapEditorOpen, setMapEditorOpen] = useState(false);
@@ -1022,6 +1147,7 @@ export default function App() {
         setEquipOpen(false);
         setSummonManagerOpen(false);
         setTeleportModalOpen(false);
+        setBookshelfOpen(false);
         setForgeOpen((prev) => {
           if (prev) engine.markBlacksmithClosed();
           return false;
@@ -1068,11 +1194,28 @@ export default function App() {
     }
   }, [hud.forgeOpenSeq]);
 
+  // Auto-open Kệ Sách Võ Công when player taps the bookshelf prop in Training Room
+  useEffect(() => {
+    const seq = hud.bookshelfOpenSeq ?? 0;
+    if (seq > lastBookshelfSeqRef.current) {
+      lastBookshelfSeqRef.current = seq;
+      setSkillsOpen(false);
+      setStatsOpen(false);
+      setEquipOpen(false);
+      setSummonManagerOpen(false);
+      setForgeOpen(false);
+      setAppearanceModalOpen(false);
+      setTeleportModalOpen(false);
+      setBookshelfOpen(true);
+    }
+  }, [hud.bookshelfOpenSeq]);
+
   const anyModalOpen =
     skillsOpen ||
     statsOpen ||
     equipOpen ||
     forgeOpen ||
+    bookshelfOpen ||
     appearanceModalOpen ||
     teleportModalOpen ||
     summonManagerOpen ||
@@ -1315,6 +1458,7 @@ export default function App() {
 
   const modalStateRef = useRef({
     bookModalOpen,
+    bookshelfOpen,
     forgetConfirm,
     skillsOpen,
     summonManagerOpen,
@@ -1326,6 +1470,7 @@ export default function App() {
   });
   modalStateRef.current = {
     bookModalOpen,
+    bookshelfOpen,
     forgetConfirm,
     skillsOpen,
     summonManagerOpen,
@@ -1343,6 +1488,10 @@ export default function App() {
       const m = modalStateRef.current;
       if (m.bookModalOpen) {
         setBookModalOpen(false);
+        return true;
+      }
+      if (m.bookshelfOpen) {
+        setBookshelfOpen(false);
         return true;
       }
       if (m.forgetConfirm) {
@@ -1953,6 +2102,13 @@ export default function App() {
       return entry ? { hotkey, entry } : null;
     })
     .filter((x): x is { hotkey: SubSkillHotkey; entry: NonNullable<HudSnapshot['subSkills']>[number] } => x !== null);
+  const giangLongSubEntries = (hud.subSkills ?? [])
+    .filter((e) => e.parentSkillId === 'giang_long_thap_bat_chuong')
+    .slice(0, 8);
+  const giangLongChargedSet = new Set(hud.giangLongUltimateChargedSubs ?? []);
+  const giangLongChargedCount = giangLongChargedSet.size;
+  const giangLongReady = giangLongChargedCount >= 8;
+  const showGiangLongBar = Boolean(hud.giangLongOwned && giangLongSubEntries.length > 0);
   const equippedBook = isSpellbookItem(hud.equippedGear.leftHand)
     ? hud.equippedGear.leftHand
     : isSpellbookItem(hud.equippedGear.rightHand)
@@ -2240,6 +2396,82 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {/* Active Shield HP & Buff Countdown Strip */}
+            {((hud.shieldHp ?? 0) > 0 || (hud.activeBuffs?.length ?? 0) > 0 || hud.isFlying) && (
+              <div className="mt-1.5 flex flex-col gap-1 w-[198px] sm:w-[218px] pointer-events-none">
+                {(hud.shieldHp ?? 0) > 0 && (
+                  <div className="rounded-md border border-cyan-400/35 bg-[#0f1722]/86 px-2 py-1 backdrop-blur-md">
+                    <div className="flex items-center justify-between text-[10px] font-semibold tabular-nums text-cyan-200 leading-tight">
+                      <span>Giáp ảo</span>
+                      <span className="font-mono">
+                        {Math.round(hud.shieldHp ?? 0)}/{Math.round(Math.max(1, hud.shieldMaxHp ?? 1))}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-800/90">
+                      <div
+                        className="h-full bg-cyan-400 transition-[width] duration-150"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(0, ((hud.shieldHp ?? 0) / Math.max(1, hud.shieldMaxHp ?? 1)) * 100)
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {hud.isFlying && (
+                  <div className="rounded-md border border-sky-400/35 bg-[#0f1722]/86 px-2 py-0.5 text-[10px] font-semibold text-sky-200 backdrop-blur-md">
+                    Phi hành · Đang lướt trên không
+                  </div>
+                )}
+
+                {(hud.activeBuffs ?? []).slice(0, 5).map((buff) => {
+                  const pct = Math.min(100, Math.max(0, (buff.life / Math.max(0.1, buff.maxLife)) * 100));
+                  const extraTag =
+                    buff.buffKind === 'counter'
+                      ? 'Phản kích'
+                      : buff.buffKind === 'unstoppable' || buff.unstoppable
+                        ? 'Bá thể'
+                        : buff.buffKind === 'block'
+                          ? 'Đỡ đòn'
+                          : buff.buffKind === 'reflect'
+                            ? `Phản ${Math.round(buff.reflectPct ?? 0)}%`
+                            : buff.buffKind === 'haste'
+                              ? `Tốc +${Math.round(buff.spdPct ?? 0)}%`
+                              : buff.buffKind === 'shield' && (buff.shieldHp ?? 0) > 0
+                                ? `${Math.round(buff.shieldHp ?? 0)}`
+                                : '';
+                  return (
+                    <div
+                      key={buff.id}
+                      className="rounded-md border border-white/12 bg-[#101720]/86 px-2 py-1 backdrop-blur-md"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px] tabular-nums leading-tight">
+                        <span className="truncate font-semibold" style={{ color: buff.color || '#fde68a' }}>
+                          {buff.name}
+                          {extraTag ? ` · ${extraTag}` : ''}
+                        </span>
+                        <span className="shrink-0 font-mono text-slate-200">
+                          {buff.life.toFixed(1)}s
+                        </span>
+                      </div>
+                      <div className="mt-0.5 h-[2px] w-full overflow-hidden rounded-full bg-slate-800/90">
+                        <div
+                          className="h-full transition-[width] duration-100"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: buff.color || '#fbbf24',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* TOP-CENTER: Conquest Progress (unconquered Graveyard) OR Boss Respawn Countdown Bar */}
@@ -2388,13 +2620,15 @@ export default function App() {
               } ${
                 zoneBanner.zone === 'citadel'
                   ? 'border-amber-400/40 bg-[#1e1710]/92 text-amber-200 shadow-amber-950/40'
-                  : zoneBanner.zone === 'farm'
-                    ? 'border-emerald-400/40 bg-[#101e14]/92 text-emerald-200 shadow-emerald-950/40'
-                    : zoneBanner.zone === 'smithy'
-                      ? 'border-orange-400/40 bg-[#1e1511]/92 text-orange-200 shadow-orange-950/40'
-                      : zoneBanner.zone === 'custom'
-                        ? 'border-cyan-400/40 bg-[#101c22]/92 text-cyan-200 shadow-cyan-950/40'
-                        : 'border-rose-500/40 bg-[#181116]/92 text-rose-200 shadow-rose-950/40'
+                  : zoneBanner.zone === 'training'
+                    ? 'border-yellow-400/45 bg-[#20180e]/92 text-yellow-200 shadow-yellow-950/40'
+                    : zoneBanner.zone === 'farm'
+                      ? 'border-emerald-400/40 bg-[#101e14]/92 text-emerald-200 shadow-emerald-950/40'
+                      : zoneBanner.zone === 'smithy'
+                        ? 'border-orange-400/40 bg-[#1e1511]/92 text-orange-200 shadow-orange-950/40'
+                        : zoneBanner.zone === 'custom'
+                          ? 'border-cyan-400/40 bg-[#101c22]/92 text-cyan-200 shadow-cyan-950/40'
+                          : 'border-rose-500/40 bg-[#181116]/92 text-rose-200 shadow-rose-950/40'
               }`}
             >
               <span className="font-bold tracking-wide">{zoneBanner.title}</span>
@@ -2404,7 +2638,7 @@ export default function App() {
           )}
 
           {/* RIGHT-EDGE VERTICAL DOCK: Navigation Icon Buttons (Character, Skills, Backpack, Summon Manager) */}
-          <div className="fixed right-3 sm:right-4 top-[44%] sm:top-1/2 -translate-y-1/2 z-20 flex flex-col gap-2.5">
+          <div className="fixed right-3 sm:right-4 top-[44%] sm:top-1/2 -translate-y-1/2 z-20 flex flex-col items-end gap-2.5">
             {/* 1. Character Head button */}
             <button
               type="button"
@@ -2477,29 +2711,80 @@ export default function App() {
 
             {/* 4. Summon Management Button (Skull — only shown when player owns Triệu Hồi Từ Cõi Chết) */}
             {hasNecromancy && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSummonManagerOpen((v) => !v);
-                  setStatsOpen(false);
-                  setEquipOpen(false);
-                  setSkillsOpen(false);
-                }}
-                aria-label="Quản Lý Triệu Hồi"
-                title={`Quản Lý Triệu Hồi (Linh hồn: ${hud.soulUsed}/${hud.soulMax})`}
-                className={`relative flex h-12 w-12 items-center justify-center rounded-xl border backdrop-blur-md transition-colors cursor-pointer ${
-                  summonManagerOpen
-                    ? 'border-emerald-400/80 bg-emerald-500/25 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.35)]'
-                    : 'border-emerald-500/35 bg-[#101b17]/88 text-emerald-300 hover:bg-[#162721]'
-                }`}
-              >
-                <Skull className="w-5.5 h-5.5" />
-                {permMinions.length > 0 && (
-                  <span className="pointer-events-none absolute -bottom-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-bold text-black ring-2 ring-[#121820]">
-                    {permMinions.length}
-                  </span>
+              <div className="relative flex items-center">
+                {hud.minions.length > 0 && (
+                  <div className="pointer-events-auto absolute right-full mr-2 top-1/2 -translate-y-1/2 flex flex-col items-end gap-1">
+                    {hud.deadMinionsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.resurrectAllDeadMinions()}
+                        title={`Hồi sinh toàn bộ đệ tử tử trận (${hud.resurrectMpCost} MP)`}
+                        className={`flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold backdrop-blur-md whitespace-nowrap cursor-pointer transition-colors ${
+                          hud.mp >= hud.resurrectMpCost
+                            ? 'border-emerald-400/70 bg-emerald-600/95 text-slate-950 hover:bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
+                            : 'border-rose-400/50 bg-[#2a1217]/90 text-rose-200 hover:bg-[#3a1920]'
+                        }`}
+                      >
+                        <span>Trỗi dậy</span>
+                        <span className="font-mono tabular-nums opacity-90">
+                          {hud.resurrectMpCost}MP
+                        </span>
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1">
+                      {hud.minions.some((m) => !m.recalled) && (
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.recallAllMinions()}
+                          title="Thu hồi toàn bộ đệ tử khỏi bản đồ (0 MP)"
+                          className="min-h-[28px] rounded-lg border border-white/18 bg-[#121820]/90 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-[#1f2937] whitespace-nowrap cursor-pointer backdrop-blur-md transition-colors"
+                        >
+                          Thu hồi
+                        </button>
+                      )}
+                      {hud.recalledMinionsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.summonRecalledMinions()}
+                          title="Triệu tập lại toàn bộ đệ tử đã thu hồi (0 MP)"
+                          className="min-h-[28px] rounded-lg border border-amber-400/50 bg-amber-950/90 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-900/90 whitespace-nowrap cursor-pointer backdrop-blur-md transition-colors"
+                        >
+                          Triệu tập ({hud.recalledMinionsCount})
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSummonManagerOpen((v) => !v);
+                    setStatsOpen(false);
+                    setEquipOpen(false);
+                    setSkillsOpen(false);
+                  }}
+                  aria-label="Quản Lý Triệu Hồi"
+                  title={`Quản Lý Triệu Hồi (Linh hồn: ${hud.soulUsed}/${hud.soulMax})`}
+                  className={`relative flex h-12 w-12 items-center justify-center rounded-xl border backdrop-blur-md transition-colors cursor-pointer ${
+                    summonManagerOpen
+                      ? 'border-emerald-400/80 bg-emerald-500/25 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.35)]'
+                      : hud.deadMinionsCount > 0
+                      ? 'border-rose-400/65 bg-[#231217]/90 text-rose-300 hover:bg-[#31181f]'
+                      : 'border-emerald-500/35 bg-[#101b17]/88 text-emerald-300 hover:bg-[#162721]'
+                  }`}
+                >
+                  <Skull className="w-5.5 h-5.5" />
+                  {permMinions.length > 0 && (
+                    <span
+                      className={`pointer-events-none absolute -bottom-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold text-black ring-2 ring-[#121820] ${
+                        hud.deadMinionsCount > 0 ? 'bg-rose-400' : 'bg-emerald-500'
+                      }`}
+                    >
+                      {permMinions.length}
+                    </span>
+                  )}
+                </button>
+              </div>
             )}
 
             {/* 5. Recenter Camera Button */}
@@ -2630,8 +2915,105 @@ export default function App() {
               </button>
             </div>
 
-            {/* Dedicated 3-Slot Skills Panel + Bound Sub-Skills */}
-            <div className="flex flex-col gap-1.5 rounded-2xl border border-rose-400/25 bg-[#141a22]/88 px-2.5 pt-1.5 pb-2 backdrop-blur-md shadow-[0_14px_38px_rgba(0,0,0,0.45)]">
+            {/* Dedicated 3-Slot Skills Panel + Collapsible Single-Row Sub-Skill Bar Above */}
+            <div className="flex flex-col items-end gap-1">
+              {showGiangLongBar && (
+                <div className="flex flex-col items-end gap-1">
+                  {giangLongExpanded && (
+                    <div className="flex max-w-[calc(100vw-160px)] flex-col gap-0.5 rounded-xl border border-white/15 bg-[#0c121a]/45 px-1.5 pt-1 pb-1 backdrop-blur-[2px]">
+                      <div className="flex items-center justify-between gap-2 px-0.5 text-[9px] leading-none tabular-nums">
+                        <span className="font-semibold text-amber-200/95 whitespace-nowrap drop-shadow">
+                          Giáng Long
+                        </span>
+                        <span
+                          className={`font-mono font-bold whitespace-nowrap drop-shadow ${
+                            giangLongReady ? 'text-amber-300' : 'text-slate-200/90'
+                          }`}
+                        >
+                          {giangLongChargedCount}/8
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        {giangLongSubEntries.map((entry) => {
+                          const sub = entry.subSkill;
+                          const cdLeft = entry.cooldownLeft;
+                          const cdMax = Math.max(0.1, entry.maxCooldown);
+                          const cdPct = Math.max(0, Math.min(100, (cdLeft / cdMax) * 100));
+                          const ready = cdLeft <= 0.01;
+                          const usedInCycle = giangLongChargedSet.has(sub.id);
+                          const enoughMp = hud.mp >= sub.mpCost;
+                          return (
+                            <button
+                              key={`d_gl_sub_${sub.id}`}
+                              type="button"
+                              onClick={() => engineRef.current?.castSubSkillById(sub.id)}
+                              title={`${sub.name} (${sub.mpCost} MP) — ${sub.vfxDescription}`}
+                              className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-all ${
+                                hud.isSafeZone
+                                  ? 'border-white/10 bg-[#0b1017]/35 opacity-45 cursor-not-allowed'
+                                  : usedInCycle
+                                    ? 'border-amber-300/80 bg-amber-500/22 shadow-[0_0_8px_rgba(251,191,36,0.35)] active:scale-95 cursor-pointer'
+                                    : ready && enoughMp
+                                      ? 'border-white/22 bg-[#141c28]/48 hover:border-amber-300/65 hover:bg-[#1c2838]/60 active:scale-95 cursor-pointer'
+                                      : 'border-white/12 bg-[#0c1118]/40 opacity-75 cursor-pointer'
+                              }`}
+                            >
+                              {!hud.isSafeZone && cdPct > 0 && (
+                                <div
+                                  className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/58"
+                                  style={{ height: `${cdPct}%` }}
+                                />
+                              )}
+                              <SubSkillIcon
+                                name={sub.name}
+                                desc={sub.vfxDescription}
+                                behaviorType={sub.behaviorType}
+                                className="relative h-4 w-4 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+                              />
+                              {!hud.isSafeZone && !ready ? (
+                                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40 font-mono text-[8.5px] font-bold tabular-nums text-white drop-shadow">
+                                  {cdLeft.toFixed(1)}
+                                </span>
+                              ) : (
+                                <span className="pointer-events-none absolute bottom-[1px] right-[2px] font-mono text-[7.5px] font-semibold leading-none tabular-nums text-sky-200/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                                  {sub.mpCost}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setGiangLongExpanded((prev) => !prev)}
+                    title={
+                      giangLongExpanded
+                        ? `Thu gọn Giáng Long (${giangLongChargedCount}/8)`
+                        : `Mở rộng 8 chiêu Giáng Long (${giangLongChargedCount}/8)`
+                    }
+                    className={`relative flex h-11 w-11 items-center justify-center rounded-xl border transition-all backdrop-blur-[2px] cursor-pointer active:scale-95 ${
+                      giangLongExpanded || giangLongReady
+                        ? 'border-amber-300/80 bg-[#0c121a]/55 shadow-[0_0_12px_rgba(251,191,36,0.28)]'
+                        : 'border-amber-300/45 bg-[#0c121a]/50 hover:border-amber-300/75 hover:bg-[#141e2b]/60'
+                    }`}
+                  >
+                    <DragonHeadIcon
+                      className="h-6 w-6 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
+                      active={giangLongExpanded || giangLongReady}
+                    />
+                    <span
+                      className={`pointer-events-none absolute bottom-[2px] right-[3px] font-mono text-[8.5px] font-bold leading-none tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
+                        giangLongReady ? 'text-amber-300' : 'text-amber-100/95'
+                      }`}
+                    >
+                      {giangLongChargedCount}/8
+                    </span>
+                  </button>
+                </div>
+              )}
+              <div className="flex flex-col gap-1.5 rounded-2xl border border-rose-400/25 bg-[#141a22]/88 px-2.5 pt-1.5 pb-2 backdrop-blur-md shadow-[0_14px_38px_rgba(0,0,0,0.45)]">
               {(boundSubSkills.length > 0 || (hud.activeBuffs && hud.activeBuffs.length > 0) || hud.isFlying) && (
                 <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
                   <div className="flex items-center gap-1.5">
@@ -2717,7 +3099,13 @@ export default function App() {
                   );
                   const ready = slot.cooldownLeft <= 0.01;
                   const enoughMp = hud.mp >= tpl.mpCost;
-                  const canDragAim = !hud.isSafeZone && isDragAimSkill(slot.skill.skillId);
+                  const isGiangLong = slot.skill.skillId === 'giang_long_thap_bat_chuong';
+                  const ultLocked = isGiangLong && !giangLongReady;
+                  const ultReady = isGiangLong && giangLongReady;
+                  const toggleActive = Boolean(
+                    hud.activeToggleSkillIds?.includes(slot.skill.skillId)
+                  );
+                  const canDragAim = !hud.isSafeZone && !ultLocked && isDragAimSkill(slot.skill.skillId);
                   const isDraggingThis = dragUi?.slotIndex === idx;
                   return (
                     <button
@@ -2736,26 +3124,38 @@ export default function App() {
                       style={{
                         borderColor: hud.isSafeZone
                           ? 'rgba(148,163,184,0.2)'
-                          : isDraggingThis
-                          ? '#f8fafc'
-                          : rInfo.border,
+                          : ultReady
+                            ? '#fde047'
+                            : isDraggingThis
+                              ? '#f8fafc'
+                              : rInfo.border,
                         backgroundColor: hud.isSafeZone ? 'rgba(20,26,34,0.55)' : rInfo.bg,
                       }}
                       title={
                         hud.isSafeZone
                           ? 'Đã khóa trong khu vực an toàn'
-                          : `${tpl.name} Lv.${slot.skill.level} (${tpl.mpCost} MP) — ${tpl.shortDesc}${
-                              canDragAim ? ' · Giữ & kéo để chọn vùng' : ''
-                            }`
+                          : ultLocked
+                            ? `Kháng Long Hữu Hối (${giangLongChargedCount}/8) — Thi triển đủ 8 chiêu phụ để mở khóa`
+                            : `${tpl.name} Lv.${slot.skill.level} (${tpl.mpCost} MP) — ${tpl.shortDesc}${
+                                canDragAim ? ' · Giữ & kéo để chọn vùng' : ''
+                              }`
                       }
                       className={`relative flex h-14 w-14 flex-col items-center justify-center overflow-hidden rounded-xl border transition-transform ${
                         canDragAim ? 'touch-none' : ''
                       } ${isDraggingThis ? 'ring-2 ring-white/80 opacity-85 scale-95' : ''} ${
+                        ultReady && !hud.isSafeZone
+                          ? 'ring-2 ring-amber-300/85 shadow-[0_0_20px_rgba(251,191,36,0.72)]'
+                          : toggleActive && !hud.isSafeZone
+                            ? 'ring-2 ring-cyan-300/90 shadow-[0_0_18px_rgba(56,189,248,0.72)]'
+                            : ''
+                      } ${
                         hud.isSafeZone
                           ? 'text-slate-500 opacity-40 cursor-not-allowed grayscale'
-                          : ready && enoughMp
-                          ? 'text-white active:scale-95 cursor-pointer'
-                          : 'text-slate-300 opacity-75 cursor-pointer'
+                          : ultLocked
+                            ? 'text-slate-400 opacity-65 cursor-pointer'
+                            : ready && enoughMp
+                              ? 'text-white active:scale-95 cursor-pointer'
+                              : 'text-slate-300 opacity-75 cursor-pointer'
                       }`}
                     >
                       {!hud.isSafeZone && cdPct > 0 && (
@@ -2764,10 +3164,24 @@ export default function App() {
                           style={{ height: `${cdPct}%` }}
                         />
                       )}
+                      {ultLocked && !hud.isSafeZone && (
+                        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/68">
+                          <Lock className="w-3.5 h-3.5 text-amber-300" />
+                          <span className="font-mono text-[9.5px] font-bold tabular-nums text-amber-200">
+                            {giangLongChargedCount}/8
+                          </span>
+                        </div>
+                      )}
                       <SkillTypeBadge skillId={slot.skill.skillId} size="md" />
                       <SkillIcon icon={tpl.icon} className="relative w-5 h-5" />
                       <span className="relative mt-0.5 text-[9px] font-mono tabular-nums text-white/90">
-                        {ready ? `${idx + 1} · ${tpl.mpCost}` : slot.cooldownLeft.toFixed(1)}
+                        {toggleActive
+                          ? 'BẬT'
+                          : ultReady
+                            ? '8/8'
+                            : ready
+                              ? `${idx + 1} · ${tpl.mpCost}`
+                              : slot.cooldownLeft.toFixed(1)}
                       </span>
                       <span className="absolute top-1 left-1.5 text-[8.5px] font-mono font-semibold text-white/80 bg-black/55 px-1 py-0.2 rounded">
                         L{slot.skill.level}
@@ -2809,6 +3223,9 @@ export default function App() {
                       );
                       const ready = bSlot.cooldownLeft <= 0.01;
                       const enoughMp = hud.mp >= tpl.mpCost;
+                      const isGiangLong = bSlot.skill.skillId === 'giang_long_thap_bat_chuong';
+                      const ultLocked = isGiangLong && !giangLongReady;
+                      const ultReady = isGiangLong && giangLongReady;
                       return (
                         <button
                           key={`book_slot_${bIdx}_${bSlot.skill.uid}`}
@@ -2817,18 +3234,30 @@ export default function App() {
                           style={{
                             borderColor: hud.isSafeZone
                               ? 'rgba(148,163,184,0.2)'
-                              : rInfo.border,
+                              : ultReady
+                                ? '#fde047'
+                                : rInfo.border,
                             backgroundColor: hud.isSafeZone
                               ? 'rgba(20,26,34,0.55)'
                               : rInfo.bg,
                           }}
-                          title={`${tpl.name} (Sách phép Ô ${keyNum} · ${tpl.mpCost} MP)`}
+                          title={
+                            ultLocked
+                              ? `Kháng Long Hữu Hối (${giangLongChargedCount}/8)`
+                              : `${tpl.name} (Sách phép Ô ${keyNum} · ${tpl.mpCost} MP)`
+                          }
                           className={`relative flex h-14 w-14 flex-col items-center justify-center overflow-hidden rounded-xl border transition-transform ${
+                            ultReady && !hud.isSafeZone
+                              ? 'ring-2 ring-amber-300/85 shadow-[0_0_20px_rgba(251,191,36,0.72)]'
+                              : ''
+                          } ${
                             hud.isSafeZone
                               ? 'text-slate-500 opacity-40 cursor-not-allowed grayscale'
-                              : ready && enoughMp
-                              ? 'text-white active:scale-95 cursor-pointer'
-                              : 'text-slate-300 opacity-75 cursor-pointer'
+                              : ultLocked
+                                ? 'text-slate-400 opacity-65 cursor-pointer'
+                                : ready && enoughMp
+                                  ? 'text-white active:scale-95 cursor-pointer'
+                                  : 'text-slate-300 opacity-75 cursor-pointer'
                           }`}
                         >
                           {!hud.isSafeZone && cdPct > 0 && (
@@ -2837,10 +3266,18 @@ export default function App() {
                               style={{ height: `${cdPct}%` }}
                             />
                           )}
+                          {ultLocked && !hud.isSafeZone && (
+                            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/68">
+                              <Lock className="w-3.5 h-3.5 text-amber-300" />
+                              <span className="font-mono text-[9.5px] font-bold tabular-nums text-amber-200">
+                                {giangLongChargedCount}/8
+                              </span>
+                            </div>
+                          )}
                           <SkillTypeBadge skillId={bSlot.skill.skillId} size="md" />
                           <SkillIcon icon={tpl.icon} className="relative w-5 h-5" />
                           <span className="relative mt-0.5 text-[9px] font-mono tabular-nums text-white/90">
-                            {ready ? `${keyNum} · ${tpl.mpCost}` : bSlot.cooldownLeft.toFixed(1)}
+                            {ultReady ? '8/8' : ready ? `${keyNum} · ${tpl.mpCost}` : bSlot.cooldownLeft.toFixed(1)}
                           </span>
                           <span className="absolute top-1 left-1 text-[8px] font-mono font-semibold text-sky-200 bg-sky-950/85 px-1 rounded">
                             S{bIdx + 1}
@@ -2851,6 +3288,7 @@ export default function App() {
                   </>
                 )}
               </div>
+            </div>
             </div>
 
             {/* Standalone Đôi Cánh Teleport Button — ONLY shown when Thánh Kiếm Thiên Thần is equipped */}
@@ -2913,7 +3351,112 @@ export default function App() {
               />
             </div>
 
-            <div className="pointer-events-auto flex flex-col items-end gap-2">
+            <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+              {showGiangLongBar && (
+                <div className="flex flex-col items-end gap-1">
+                  {giangLongExpanded && (
+                    <div className="flex max-w-[calc(100vw-16px)] flex-col gap-0.5 rounded-lg border border-white/15 bg-[#0c121a]/45 p-1 backdrop-blur-[2px]">
+                      <div className="flex items-center justify-between gap-2 px-0.5 text-[8.5px] leading-none tabular-nums">
+                        <span className="font-semibold text-amber-200/95 whitespace-nowrap drop-shadow">
+                          Giáng Long
+                        </span>
+                        <span
+                          className={`font-mono font-bold whitespace-nowrap drop-shadow ${
+                            giangLongReady ? 'text-amber-300' : 'text-slate-200/90'
+                          }`}
+                        >
+                          {giangLongChargedCount}/8
+                        </span>
+                      </div>
+                      <div
+                        className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                        style={{ WebkitOverflowScrolling: 'touch' }}
+                      >
+                        {giangLongSubEntries.map((entry) => {
+                          const sub = entry.subSkill;
+                          const cdLeft = entry.cooldownLeft;
+                          const cdMax = Math.max(0.1, entry.maxCooldown);
+                          const cdPct = Math.max(0, Math.min(100, (cdLeft / cdMax) * 100));
+                          const ready = cdLeft <= 0.01;
+                          const usedInCycle = giangLongChargedSet.has(sub.id);
+                          const enoughMp = hud.mp >= sub.mpCost;
+                          return (
+                            <button
+                              key={`m_gl_sub_${sub.id}`}
+                              type="button"
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                engineRef.current?.castSubSkillById(sub.id);
+                              }}
+                              title={`${sub.name} (${sub.mpCost} MP)`}
+                              className={`relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md border transition-transform ${
+                                hud.isSafeZone
+                                  ? 'border-white/10 bg-[#0b1017]/35 opacity-45'
+                                  : usedInCycle
+                                    ? 'border-amber-300/80 bg-amber-500/22 shadow-[0_0_6px_rgba(251,191,36,0.35)] active:scale-95'
+                                    : ready && enoughMp
+                                      ? 'border-white/22 bg-[#141c28]/48 active:scale-95'
+                                      : 'border-white/12 bg-[#0c1118]/40 opacity-75'
+                              }`}
+                            >
+                              {!hud.isSafeZone && cdPct > 0 && (
+                                <div
+                                  className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/58"
+                                  style={{ height: `${cdPct}%` }}
+                                />
+                              )}
+                              <SubSkillIcon
+                                name={sub.name}
+                                desc={sub.vfxDescription}
+                                behaviorType={sub.behaviorType}
+                                className="relative h-3.5 w-3.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                              />
+                              {!hud.isSafeZone && !ready ? (
+                                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/42 font-mono text-[8px] font-bold tabular-nums text-white drop-shadow">
+                                  {cdLeft.toFixed(1)}
+                                </span>
+                              ) : (
+                                <span className="pointer-events-none absolute bottom-[1px] right-[2px] font-mono text-[7px] font-semibold leading-none tabular-nums text-sky-200/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                                  {sub.mpCost}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setGiangLongExpanded((prev) => !prev);
+                    }}
+                    title={
+                      giangLongExpanded
+                        ? `Thu gọn Giáng Long (${giangLongChargedCount}/8)`
+                        : `Mở rộng Giáng Long (${giangLongChargedCount}/8)`
+                    }
+                    className={`relative flex h-10 w-10 items-center justify-center rounded-xl border transition-transform backdrop-blur-[2px] active:scale-95 ${
+                      giangLongExpanded || giangLongReady
+                        ? 'border-amber-300/80 bg-[#0c121a]/55 shadow-[0_0_10px_rgba(251,191,36,0.28)]'
+                        : 'border-amber-300/45 bg-[#0c121a]/50'
+                    }`}
+                  >
+                    <DragonHeadIcon
+                      className="h-5 w-5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+                      active={giangLongExpanded || giangLongReady}
+                    />
+                    <span
+                      className={`pointer-events-none absolute bottom-[2px] right-[3px] font-mono text-[8px] font-bold leading-none tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
+                        giangLongReady ? 'text-amber-300' : 'text-amber-100/95'
+                      }`}
+                    >
+                      {giangLongChargedCount}/8
+                    </span>
+                  </button>
+                </div>
+              )}
               {boundSubSkills.length > 0 && (
                 <div className="flex items-center gap-1 rounded-xl border border-amber-400/30 bg-[#141a22]/82 p-1 backdrop-blur-sm">
                   {boundSubSkills.map(({ hotkey, entry }) => {
@@ -2957,7 +3500,13 @@ export default function App() {
                   const tpl = getSkillTemplate(slot.skill.skillId);
                   const rInfo = getRarityInfo(slot.skill.rarity);
                   const ready = slot.cooldownLeft <= 0.01;
-                  const canDragAim = !hud.isSafeZone && isDragAimSkill(slot.skill.skillId);
+                  const isGiangLong = slot.skill.skillId === 'giang_long_thap_bat_chuong';
+                  const ultLocked = isGiangLong && !giangLongReady;
+                  const ultReady = isGiangLong && giangLongReady;
+                  const toggleActive = Boolean(
+                    hud.activeToggleSkillIds?.includes(slot.skill.skillId)
+                  );
+                  const canDragAim = !hud.isSafeZone && !ultLocked && isDragAimSkill(slot.skill.skillId);
                   const isDraggingThis = dragUi?.slotIndex === idx;
                   return (
                     <button
@@ -2974,26 +3523,49 @@ export default function App() {
                       style={{
                         borderColor: hud.isSafeZone
                           ? 'rgba(148,163,184,0.2)'
-                          : isDraggingThis
-                          ? '#f8fafc'
-                          : rInfo.border,
+                          : ultReady
+                            ? '#fde047'
+                            : isDraggingThis
+                              ? '#f8fafc'
+                              : rInfo.border,
                         backgroundColor: hud.isSafeZone ? 'rgba(20,26,34,0.55)' : rInfo.bg,
                       }}
-                      className={`relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border ${
+                      className={`relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-lg border ${
                         canDragAim ? 'touch-none' : ''
                       } ${isDraggingThis ? 'ring-2 ring-white/80 opacity-85 scale-95' : ''} ${
+                        ultReady && !hud.isSafeZone
+                          ? 'ring-2 ring-amber-300/90 shadow-[0_0_16px_rgba(251,191,36,0.72)]'
+                          : toggleActive && !hud.isSafeZone
+                            ? 'ring-2 ring-cyan-300/90 shadow-[0_0_16px_rgba(56,189,248,0.72)]'
+                            : ''
+                      } ${
                         hud.isSafeZone
                           ? 'text-slate-500 opacity-40 grayscale'
-                          : 'text-white active:scale-95'
+                          : ultLocked
+                            ? 'text-slate-400 opacity-70'
+                            : 'text-white active:scale-95'
                       }`}
                     >
                       <SkillTypeBadge skillId={slot.skill.skillId} size="sm" />
-                      {!hud.isSafeZone && !ready && (
+                      {ultLocked && !hud.isSafeZone && (
+                        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/72">
+                          <Lock className="w-3 h-3 text-amber-300" />
+                          <span className="font-mono text-[8.5px] font-bold tabular-nums text-amber-200">
+                            {giangLongChargedCount}/8
+                          </span>
+                        </div>
+                      )}
+                      {!hud.isSafeZone && !ultLocked && !ready && (
                         <div className="pointer-events-none absolute inset-0 bg-black/65 flex items-center justify-center text-[10px] font-mono tabular-nums">
                           {slot.cooldownLeft.toFixed(1)}
                         </div>
                       )}
                       <SkillIcon icon={tpl.icon} className="w-4 h-4" />
+                      {toggleActive && !hud.isSafeZone && (
+                        <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-cyan-500/80 text-center text-[7px] font-bold leading-tight text-slate-950">
+                          BẬT
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -3138,7 +3710,7 @@ export default function App() {
           {/* === GRID SKILLS MODAL (K / Book Logo) === */}
           {skillsOpen && (
             <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-2.5 sm:p-4 backdrop-blur-sm">
-              <div className="w-full max-w-xl max-h-[92dvh] overflow-hidden flex flex-col gap-3 rounded-2xl border border-white/14 bg-[#171e27] p-3.5 sm:p-4 shadow-2xl">
+              <div className="w-full max-w-4xl max-h-[92dvh] overflow-hidden flex flex-col gap-3 rounded-2xl border border-white/14 bg-[#171e27] p-3.5 sm:p-5 shadow-2xl">
                 {/* Modal Header */}
                 <div className="shrink-0 flex items-center justify-between gap-3 border-b border-white/10 pb-2.5">
                   <div className="min-w-0 flex items-center gap-2.5">
@@ -3935,6 +4507,38 @@ export default function App() {
                   </button>
                 </div>
 
+                {/* Necromancy Actions Bar: Trỗi dậy, Thu hồi, Triệu tập */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={hud.deadMinionsCount === 0}
+                    onClick={() => engineRef.current?.resurrectAllDeadMinions()}
+                    className={`flex-1 min-w-[140px] min-h-[38px] rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap disabled:opacity-40 cursor-pointer transition-colors ${
+                      hud.deadMinionsCount > 0 && hud.mp < hud.resurrectMpCost
+                        ? 'border-rose-400/60 bg-rose-950/75 text-rose-200 hover:bg-rose-900/80'
+                        : 'border-emerald-400/60 bg-emerald-600 text-slate-950 hover:bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                    }`}
+                  >
+                    Trỗi dậy ({hud.deadMinionsCount} gục · {hud.resurrectMpCost} MP)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={hud.minions.every((m) => m.recalled)}
+                    onClick={() => engineRef.current?.recallAllMinions()}
+                    className="min-h-[38px] rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/20 whitespace-nowrap disabled:opacity-40 cursor-pointer transition-colors"
+                  >
+                    Thu hồi ({hud.minions.filter((m) => !m.recalled).length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={hud.recalledMinionsCount === 0}
+                    onClick={() => engineRef.current?.summonRecalledMinions()}
+                    className="min-h-[38px] rounded-xl border border-amber-400/40 bg-amber-950/50 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900/70 whitespace-nowrap disabled:opacity-40 cursor-pointer transition-colors"
+                  >
+                    Triệu tập ({hud.recalledMinionsCount})
+                  </button>
+                </div>
+
                 {/* Minions Grid / Card List */}
                 <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
                   {hud.minions.length === 0 ? (
@@ -3985,8 +4589,26 @@ export default function App() {
                                     <span className="font-bold text-white text-xs truncate">
                                       {minion.name}
                                     </span>
-                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/45 border border-white/10 font-medium">
-                                      {tierBadge}
+                                    <span className="text-[10px] font-medium text-slate-300/90">
+                                      · {tierBadge}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-semibold ${
+                                        minion.isDead
+                                          ? 'text-rose-300'
+                                          : minion.recalled
+                                          ? 'text-amber-300'
+                                          : 'text-emerald-300'
+                                      }`}
+                                    >
+                                      ·{' '}
+                                      {minion.isDead
+                                        ? minion.recalled
+                                          ? 'Tử trận (đã thu hồi)'
+                                          : 'Tử trận'
+                                        : minion.recalled
+                                        ? 'Đã thu hồi'
+                                        : 'Đang xuất chiến'}
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-slate-300 tabular-nums">
@@ -4027,7 +4649,13 @@ export default function App() {
                               </div>
                               <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/60">
                                 <div
-                                  className="h-full bg-emerald-500 transition-all duration-300"
+                                  className={`h-full transition-all duration-300 ${
+                                    minion.isDead
+                                      ? 'bg-rose-600/80'
+                                      : minion.recalled
+                                      ? 'bg-amber-400/80'
+                                      : 'bg-emerald-500'
+                                  }`}
                                   style={{ width: `${hpPercent}%` }}
                                 />
                               </div>
@@ -4900,6 +5528,141 @@ export default function App() {
               </button>
             </div>
           )}
+
+          {/* Quick Action Button near Kệ Sách Võ Công in Training Room */}
+          {hud.zone === 'training' && hud.nearBookshelf && !anyModalOpen && (
+            <div className="fixed bottom-32 sm:bottom-24 left-1/2 -translate-x-1/2 z-30">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.openBookshelfManually()}
+                className="flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl border border-amber-300 bg-gradient-to-b from-amber-800/95 to-[#2b1a07]/95 text-amber-100 text-sm font-bold shadow-[0_0_24px_rgba(251,191,36,0.45)] hover:brightness-110 active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                <BookOpen className="w-4 h-4 text-amber-300" />
+                <span>Mở Kệ Sách</span>
+              </button>
+            </div>
+          )}
+
+          {/* Kệ Sách Võ Công Modal (Mobile-first scrollable catalog of all skills & manuals) */}
+          {bookshelfOpen && (() => {
+            const list = hud.bookshelfSkills ?? [];
+            const totalLearned = list.filter((e) => e.learned).length;
+            return (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/72 p-3 backdrop-blur-sm"
+                onClick={() => setBookshelfOpen(false)}
+              >
+                <div
+                  className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-amber-400/35 bg-[#121821]/95 text-slate-100 shadow-[0_24px_60px_rgba(0,0,0,0.68)]"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                    <div className="min-w-0">
+                      <h2 className="flex items-center gap-2 text-base font-bold text-amber-200">
+                        <BookOpen className="h-4.5 w-4.5 shrink-0 text-amber-300" />
+                        <span className="truncate">Kệ Sách Võ Công</span>
+                      </h2>
+                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-400">
+                        Đã học {totalLearned}/{list.length} kỹ năng · Ô trống 1–3 tự điền
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.learnAllSkillsFromBookshelf()}
+                        className="min-h-[40px] rounded-xl border border-amber-300/75 bg-amber-600/30 px-3 text-xs font-bold text-amber-100 hover:bg-amber-500/40 active:scale-95 cursor-pointer whitespace-nowrap"
+                      >
+                        Học Tất Cả
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBookshelfOpen(false)}
+                        aria-label="Đóng Kệ Sách"
+                        className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
+                    {list.map((entry) => {
+                      const rInfo = getRarityInfo(entry.rarity);
+                      const inSlot = entry.equippedSlotIndex !== null;
+                      return (
+                        <div
+                          key={`shelf_${entry.skillId}`}
+                          className="flex items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#171f2b]/90 p-2.5"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <div
+                              style={{ borderColor: rInfo.border, backgroundColor: rInfo.bg }}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border"
+                            >
+                              {entry.image ? (
+                                <img
+                                  src={entry.image}
+                                  alt={entry.name}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <SkillIcon icon={entry.icon} className="h-5 w-5 text-white" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline gap-x-1.5">
+                                <span className="truncate text-sm font-bold text-slate-100">
+                                  {entry.name}
+                                </span>
+                                <span
+                                  style={{ color: rInfo.color }}
+                                  className="font-mono text-[10px] whitespace-nowrap"
+                                >
+                                  {rInfo.label}
+                                  {entry.subSkillCount > 0 ? ` · ${entry.subSkillCount} chiêu phụ` : ''}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-slate-400">
+                                {entry.shortDesc}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 flex-col items-end gap-1">
+                            {!entry.learned ? (
+                              <button
+                                type="button"
+                                onClick={() => engineRef.current?.learnSkillFromBookshelf(entry.skillId)}
+                                className="min-h-[40px] rounded-lg border border-amber-300/80 bg-amber-500/25 px-3 text-xs font-bold text-amber-100 hover:bg-amber-500/40 active:scale-95 cursor-pointer whitespace-nowrap"
+                              >
+                                Học
+                              </button>
+                            ) : (
+                              <>
+                                <span className="flex items-center gap-1 font-mono text-[10px] font-semibold text-emerald-300 whitespace-nowrap">
+                                  <Check className="h-3 w-3" />
+                                  {inSlot ? `Ô ${entry.equippedSlotIndex! + 1}` : 'Đã học'}
+                                </span>
+                                {!inSlot && (
+                                  <button
+                                    type="button"
+                                    onClick={() => engineRef.current?.learnSkillFromBookshelf(entry.skillId)}
+                                    className="min-h-[34px] rounded-lg border border-sky-400/50 bg-sky-900/35 px-2.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-800/45 active:scale-95 cursor-pointer whitespace-nowrap"
+                                  >
+                                    Trang bị
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Quick Action Buttons near Goddess Statue / Angel Sword in Citadel */}
           {hud.zone === 'citadel' &&

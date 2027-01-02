@@ -147,12 +147,36 @@ export const SkillPreviewCanvas: React.FC<SkillPreviewCanvasProps> = ({
         ctx.restore();
       }
 
-      if (subSkill?.behaviorType === 'buff' && vfxProfile && p > 0.14) {
+      const hasDefenseOrBuffPreview = Boolean(
+        vfxProfile &&
+          (vfxProfile.appliesShield ||
+            vfxProfile.appliesReflect ||
+            vfxProfile.appliesBlock ||
+            vfxProfile.appliesCounterStance ||
+            vfxProfile.appliesHaste ||
+            vfxProfile.appliesUnstoppable)
+      );
+
+      if ((subSkill?.behaviorType === 'buff' || hasDefenseOrBuffPreview) && vfxProfile && p > 0.14) {
         drawPlayerBuffAura(
           ctx,
           hx,
           heroBaseY,
-          [{ color: vfxProfile.primaryColor, glow: vfxProfile.glowColor, life: 1, maxLife: 1 }],
+          [
+            {
+              color: vfxProfile.primaryColor,
+              glow: vfxProfile.glowColor,
+              life: 1,
+              maxLife: 1,
+              shieldHp: vfxProfile.appliesShield ? 100 : 0,
+              shieldMaxHp: 100,
+              reflectPct: vfxProfile.reflectPct,
+              blockPct: vfxProfile.blockPct,
+              counterReducePct: vfxProfile.counterReducePct,
+              unstoppable: vfxProfile.appliesUnstoppable,
+              spdPct: vfxProfile.hastePct,
+            },
+          ],
           elapsed
         );
       }

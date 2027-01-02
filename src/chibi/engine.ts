@@ -6,6 +6,7 @@ import {
   computeEffectiveStats,
   createAngelSwordItem,
   drawLayeredHero,
+  drawWeaponInHand,
   generateRandomEquip,
   STARTER_TEST_BAG,
 } from './gear.ts';
@@ -85,6 +86,24 @@ import {
   SMITHY_W,
 } from './smithyRenderer.ts';
 import {
+  drawBookshelf2D,
+  drawStrawDummy2D,
+  drawTrainingFloor2D,
+  TRAINING_BOOKSHELF_INTERACT_RADIUS,
+  TRAINING_BOOKSHELF_RADIUS,
+  TRAINING_BOOKSHELF_X,
+  TRAINING_BOOKSHELF_Y,
+  TRAINING_DUMMY_SPAWNS,
+  TRAINING_EXIT_GATE_X,
+  TRAINING_EXIT_GATE_Y,
+  TRAINING_GATE_CITADEL_X,
+  TRAINING_GATE_CITADEL_Y,
+  TRAINING_GATE_HALF_H,
+  TRAINING_H,
+  TRAINING_PROPS,
+  TRAINING_W,
+} from './trainingRenderer.ts';
+import {
   BONE_TIER_ORDER,
   canInscribeSkillInBook,
   createInitialForgeResources,
@@ -104,7 +123,9 @@ import {
 import {
   computeSkillCooldown,
   computeSkillDamage,
+  CORE_SKILL_IDS,
   generateRandomSkill,
+  getAllSkillTemplates,
   getSkillTemplate,
   RARITY_INFO,
 } from './skills.ts';
@@ -112,6 +133,7 @@ import {
   createEquipmentFromCatalog,
   evaluateSubSkillUnlock,
   fetchPublicMapJson,
+  getAllCatalogItems,
   getSkillIdForBook,
   isSkillBookId,
   loadItemsCatalog,
@@ -133,6 +155,7 @@ import {
   drawGroundFloorAura,
   drawGroundLootLightPillar,
   drawGroundWeaponOrGear,
+  drawSegmentedFireDragon2D,
   getGroundRarityPalette,
   preloadDragonBodySprite,
   preloadDragonHeadSprite,
@@ -151,8 +174,15 @@ import {
   drawFlightDashAura,
   drawKeywordAreaVfx,
   drawKeywordProjectileVfx,
+  drawMonsterStatusOverlays2D,
   drawPlayerBuffAura,
 } from './keywordVfxRenderer.ts';
+import {
+  drawModularShape2D,
+  isBarrierShapeKind,
+  isStructureShapeKind,
+} from './modularShapeRenderer.ts';
+import { VfxEffectPool } from './vfxPool.ts';
 import {
   CoopWorldClient,
   type CoopConnectionStatus,
@@ -196,7 +226,10 @@ import type {
   GroundDecal,
   HeroPose,
   HudSnapshot,
+  KeywordVfxProfile,
+  ModularStructureEntity,
   MonsterCorpse,
+  MonsterSpawnDef,
   MonsterState,
   MonsterTier,
   OnlinePlayerSummary,
@@ -296,21 +329,6 @@ const ANGEL_SKY_BEAM_INTERVAL = 10.0;
 const ANGEL_WINGS_MAX_COOLDOWN = 1.0;
 const SUB_BOSS_SPAWN_SEC = 180; // 3 minutes (Boss Vàng)
 const BOSS_SPAWN_SEC = 300; // 5 minutes (Boss Đỏ)
-
-interface MonsterSpawnDef {
-  id: number;
-  name: string;
-  tier: MonsterTier;
-  kind: 'raider' | 'captain';
-  x: number;
-  y: number;
-  maxHp: number;
-  speed: number;
-  damage: number;
-  radius: number;
-  scale: number;
-  tint: string;
-}
 
 const MONSTER_SPAWNS: MonsterSpawnDef[] = [
   // Center-West & Center-East normal skeletons (+50% damage: 10 -> 15)
@@ -556,6 +574,7 @@ export class ChibiGameEngine {
   private heroShear = 0;
   private heroPrevVx = 0;
   private swordSwingTimer = 0;
+  private swordSwingDuration = 0.28;
   private swordSwingAngle = 0;
   private swordSwingDir = 1;
   private swordSwingColor = '#f43f5e';
@@ -576,6 +595,7 @@ export class ChibiGameEngine {
   private gateOpen = 0;
   private farmGateOpen = 0;
   private smithyGateOpen = 0;
+  private trainingGateOpen = 0;
   private transitionPhase: 'none' | 'out' | 'in' = 'none';
   private transitionAlpha = 0;
   private pendingZone: GameZone | null = null;
@@ -728,6 +748,9 @@ export class ChibiGameEngine {
     trail: [],
   }));
   private areas: AreaEffect[] = [];
+  private modularStructures: ModularStructureEntity[] = [];
+  private playerHiddenInShelter = false;
+  private modularStructIdSeq = 1;
   private decals: GroundDecal[] = [];
   private particles: Particle[] = [];
   private particlePool: Particle[] = Array.from({ length: MAX_PARTICLE_POOL }, () => ({
@@ -742,6 +765,7 @@ export class ChibiGameEngine {
     maxLife: 1,
   }));
   private texts: FloatingText[] = [];
+  private vfxPool = new VfxEffectPool();
 
   private slots: (EquippedSlot | null)[] = [null, null, null, null, null];
   private bookSlotCooldowns: [number, number] = [0, 0];
@@ -752,6 +776,7 @@ export class ChibiGameEngine {
   private subSkillBindings: Partial<Record<SubSkillHotkey, string>> = {};
   private subSkillAutoCombo: Record<string, boolean> = {};
   private unlockedSkillIds = new Set<string>();
+  private giangLongUsedSubIds = new Set<string>();
   private pendingAutoComboQueue: {
     subSkillId: string;
     timer: number;
@@ -763,6 +788,35 @@ export class ChibiGameEngine {
   private heroFlightZ = 0;
   private heroFlightColor = '#38bdf8';
   private heroFlightGlow = '#fef08a';
+  private heroDragonRideActive = false;
+  private heroDragonRideAngle = 0;
+  private heroDragonRideDmg = 0;
+  private heroDragonRideVfx: KeywordVfxProfile | null = null;
+  private heroDragonRideHitCd = new Map<number, number>();
+  private heroDragonRidePhase = 0;
+  private heroDragonRideMountTimer = 0;
+  private giantDragonSweeps: {
+    x: number;
+    y: number;
+    angle: number;
+    speed: number;
+    halfWidth: number;
+    maxDist: number;
+    traveled: number;
+    damage: number;
+    vfx: KeywordVfxProfile;
+    hitIds: Set<number>;
+    phase: number;
+  }[] = [];
+  private speedTrails: {
+    x: number;
+    y: number;
+    angle: number;
+    length: number;
+    halfWidth: number;
+    life: number;
+    maxLife: number;
+  }[] = [];
   private bag: OwnedSkill[] = [];
   private offerQueue: OwnedSkill[] = [];
   private equippedGear: Record<EquipSlotKey, EquipmentItem | null> = {
@@ -805,6 +859,8 @@ export class ChibiGameEngine {
   }[] = [];
   private blacksmithExitGuard = false;
   private forgeOpenSeq = 0;
+  private nearBookshelf = false;
+  private bookshelfOpenSeq = 0;
 
   private nextId = 1;
   private kills = 0;
@@ -974,6 +1030,22 @@ export class ChibiGameEngine {
       this.fogOfWar.revealAll();
       this.fogFadeAlpha = 0;
       this.monsters = [];
+    } else if (this.zone === 'training') {
+      this.fogOfWar.revealAll();
+      this.fogFadeAlpha = 0;
+      this.monsters = TRAINING_DUMMY_SPAWNS.map((def) => ({
+        ...this.spawnMonster(def),
+        isTrainingDummy: true,
+        isSparringDummy: def.isSparringDummy,
+        dummyAttackTimer: def.isSparringDummy ? 1.8 : 0,
+        dummyTotalDamage: 0,
+        dummyWindowDamage: 0,
+        dummyWindowStart: 0,
+        dummyLastHitAt: 0,
+        dummyDps: 0,
+        dummyIdleResetTimer: 0,
+        dummyHealTimer: 0,
+      }));
     } else if (this.zone === 'custom') {
       this.fogOfWar.revealAll();
       this.fogFadeAlpha = 0;
@@ -1144,19 +1216,43 @@ export class ChibiGameEngine {
     atkSpdPct: number;
     spdPct: number;
     lifestealPct: number;
+    manaStealPct: number;
   } {
     let atkPct = 0;
     let atkSpdPct = 0;
     let spdPct = 0;
     let lifestealPct = 0;
+    let manaStealPct = 0;
     for (let i = 0; i < this.activeBuffs.length; i++) {
       const b = this.activeBuffs[i];
       atkPct += b.atkPct;
       atkSpdPct += b.atkSpdPct;
       spdPct += b.spdPct;
       lifestealPct += b.lifestealPct;
+      manaStealPct += b.manaStealPct ?? 0;
     }
-    return { atkPct, atkSpdPct, spdPct, lifestealPct };
+    return { atkPct, atkSpdPct, spdPct, lifestealPct, manaStealPct };
+  }
+
+  private isPlayerUnstoppable(): boolean {
+    for (let i = 0; i < this.activeBuffs.length; i++) {
+      const b = this.activeBuffs[i];
+      if (b.unstoppable || b.buffKind === 'unstoppable') return true;
+    }
+    return false;
+  }
+
+  private getActiveShieldTotals(): { shieldHp: number; shieldMaxHp: number } {
+    let shieldHp = 0;
+    let shieldMaxHp = 0;
+    for (let i = 0; i < this.activeBuffs.length; i++) {
+      const b = this.activeBuffs[i];
+      if ((b.shieldHp ?? 0) > 0) {
+        shieldHp += b.shieldHp ?? 0;
+        shieldMaxHp += b.shieldMaxHp ?? b.shieldHp ?? 0;
+      }
+    }
+    return { shieldHp: Math.round(shieldHp), shieldMaxHp: Math.round(shieldMaxHp) };
   }
 
   private getEffectiveStats(): PlayerStatsBreakdown {
@@ -1277,14 +1373,20 @@ export class ChibiGameEngine {
     this.slashes = [];
     this.clearProjectilesPooled();
     this.areas = [];
+    this.modularStructures = [];
+    this.playerHiddenInShelter = false;
     this.decals = [];
     this.clearParticlesPooled();
+    this.vfxPool.clear();
     this.texts = [];
     this.activeBuffs = [];
     this.pendingAutoComboQueue = [];
     this.heroFlightTimer = 0;
     this.heroFlightDuration = 0;
     this.heroFlightZ = 0;
+    this.resetDragonRideState();
+    this.giantDragonSweeps = [];
+    this.speedTrails = [];
     this.kills = 0;
     this.playerDead = false;
     this.hitstopTimer = 0;
@@ -1301,6 +1403,7 @@ export class ChibiGameEngine {
     this.heroJumpVz = 0;
     this.heroCastTimer = 0;
     this.swordSwingTimer = 0;
+    this.swordSwingDuration = 0.28;
     this.matchElapsed = 0;
     this.subBossSpawned = false;
     this.bossSpawned = false;
@@ -1351,6 +1454,7 @@ export class ChibiGameEngine {
       this.subSkillBindings = {};
       this.subSkillAutoCombo = {};
       this.unlockedSkillIds.clear();
+      this.giangLongUsedSubIds.clear();
       this.restoreCustomManualState();
       this.npcChatCooldown = 12 + Math.random() * 8;
       this.equipBag = [];
@@ -1370,10 +1474,12 @@ export class ChibiGameEngine {
     this.paused = false;
     this.zone = 'citadel';
     this.nearBlacksmith = false;
+    this.nearBookshelf = false;
     this.blacksmithExitGuard = false;
     this.gateOpen = 0;
     this.farmGateOpen = 0;
     this.smithyGateOpen = 0;
+    this.trainingGateOpen = 0;
     this.transitionPhase = 'none';
     this.transitionAlpha = 0;
     this.pendingZone = null;
@@ -1485,6 +1591,7 @@ export class ChibiGameEngine {
       skillCastCounts: { ...this.skillCastCounts },
       subSkillBindings: { ...this.subSkillBindings },
       subSkillAutoCombo: { ...this.subSkillAutoCombo },
+      giangLongUsedSubIds: Array.from(this.giangLongUsedSubIds).slice(0, 8),
       conqueredMaps: { ...this.conqueredMaps },
       graveyardQuest: {
         killedIds: [...this.graveyardQuest.killedIds],
@@ -1592,12 +1699,16 @@ export class ChibiGameEngine {
     this.skillCastCounts = save.skillCastCounts ? { ...save.skillCastCounts } : {};
     this.subSkillBindings = save.subSkillBindings ? { ...save.subSkillBindings } : {};
     this.subSkillAutoCombo = save.subSkillAutoCombo ? { ...save.subSkillAutoCombo } : {};
+    this.giangLongUsedSubIds = new Set(
+      Array.isArray(save.giangLongUsedSubIds) ? save.giangLongUsedSubIds.slice(0, 8) : []
+    );
     this.subSkillCooldowns = {};
     this.subSkillMaxCooldowns = {};
     this.pendingAutoComboQueue = [];
     this.activeBuffs = [];
     this.heroFlightTimer = 0;
     this.heroFlightZ = 0;
+    this.resetDragonRideState();
 
     this.kills = save.progress.kills;
     this.dropsCollected = save.progress.dropsCollected;
@@ -1609,7 +1720,9 @@ export class ChibiGameEngine {
           ? 'farm'
           : save.progress.zone === 'smithy'
             ? 'smithy'
-            : 'citadel';
+            : save.progress.zone === 'training'
+              ? 'training'
+              : 'citadel';
     this.playerDead = false;
 
     if (this.zone === 'citadel') {
@@ -1621,6 +1734,9 @@ export class ChibiGameEngine {
     } else if (this.zone === 'smithy') {
       this.player.x = SMITHY_EXIT_GATE_X;
       this.player.y = SMITHY_EXIT_GATE_Y - 76;
+    } else if (this.zone === 'training') {
+      this.player.x = TRAINING_EXIT_GATE_X - 115;
+      this.player.y = TRAINING_EXIT_GATE_Y;
     } else {
       this.player.x = WORLD_W / 2;
       this.player.y = WORLD_H - 260;
@@ -1738,9 +1854,11 @@ export class ChibiGameEngine {
         ? FARM_W
         : this.zone === 'smithy'
           ? SMITHY_W
-          : this.zone === 'custom'
-            ? this.customWorldW
-            : GRAVEYARD_W;
+          : this.zone === 'training'
+            ? TRAINING_W
+            : this.zone === 'custom'
+              ? this.customWorldW
+              : GRAVEYARD_W;
   }
 
   private getWorldH(): number {
@@ -1750,9 +1868,11 @@ export class ChibiGameEngine {
         ? FARM_H
         : this.zone === 'smithy'
           ? SMITHY_H
-          : this.zone === 'custom'
-            ? this.customWorldH
-            : GRAVEYARD_H;
+          : this.zone === 'training'
+            ? TRAINING_H
+            : this.zone === 'custom'
+              ? this.customWorldH
+              : GRAVEYARD_H;
   }
 
   private getActiveCellSize(): number {
@@ -1780,9 +1900,11 @@ export class ChibiGameEngine {
           ? FARM_PROPS
           : this.zone === 'smithy'
             ? SMITHY_PROPS
-            : this.zone === 'custom'
-              ? []
-              : this.getCurrentGraveProps();
+            : this.zone === 'training'
+              ? TRAINING_PROPS
+              : this.zone === 'custom'
+                ? []
+                : this.getCurrentGraveProps();
     const custom = this.getCustomPropsForZone(this.zone);
     return custom.length > 0 ? [...base, ...custom] : base;
   }
@@ -1798,7 +1920,7 @@ export class ChibiGameEngine {
   }
 
   private isZoneSafeForCombat(): boolean {
-    if (this.zone === 'custom') return false;
+    if (this.zone === 'custom' || this.zone === 'training') return false;
     if (this.zone === 'graveyard') return false;
     return !this.hasCustomMonstersInZone(this.zone);
   }
@@ -2036,9 +2158,26 @@ export class ChibiGameEngine {
           return true;
         }
       }
+      if (!hitNpc && this.zone === 'training') {
+        const dx = TRAINING_BOOKSHELF_X - this.player.x;
+        const dy = TRAINING_BOOKSHELF_Y - this.player.y;
+        const dist = Math.hypot(dx, dy);
+        const angDiff = Math.abs(this.normalizeAngle(Math.atan2(dy, dx) - this.fpYaw));
+        if (dist < 260 && angDiff < 0.44) {
+          this.openBookshelfManually();
+          return true;
+        }
+      }
     } else {
       const wx = this.camX + (screenX - this.viewW / 2) / this.zoom;
       const wy = this.camY + (screenY - this.viewH / 2) / this.zoom;
+      if (
+        this.zone === 'training' &&
+        Math.hypot(wx - TRAINING_BOOKSHELF_X, wy - (TRAINING_BOOKSHELF_Y - 34)) < 62
+      ) {
+        this.openBookshelfManually();
+        return true;
+      }
       let bestDist = 56;
       for (const npc of candidates) {
         const d = Math.hypot(wx - npc.x, wy - (npc.y - 26));
@@ -2249,7 +2388,7 @@ export class ChibiGameEngine {
   }
 
   private buildRemoteMinions(): RemoteMinionState[] {
-    return this.minions.slice(0, 20).map((mn) => ({
+    return this.minions.filter((mn) => !mn.isDead && !mn.recalled).slice(0, 20).map((mn) => ({
       id: mn.id,
       tier: mn.tier,
       kind: mn.kind,
@@ -2563,8 +2702,8 @@ export class ChibiGameEngine {
         speed: ms.speed,
         damage: ms.damage,
         attackRange: ms.attackRange,
-        life: 10,
-        maxLife: 10,
+        life: 15,
+        maxLife: 15,
         fallProg: 0,
         killedByPlayer: true,
         summonTried: false,
@@ -2644,6 +2783,8 @@ export class ChibiGameEngine {
         this.resetFirstPersonCamera(Math.PI / 2);
       } else if (this.zone === 'smithy') {
         this.resetFirstPersonCamera(-Math.PI / 2);
+      } else if (this.zone === 'training') {
+        this.resetFirstPersonCamera(Math.PI);
       } else {
         const nearest = this.findNearestMonster(1200);
         if (nearest) {
@@ -2932,6 +3073,9 @@ export class ChibiGameEngine {
     castCount: number,
     sub: SubSkillDef
   ): { unlocked: boolean; progressText: string } {
+    if (skillId === 'giang_long_thap_bat_chuong') {
+      return { unlocked: true, progressText: 'Đã mở khóa' };
+    }
     if (this.unlockedSkillIds.has(skillId)) {
       return { unlocked: true, progressText: 'Đã mở khóa (Xem thử)' };
     }
@@ -2963,6 +3107,7 @@ export class ChibiGameEngine {
       subSkillBindings: { ...this.subSkillBindings },
       subSkillAutoCombo: { ...this.subSkillAutoCombo },
       skillProgress,
+      giangLongUsedSubIds: Array.from(this.giangLongUsedSubIds).slice(0, 8),
     };
   }
 
@@ -2973,11 +3118,20 @@ export class ChibiGameEngine {
   public restoreCustomManualState() {
     const store = readCustomManualStore();
     for (const manual of store.items) {
+      if (
+        manual.id === 'mat_tich_giang_long_thap_bat_chuong' &&
+        manual.sub_skills.length < 8
+      ) {
+        continue;
+      }
       registerOrUpdateCatalogManual(manual);
     }
     const ps = store.playerState;
     for (const sid of ps.unlockedSkillIds) {
       this.unlockedSkillIds.add(sid);
+    }
+    if (Array.isArray(ps.giangLongUsedSubIds) && ps.giangLongUsedSubIds.length > 0) {
+      this.giangLongUsedSubIds = new Set(ps.giangLongUsedSubIds.slice(0, 8));
     }
     (['Z', 'X', 'V'] as SubSkillHotkey[]).forEach((hk) => {
       if (ps.subSkillBindings[hk]) {
@@ -3208,12 +3362,544 @@ export class ChibiGameEngine {
     return ok;
   }
 
+  private turnOffToggleAura(toggleKey: string, label: string): boolean {
+    const idx = this.areas.findIndex((a) => a.persistent && a.toggleKey === toggleKey);
+    if (idx === -1) return false;
+    const area = this.areas[idx];
+    this.areas.splice(idx, 1);
+    this.vfxPool.emitRing(
+      this.player.x,
+      this.player.y - 12,
+      Math.max(70, area.radius * 0.65),
+      area.color || '#38bdf8',
+      '#f8fafc',
+      0.34,
+      2.5,
+      false
+    );
+    this.spawnFloatingText(this.player.x, this.player.y - 78, `Tắt: ${label}`, '#94a3b8', 13);
+    return true;
+  }
+
+  private spawnParsedKeywordArea(
+    vfx: KeywordVfxProfile,
+    x: number,
+    y: number,
+    radius: number,
+    damage: number,
+    life: number,
+    opts?: {
+      delay?: number;
+      triggered?: boolean;
+      tickTimer?: number;
+      pullStrength?: number;
+      appliesDragonRain?: boolean;
+      followPlayer?: boolean;
+      persistent?: boolean;
+      toggleKey?: string;
+      isMagnet?: boolean;
+      isFanBurst?: boolean;
+      angle?: number;
+      length?: number;
+      width?: number;
+    }
+  ): AreaEffect {
+    const area: AreaEffect = {
+      id: this.nextId++,
+      kind: 'keyword_vfx',
+      vfxProfile: vfx,
+      x,
+      y,
+      angle: opts?.angle,
+      length: opts?.length,
+      width: opts?.width,
+      radius,
+      damage,
+      life,
+      maxLife: life,
+      delay: opts?.delay ?? 0,
+      maxDelay: opts?.delay ?? 0,
+      triggered: opts?.triggered ?? true,
+      color: vfx.primaryColor || '#38bdf8',
+      tickTimer: opts?.tickTimer ?? 0.08,
+      seed: Math.random() * 100,
+      appliesPull: vfx.appliesPull,
+      pullStrength: opts?.pullStrength ?? vfx.pullStrength,
+      appliesPullItems: vfx.appliesPullItems,
+      pullToFront: vfx.pullToFront,
+      bindAfterPull: vfx.bindAfterPull,
+      bindTriggered: false,
+      appliesDragonRain: opts?.appliesDragonRain ?? false,
+      rainSpawnTimer: opts?.appliesDragonRain ? 0.04 : undefined,
+      followPlayer: opts?.followPlayer ?? vfx.followPlayer,
+      persistent: opts?.persistent ?? false,
+      toggleKey: opts?.toggleKey,
+      isMagnet: opts?.isMagnet ?? vfx.isMagnet,
+      isFanBurst: opts?.isFanBurst ?? false,
+      appliesStun: vfx.appliesStun,
+      stunKind: vfx.stunKind,
+      stunDuration: vfx.stunDuration,
+      appliesSilence: vfx.appliesSilence,
+      silenceDuration: vfx.silenceDuration,
+      appliesBlind: vfx.appliesBlind,
+      blindMissPct: vfx.blindMissPct,
+      blindDuration: vfx.blindDuration,
+      appliesArmorBreak: vfx.appliesArmorBreak,
+      armorBreakPct: vfx.armorBreakPct,
+      armorBreakDuration: vfx.armorBreakDuration,
+      appliesExecute: vfx.appliesExecute,
+      dotKind: vfx.dotKind,
+      dotKinds: vfx.dotKinds,
+      dotDuration: vfx.dotDuration,
+    };
+    this.areas.push(area);
+    return area;
+  }
+
+  private spawnParsedSummons(
+    vfx: KeywordVfxProfile,
+    label: string,
+    aim: number,
+    dmg: number,
+    stats: PlayerStatsBreakdown
+  ): void {
+    if (!vfx.hasSummon) return;
+    const p = this.player;
+    const dur = Math.max(5, Math.min(25, vfx.durationSec ?? 8.5));
+    const spawnCount = vfx.summonKind === 'clone' ? Math.min(2, vfx.projectileCount ?? 1) : 1;
+    for (let si = 0; si < spawnCount; si++) {
+      const offsetAng = aim + (si === 0 ? 0.55 : -0.55);
+      const sx = this.clampWorldX(p.x + Math.cos(offsetAng) * 58);
+      const sy = this.clampWorldY(p.y + Math.sin(offsetAng) * 58);
+      if (vfx.summonKind === 'clone') {
+        const clone: PlayerClone = {
+          id: this.nextId++,
+          x: sx,
+          y: sy,
+          vx: 0,
+          vy: 0,
+          facing: Math.cos(aim) >= 0 ? 1 : -1,
+          hp: Math.max(80, Math.round(stats.maxHp * 0.4)),
+          maxHp: Math.max(80, Math.round(stats.maxHp * 0.4)),
+          radius: p.radius,
+          life: dur,
+          maxLife: dur,
+          walkPhase: 0,
+          hitFlash: 0,
+          tilt: 0,
+          squashX: 0.9,
+          squashY: 1.15,
+          isTemporary: true,
+          customTint: vfx.primaryColor,
+        };
+        this.resolveCircleObstacles(clone);
+        this.clones.push(clone);
+        this.spawnRingParticle(sx, sy, vfx.primaryColor, 54);
+      } else {
+        const spiritHp = Math.max(160, Math.round(stats.maxHp * 0.55));
+        const spiritDmg = Math.max(24, Math.round(dmg * 0.45));
+        const spirit: SummonedMinion = {
+          id: this.nextId++,
+          tier: 'elite',
+          kind: 'captain',
+          name: label,
+          x: sx,
+          y: sy,
+          vx: 0,
+          vy: 0,
+          facing: Math.cos(aim) >= 0 ? 1 : -1,
+          hp: spiritHp,
+          maxHp: spiritHp,
+          radius: 17,
+          speed: Math.max(210, stats.spd * 0.85),
+          damage: spiritDmg,
+          attackRange: 88,
+          attackCooldown: 0.2,
+          attackAnimTimer: 0,
+          attackAngle: aim,
+          hitFlash: 0,
+          walkPhase: 0,
+          life: dur,
+          maxLife: dur,
+          scale: 0.96,
+          tint: vfx.primaryColor,
+          soulCost: 0,
+          skills: [],
+          isTemporary: true,
+        };
+        this.resolveCircleObstacles(spirit);
+        this.minions.push(spirit);
+        this.spawnRingParticle(sx, sy, vfx.primaryColor, 62);
+      }
+    }
+  }
+
+  private spawnParsedProjectiles(
+    vfx: KeywordVfxProfile,
+    aim: number,
+    dmg: number,
+    range: number,
+    skillLevel: number
+  ): void {
+    const p = this.player;
+    const count = Math.max(1, Math.min(8, vfx.projectileCount ?? 1));
+    const palette =
+      vfx.colors && vfx.colors.length > 0
+        ? vfx.colors
+        : [vfx.primaryColor, vfx.secondaryColor];
+    const isDragon = vfx.tags.includes('dragon');
+    const speed = isDragon ? 460 : 550;
+    const projR = (isDragon ? (count > 1 ? 28 : 42) : count > 1 ? 24 : 34) + skillLevel * 2;
+    const maxLife = Math.max(0.85, (range || 360) / speed);
+    const isPierce = Boolean(vfx.appliesPierce);
+    for (let i = 0; i < count; i++) {
+      const offsetAng = count > 1 ? (i - (count - 1) / 2) * 0.28 : 0;
+      const launchAng = aim + offsetAng;
+      const col = palette[i % palette.length];
+      const secCol = palette[(i + 1) % palette.length];
+      this.spawnProjectilePooled({
+        id: this.nextId++,
+        x: p.x + Math.cos(launchAng) * 26,
+        y: p.y + Math.sin(launchAng) * 26 - 12,
+        vx: Math.cos(launchAng) * speed,
+        vy: Math.sin(launchAng) * speed,
+        angle: launchAng,
+        radius: projR,
+        damage: Math.max(20, dmg),
+        color: col,
+        glow: secCol,
+        life: maxLife,
+        maxLife,
+        pierce: isPierce || count === 1,
+        homing: !isPierce && isDragon,
+        appliesExecute: vfx.appliesExecute,
+        kind: 'keyword_vfx',
+        vfxProfile: {
+          ...vfx,
+          primaryColor: col,
+          secondaryColor: secCol,
+          glowColor: vfx.glowColor,
+        },
+        explodeRadius: !isPierce && count > 1 ? 82 : undefined,
+        explodeDamage: !isPierce && count > 1 ? Math.round(dmg * 0.65) : undefined,
+        weaveAmp: isDragon && !isPierce ? 30 : 0,
+        weaveFreq: isDragon && !isPierce ? 10 : 0,
+        weavePhase: i * 1.6,
+      });
+    }
+    this.spawnRingParticle(p.x + Math.cos(aim) * 28, p.y + Math.sin(aim) * 28, vfx.primaryColor, 54);
+    this.shakeMag = Math.max(this.shakeMag, 4.0);
+  }
+
+  private tryExecuteModularSkill(
+    vfx: KeywordVfxProfile,
+    cx: number,
+    cy: number,
+    dmg: number,
+    skillLevel: number,
+    maxHp: number,
+    _aim: number
+  ): boolean {
+    const shape = vfx.shape ?? 'orb';
+    const element = vfx.element ?? 'arcane';
+    const isStruct = Boolean(vfx.isShelter) || isStructureShapeKind(shape);
+    const isBarrier = Boolean(vfx.isBarrier || vfx.isCage || vfx.isTrap) || isBarrierShapeKind(shape);
+
+    // 1. Destructible Structures / Shelters / Barriers / Cages / Traps
+    if (isStruct || isBarrier) {
+      const hpPct = vfx.structureHpPct ?? (shape === 'tent' ? 85 : isBarrier ? 100 : 120);
+      const structMaxHp = Math.max(80, Math.round(maxHp * (hpPct / 100)));
+      const life = Math.max(5, Math.min(25, vfx.durationSec ?? 10));
+      const radius = vfx.isCage ? 68 : vfx.isTrap ? 46 : shape === 'wall' || shape === 'fence' ? 54 : 56;
+      const sx = this.clampWorldX(cx);
+      const sy = this.clampWorldY(cy);
+
+      // Keep at most 4 active structures/barriers for clean mobile FPS
+      if (this.modularStructures.length >= 4) {
+        this.modularStructures.shift();
+      }
+      this.modularStructures.push({
+        id: this.modularStructIdSeq++,
+        shape,
+        element,
+        x: sx,
+        y: sy,
+        angle: 0,
+        width: radius * 1.8,
+        radius,
+        hp: structMaxHp,
+        maxHp: structMaxHp,
+        life,
+        maxLife: life,
+        color: vfx.primaryColor,
+        secondaryColor: vfx.secondaryColor,
+        glowColor: vfx.glowColor,
+        isShelter: Boolean(vfx.isShelter),
+        isBarrier: isBarrier && !vfx.isTrap,
+        isCage: Boolean(vfx.isCage),
+        isTrap: Boolean(vfx.isTrap),
+        regenHpPctPerSec: vfx.regenHpPctPerSec ?? (vfx.isShelter ? 6 : 0),
+        regenMpPctPerSec: vfx.regenMpPctPerSec ?? (vfx.isShelter ? 8 : 0),
+        damage: Math.max(12, Math.round(dmg * 0.45)),
+        tickTimer: 0.35,
+        hitFlash: 0,
+        seed: Math.random() * 100,
+      });
+      this.vfxPool.emitRing(sx, sy, radius + 24, vfx.primaryColor, vfx.glowColor, 0.45, 3.2, true);
+      if (vfx.isShelter) {
+        this.spawnFloatingText(sx, sy - 76, `Trú ẩn (${structMaxHp} HP)`, '#6ee7b7', 14);
+      } else if (vfx.isCage) {
+        this.spawnFloatingText(sx, sy - 70, `Lồng giam (${structMaxHp} HP)`, vfx.glowColor, 14);
+      } else if (vfx.isTrap) {
+        this.spawnFloatingText(sx, sy - 46, 'Đã đặt bẫy!', vfx.glowColor, 13);
+      } else {
+        this.spawnFloatingText(sx, sy - 58, `Chặn quái (${structMaxHp} HP)`, vfx.glowColor, 14);
+      }
+      this.shakeMag = Math.max(this.shakeMag, 2.5);
+      return true;
+    }
+
+    // 2. Pooled Sky-Fall (6–8 drops for smooth mobile FPS)
+    if (vfx.trajectory === 'sky_fall') {
+      const count = Math.max(6, Math.min(8, vfx.projectileCount ?? 7));
+      const spread = 128 + skillLevel * 6;
+      const dropRadius = 68 + skillLevel * 3;
+      const perDropDmg = Math.max(18, Math.round(dmg * 0.58));
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+        const dist = i === 0 ? 0 : 28 + Math.random() * (spread * 0.72);
+        const tx = this.clampWorldX(cx + Math.cos(ang) * dist);
+        const ty = this.clampWorldY(cy + Math.sin(ang) * dist * 0.8);
+        this.vfxPool.emitSkyFall(
+          tx,
+          ty,
+          shape,
+          element,
+          vfx.primaryColor,
+          vfx.secondaryColor,
+          vfx.glowColor,
+          dropRadius,
+          perDropDmg,
+          i * 0.095,
+          shape === 'rock' ? 1.1 : 1.0,
+          vfx.primaryColor
+        );
+      }
+      this.shakeMag = Math.max(this.shakeMag, 3.2);
+      return true;
+    }
+
+    // 3. Pooled Orbiting Objects around player (3–5 objects for smooth mobile FPS)
+    if (vfx.trajectory === 'orbit') {
+      const count = Math.max(3, Math.min(5, vfx.projectileCount ?? 4));
+      const orbitLife = Math.max(3.5, Math.min(18, vfx.durationSec ?? 6));
+      const orbitR = 96;
+      const perHitDmg = Math.max(16, Math.round(dmg * 0.52));
+      for (let i = 0; i < count; i++) {
+        this.vfxPool.emitOrbitObject(
+          this.player.x,
+          this.player.y - 22,
+          (i / count) * Math.PI * 2,
+          orbitR,
+          orbitLife,
+          shape,
+          element,
+          vfx.primaryColor,
+          vfx.secondaryColor,
+          vfx.glowColor,
+          perHitDmg,
+          1.0
+        );
+      }
+      this.vfxPool.emitRing(this.player.x, this.player.y - 12, orbitR + 20, vfx.primaryColor, vfx.glowColor, 0.42, 3, false);
+      return true;
+    }
+
+    // 4. Pooled Ground Eruption (thorns, rocks, weapons rising beneath monsters)
+    if (vfx.trajectory === 'erupt') {
+      const eruptR = 72 + skillLevel * 4;
+      const targets = this.monsters
+        .filter((m) => m.alive && Math.hypot(m.x - cx, m.y - cy) <= 185 + m.radius)
+        .slice(0, 5);
+      const spots =
+        targets.length > 0
+          ? targets.map((m) => ({ x: m.x, y: m.y }))
+          : [
+              { x: cx, y: cy },
+              { x: this.clampWorldX(cx - 52), y: this.clampWorldY(cy + 14) },
+              { x: this.clampWorldX(cx + 52), y: this.clampWorldY(cy + 14) },
+            ];
+      for (const sp of spots) {
+        this.vfxPool.emitEruptObject(
+          sp.x,
+          sp.y,
+          shape === 'orb' ? 'thorn' : shape,
+          element,
+          vfx.primaryColor,
+          vfx.secondaryColor,
+          vfx.glowColor,
+          eruptR,
+          1.15,
+          1.05
+        );
+        for (const m of this.monsters) {
+          if (!m.alive) continue;
+          if (Math.hypot(m.x - sp.x, m.y - sp.y) <= eruptR + m.radius) {
+            this.damageMonster(m, Math.max(24, dmg), true, Math.atan2(m.y - sp.y, m.x - sp.x), 85, true, 'player');
+            this.applySkillKeywordEffectsToMonster(m, vfx, sp.x, sp.y, dmg);
+          }
+        }
+      }
+      this.shakeMag = Math.max(this.shakeMag, 3.8);
+      return true;
+    }
+
+    return false;
+  }
+
+  private executeParsedFanBurst(
+    vfx: KeywordVfxProfile,
+    aim: number,
+    dmg: number,
+    skillLevel: number
+  ): void {
+    const p = this.player;
+    const fanLen = 350 + skillLevel * 8;
+    const halfSpread = (58 * Math.PI) / 180;
+    this.spawnParsedKeywordArea(vfx, p.x, p.y, fanLen * 0.65, dmg, 0.72, {
+      angle: aim,
+      length: fanLen,
+      width: fanLen * 1.15,
+      isFanBurst: true,
+      tickTimer: 0,
+    });
+    const isDragonSkill = vfx.shape === 'dragon' || vfx.tags.includes('dragon');
+    for (let fi = -1; fi <= 1; fi++) {
+      const fAng = aim + fi * 0.36;
+      if (isDragonSkill) {
+        this.vfxPool.emitSweepDragon(
+          p.x + Math.cos(fAng) * 24,
+          p.y - 16 + Math.sin(fAng) * 18,
+          fAng,
+          520,
+          0.92,
+          0.45,
+          vfx.primaryColor || '#f59e0b',
+          vfx.glowColor || '#fef08a',
+          fi * 1.2
+        );
+      } else {
+        this.vfxPool.emitRing(
+          p.x + Math.cos(fAng) * (95 + Math.abs(fi) * 18),
+          p.y + Math.sin(fAng) * (95 + Math.abs(fi) * 18),
+          64,
+          vfx.primaryColor,
+          vfx.glowColor,
+          0.38,
+          3.2,
+          true
+        );
+      }
+    }
+    for (const m of this.monsters) {
+      if (!m.alive) continue;
+      const dx = m.x - p.x;
+      const dy = m.y - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= fanLen + m.radius) {
+        const angDiff = Math.abs(this.normalizeAngle(Math.atan2(dy, dx) - aim));
+        if (angDiff <= halfSpread) {
+          this.damageMonster(m, dmg, true, Math.atan2(dy, dx), 175, true, 'player');
+          this.applySkillKeywordEffectsToMonster(m, vfx, p.x, p.y, dmg);
+        }
+      }
+    }
+    this.shakeMag = Math.max(this.shakeMag, 4.5);
+  }
+
+  private executeParsedProtectVortex(
+    vfx: KeywordVfxProfile,
+    aim: number,
+    dmg: number,
+    skillLevel: number
+  ): void {
+    const p = this.player;
+    const protectR = 165 + skillLevel * 5;
+    const protectDur = Math.max(2.5, Math.min(30, vfx.durationSec ?? 4.0));
+    this.spawnParsedKeywordArea(vfx, p.x, p.y, protectR, dmg, protectDur, {
+      followPlayer: true,
+      tickTimer: 0.4,
+    });
+    this.vfxPool.emitRing(
+      p.x,
+      p.y - 16,
+      protectR,
+      vfx.primaryColor || '#facc15',
+      vfx.glowColor || '#fef08a',
+      0.55,
+      6,
+      true
+    );
+    this.vfxPool.emitRing(p.x, p.y - 16, protectR * 0.68, '#38bdf8', '#ffffff', 0.4, 3.5, false);
+    for (const m of this.monsters) {
+      if (!m.alive) continue;
+      const d = Math.hypot(m.x - p.x, m.y - p.y);
+      if (d <= protectR + m.radius) {
+        const ang = d > 0.01 ? Math.atan2(m.y - p.y, m.x - p.x) : aim;
+        this.damageMonster(m, dmg, true, ang, 235, true, 'player');
+        this.applySkillKeywordEffectsToMonster(m, vfx, p.x, p.y, dmg);
+        this.spawnFloatingText(m.x, m.y - 68 * m.scale, 'Hất tung!', '#fde047', 13);
+      }
+    }
+    this.shakeMag = Math.max(this.shakeMag, 4.5);
+  }
+
+  private activateToggleAura(
+    toggleKey: string,
+    label: string,
+    vfx: KeywordVfxProfile,
+    range: number,
+    skillLevel: number,
+    dmg: number
+  ): void {
+    const p = this.player;
+    const baseR = vfx.isMagnet
+      ? Math.max(190, Math.min(380, Math.round((range || 320) * 0.78) + skillLevel * 8))
+      : Math.max(145, Math.min(320, Math.round((range || 280) * 0.56) + skillLevel * 6));
+    const tickDmg = dmg > 0 ? Math.max(10, Math.round(dmg * 0.35)) : 0;
+    this.spawnParsedKeywordArea(vfx, p.x, p.y, baseR, tickDmg, 1.0, {
+      followPlayer: true,
+      persistent: true,
+      toggleKey,
+      isMagnet: Boolean(vfx.isMagnet),
+      pullStrength: vfx.isMagnet ? Math.max(290, vfx.pullStrength ?? 310) : vfx.pullStrength,
+      tickTimer: 0.45,
+    });
+    this.vfxPool.emitRing(
+      p.x,
+      p.y - 12,
+      baseR,
+      vfx.primaryColor || '#38bdf8',
+      vfx.glowColor || '#e0f2fe',
+      0.52,
+      4.5,
+      true
+    );
+    this.spawnFloatingText(p.x, p.y - 84, `Bật: ${label}`, vfx.glowColor || '#7dd3fc', 14);
+  }
+
   private executeSubSkill(
     ctx: { skill: OwnedSkill; tpl: SkillTemplate; subSkill: SubSkillDef },
     targetWorld?: { x: number; y: number }
   ): boolean {
     const p = this.player;
     const sub = ctx.subSkill;
+    const vfx = parseVfxFromVietnameseDesc(sub.vfxDescription, sub.name);
+    if (vfx.isToggleAura && this.turnOffToggleAura(sub.id, sub.name)) {
+      this.subSkillMaxCooldowns[sub.id] = 0.35;
+      this.subSkillCooldowns[sub.id] = 0.35;
+      return true;
+    }
     if (p.mp < sub.mpCost) {
       this.spawnFloatingText(p.x, p.y - 76, `Thiếu MP (${sub.mpCost})`, '#38bdf8', 13);
       return false;
@@ -3221,24 +3907,55 @@ export class ChibiGameEngine {
     chibiAudio.unlock();
     const stats = this.getEffectiveStats();
     p.mp = Math.max(0, p.mp - sub.mpCost);
-    const maxCd = Math.max(1.0, sub.cooldown);
+    const maxCd = vfx.isToggleAura ? 0.5 : Math.max(1.0, sub.cooldown);
     this.subSkillMaxCooldowns[sub.id] = maxCd;
     this.subSkillCooldowns[sub.id] = maxCd;
 
-    const vfx = parseVfxFromVietnameseDesc(sub.vfxDescription, sub.name);
     const aim = targetWorld
       ? Math.atan2(targetWorld.y - p.y, targetWorld.x - p.x)
       : this.resolveCombatAimAngle(420);
     p.aimAngle = aim;
     p.facing = Math.cos(aim) >= 0 ? 1 : -1;
+    p.squashX = 1.2;
+    p.squashY = 0.84;
     this.heroCastTimer = 0.34;
     this.heroCastColor = vfx.primaryColor;
+    this.swordSwingDuration = 0.28;
+    this.swordSwingTimer = 0.28;
+    this.swordSwingAngle = aim;
+    this.swordSwingDir = 1;
+    this.swordSwingColor = '#fde047';
+    this.slashes.push({
+      x: p.x + Math.cos(aim) * 26,
+      y: p.y - 16 + Math.sin(aim) * 16,
+      angle: aim,
+      radius: 118,
+      spread: 2.38,
+      life: 0.24,
+      maxLife: 0.24,
+      color: '#fde047',
+      secondary: vfx.primaryColor || '#38bdf8',
+      flip: false,
+      heavy: true,
+    });
     chibiAudio.castSkill(ctx.skill.skillId);
     this.spawnFloatingText(p.x, p.y - 86, sub.name, vfx.glowColor, 14);
 
     const baseSkillDmg = computeSkillDamage(ctx.skill, stats.int);
     const baseRef = baseSkillDmg > 0 ? baseSkillDmg : Math.round((stats.atk + stats.int) * 1.4);
     const subDmg = Math.max(18, Math.round(baseRef * Math.max(0.25, sub.damageMultiplier)));
+
+    if (!vfx.appliesDragonRide) {
+      this.applySkillDashIfNeeded(vfx, aim);
+    }
+    this.applySkillSelfBuffsIfNeeded(
+      sub.id,
+      ctx.skill.skillId,
+      vfx,
+      stats.maxHp,
+      subDmg,
+      sub.behaviorType === 'buff'
+    );
 
     switch (sub.behaviorType) {
       case 'homing_projectiles': {
@@ -3249,6 +3966,7 @@ export class ChibiGameEngine {
             : [vfx.primaryColor, vfx.secondaryColor];
         const speed = vfx.tags.includes('dragon') ? 450 : 540;
         const projR = vfx.tags.includes('dragon') ? 28 : 22;
+        const isPierce = Boolean(vfx.appliesPierce);
         for (let i = 0; i < count; i++) {
           const offsetAng = (i - (count - 1) / 2) * 0.34;
           const launchAng = aim + offsetAng;
@@ -3267,8 +3985,9 @@ export class ChibiGameEngine {
             glow: secCol,
             life: 2.2,
             maxLife: 2.2,
-            pierce: false,
-            homing: true,
+            pierce: isPierce,
+            homing: !isPierce,
+            appliesExecute: vfx.appliesExecute,
             kind: 'keyword_vfx',
             vfxProfile: {
               ...vfx,
@@ -3276,10 +3995,10 @@ export class ChibiGameEngine {
               secondaryColor: secCol,
               glowColor: vfx.glowColor,
             },
-            explodeRadius: 88,
-            explodeDamage: Math.round(subDmg * 0.7),
-            weaveAmp: 34,
-            weaveFreq: 10.5,
+            explodeRadius: isPierce ? undefined : 88,
+            explodeDamage: isPierce ? undefined : Math.round(subDmg * 0.7),
+            weaveAmp: isPierce ? 0 : 34,
+            weaveFreq: isPierce ? 0 : 10.5,
             weavePhase: i * 1.6,
           });
         }
@@ -3289,7 +4008,11 @@ export class ChibiGameEngine {
       }
 
       case 'flight_dash': {
-        const dur = Math.max(1.8, Math.min(5.0, vfx.durationSec ?? 3.0));
+        const dur = Math.max(1.8, Math.min(5.0, vfx.dragonRideDuration ?? vfx.durationSec ?? 3.0));
+        if (vfx.appliesDragonRide) {
+          this.activateDragonRide(vfx, aim, subDmg, dur);
+          break;
+        }
         this.heroFlightTimer = dur;
         this.heroFlightDuration = dur;
         this.heroFlightColor = vfx.primaryColor;
@@ -3314,6 +4037,7 @@ export class ChibiGameEngine {
                 true,
                 'player'
               );
+              this.applySkillKeywordEffectsToMonster(m, vfx, p.x, p.y, subDmg);
             }
           }
         }
@@ -3322,52 +4046,95 @@ export class ChibiGameEngine {
       }
 
       case 'aoe_summon': {
-        const nearTarget = targetWorld ? null : this.findNearestMonster(340);
-        const cx = targetWorld
-          ? targetWorld.x
-          : nearTarget
-            ? nearTarget.x
-            : this.clampWorldX(p.x + Math.cos(aim) * 120);
-        const cy = targetWorld
-          ? targetWorld.y
-          : nearTarget
-            ? nearTarget.y
-            : this.clampWorldY(p.y + Math.sin(aim) * 120);
-        const aoeR = 132 + ctx.skill.level * 6;
-        this.areas.push({
-          id: this.nextId++,
-          kind: 'keyword_vfx',
-          vfxProfile: vfx,
-          x: cx,
-          y: cy,
-          radius: aoeR,
-          damage: subDmg,
-          life: 1.0,
-          maxLife: 1.0,
-          delay: 0,
-          triggered: true,
-          color: vfx.primaryColor,
-          tickTimer: 0,
-          seed: Math.random() * 100,
-        });
-        this.spawnRingParticle(cx, cy, vfx.primaryColor, aoeR);
-        this.spawnSparks(cx, cy - 12, vfx.glowColor, 12, 175);
+        if (vfx.isToggleAura) {
+          this.activateToggleAura(sub.id, sub.name, vfx, ctx.tpl.range || 320, ctx.skill.level, subDmg);
+          this.spawnParsedSummons(vfx, sub.name, aim, subDmg, stats);
+          break;
+        }
+        // 1. Tiềm Long Vật Dụng: stationary protective vortex centered on player + knock-up + counter
+        if (vfx.appliesProtectVortex) {
+          this.executeParsedProtectVortex(vfx, aim, subDmg, ctx.skill.level);
+          this.spawnParsedSummons(vfx, sub.name, aim, subDmg, stats);
+          break;
+        }
 
-        for (const m of this.monsters) {
-          if (!m.alive) continue;
-          if (Math.hypot(m.x - cx, m.y - cy) <= aoeR + m.radius) {
-            const ang = Math.atan2(m.y - cy, m.x - cx);
-            this.damageMonster(
-              m,
-              subDmg,
-              true,
-              ang,
-              vfx.appliesKnockback ? 200 : 120,
-              true,
-              'player'
-            );
-            if (vfx.appliesSlow) m.chilledTimer = Math.max(m.chilledTimer, 2.5);
-            if (vfx.appliesPoison) m.necroCursedTimer = Math.max(m.necroCursedTimer, 3.0);
+        // 2. Kiến Long Tại Điền: wide fan/lattice energy palm burst in front of the player
+        if (vfx.appliesFanBurst) {
+          this.executeParsedFanBurst(vfx, aim, subDmg, ctx.skill.level);
+          this.spawnParsedSummons(vfx, sub.name, aim, subDmg, stats);
+          break;
+        }
+
+        // Anchor for follow-player aura, front-pull vortex (Khống Hạc Cầm Long), or targeted AoE
+        const nearTarget = targetWorld ? null : this.findNearestMonster(340);
+        const isFrontPull = Boolean(vfx.appliesPull && (vfx.pullToFront || (vfx.appliesPullItems && !vfx.followPlayer)));
+        const followPlayer = Boolean(vfx.followPlayer || vfx.isMagnet) && !isFrontPull;
+        const cx = followPlayer
+          ? p.x
+          : isFrontPull
+            ? this.clampWorldX(p.x + Math.cos(aim) * 76)
+            : targetWorld
+              ? targetWorld.x
+              : nearTarget
+                ? nearTarget.x
+                : this.clampWorldX(p.x + Math.cos(aim) * 120);
+        const cy = followPlayer
+          ? p.y
+          : isFrontPull
+            ? this.clampWorldY(p.y + Math.sin(aim) * 76)
+            : targetWorld
+              ? targetWorld.y
+              : nearTarget
+                ? nearTarget.y
+                : this.clampWorldY(p.y + Math.sin(aim) * 120);
+        const aoeR = isFrontPull || followPlayer ? 160 + ctx.skill.level * 6 : 138 + ctx.skill.level * 6;
+        if (!vfx.isToggleAura && !vfx.isMagnet && this.tryExecuteModularSkill(vfx, cx, cy, subDmg, ctx.skill.level, stats.maxHp, aim)) {
+          this.spawnParsedSummons(vfx, sub.name, aim, subDmg, stats);
+          break;
+        }
+        const isRain = Boolean(vfx.appliesDragonRain);
+        const areaLife = isRain
+          ? Math.max(2.5, Math.min(20, vfx.durationSec ?? 3.5))
+          : vfx.durationSec !== undefined
+            ? Math.max(1.0, Math.min(60, vfx.durationSec))
+            : vfx.appliesPull
+              ? 2.2
+              : 1.0;
+
+        this.spawnParsedKeywordArea(
+          vfx,
+          cx,
+          cy,
+          aoeR,
+          isRain ? Math.max(14, Math.round(subDmg * 0.42)) : subDmg,
+          areaLife,
+          {
+            pullStrength: isFrontPull ? 360 : vfx.pullStrength,
+            appliesDragonRain: isRain,
+            followPlayer,
+            isMagnet: Boolean(vfx.isMagnet),
+          }
+        );
+        this.spawnRingParticle(cx, cy, vfx.primaryColor, aoeR);
+        this.spawnSparks(cx, cy - 12, vfx.glowColor, 10, 165);
+
+        if (!isRain) {
+          for (const m of this.monsters) {
+            if (!m.alive) continue;
+            if (Math.hypot(m.x - cx, m.y - cy) <= aoeR + m.radius) {
+              const ang = Math.atan2(m.y - cy, m.x - cx);
+              this.damageMonster(
+                m,
+                subDmg,
+                true,
+                ang,
+                vfx.appliesPull ? 20 : vfx.appliesKnockback ? 200 : 120,
+                true,
+                'player',
+                Boolean(vfx.appliesExecute)
+              );
+              this.applySkillKeywordEffectsToMonster(m, vfx, cx, cy, subDmg);
+            }
           }
         }
         if (vfx.healsPlayer) {
@@ -3376,73 +4143,8 @@ export class ChibiGameEngine {
           this.spawnFloatingText(p.x, p.y - 68, `+${healVal} HP`, '#34d399', 15);
         }
 
-        const dur = Math.max(5, Math.min(14, vfx.durationSec ?? 8.5));
-        const spawnCount = vfx.summonKind === 'clone' ? Math.min(2, vfx.projectileCount ?? 1) : 1;
-        for (let si = 0; si < spawnCount; si++) {
-          const offsetAng = aim + (si === 0 ? 0.55 : -0.55);
-          const sx = this.clampWorldX(p.x + Math.cos(offsetAng) * 58);
-          const sy = this.clampWorldY(p.y + Math.sin(offsetAng) * 58);
-          if (vfx.summonKind === 'clone') {
-            const clone: PlayerClone = {
-              id: this.nextId++,
-              x: sx,
-              y: sy,
-              vx: 0,
-              vy: 0,
-              facing: Math.cos(aim) >= 0 ? 1 : -1,
-              hp: Math.max(80, Math.round(stats.maxHp * 0.4)),
-              maxHp: Math.max(80, Math.round(stats.maxHp * 0.4)),
-              radius: p.radius,
-              life: dur,
-              maxLife: dur,
-              walkPhase: 0,
-              hitFlash: 0,
-              tilt: 0,
-              squashX: 0.9,
-              squashY: 1.15,
-              isTemporary: true,
-              customTint: vfx.primaryColor,
-            };
-            this.resolveCircleObstacles(clone);
-            this.clones.push(clone);
-            this.spawnRingParticle(sx, sy, vfx.primaryColor, 54);
-          } else {
-            const spiritHp = Math.max(160, Math.round(stats.maxHp * 0.55));
-            const spiritDmg = Math.max(24, Math.round(subDmg * 0.45));
-            const spirit: SummonedMinion = {
-              id: this.nextId++,
-              tier: 'elite',
-              kind: 'captain',
-              name: sub.name,
-              x: sx,
-              y: sy,
-              vx: 0,
-              vy: 0,
-              facing: Math.cos(aim) >= 0 ? 1 : -1,
-              hp: spiritHp,
-              maxHp: spiritHp,
-              radius: 17,
-              speed: Math.max(210, stats.spd * 0.85),
-              damage: spiritDmg,
-              attackRange: 88,
-              attackCooldown: 0.2,
-              attackAnimTimer: 0,
-              attackAngle: aim,
-              hitFlash: 0,
-              walkPhase: 0,
-              life: dur,
-              maxLife: dur,
-              scale: 0.96,
-              tint: vfx.primaryColor,
-              soulCost: 0,
-              skills: [],
-              isTemporary: true,
-            };
-            this.resolveCircleObstacles(spirit);
-            this.minions.push(spirit);
-            this.spawnRingParticle(sx, sy, vfx.primaryColor, 62);
-          }
-        }
+        // Only spawn temporary clone / spirit minion when description explicitly requests summoning!
+        this.spawnParsedSummons(vfx, sub.name, aim, subDmg, stats);
         this.shakeMag = Math.max(this.shakeMag, 4.0);
         break;
       }
@@ -3454,6 +4156,7 @@ export class ChibiGameEngine {
           atkSpdPct: 20,
           spdPct: 15,
           lifestealPct: 10,
+          manaStealPct: 0,
         };
         this.activeBuffs = this.activeBuffs.filter((b) => b.id !== sub.id);
         this.activeBuffs.push({
@@ -3466,16 +4169,592 @@ export class ChibiGameEngine {
           atkSpdPct: bStats.atkSpdPct,
           spdPct: bStats.spdPct,
           lifestealPct: bStats.lifestealPct,
+          manaStealPct: bStats.manaStealPct ?? 0,
+          buffKind: 'stat',
           color: vfx.primaryColor,
           glow: vfx.glowColor,
         });
         this.spawnRingParticle(p.x, p.y, vfx.primaryColor, 88);
         this.spawnDiamonds(p.x, p.y - 24, '#ffffff', vfx.primaryColor, 12, 160);
+        // Thần Long Bái Vĩ: immediate surprise dragon tail-sweep behind player's back
+        if (vfx.appliesBackSweep) {
+          this.performBackDragonSweep(aim + Math.PI, subDmg, vfx);
+        }
         break;
       }
     }
 
+    // Track Giáng Long Thập Bát Chưởng 8-sub-skill Ultimate charge + emit pooled golden dragons ONLY when description mentions rồng/long
+    if (ctx.skill.skillId === 'giang_long_thap_bat_chuong') {
+      const prevCount = this.giangLongUsedSubIds.size;
+      this.giangLongUsedSubIds.add(sub.id);
+      const nextCount = this.giangLongUsedSubIds.size;
+      const isDragonSub = vfx.shape === 'dragon' || vfx.tags.includes('dragon');
+      if (isDragonSub) {
+        this.vfxPool.emitSweepDragon(
+          p.x + Math.cos(aim) * 20,
+          p.y - 18 + Math.sin(aim) * 16,
+          aim,
+          540,
+          0.92,
+          0.65,
+          '#f59e0b',
+          '#fef08a',
+          nextCount * 0.9
+        );
+      }
+      if (nextCount > prevCount) {
+        if (nextCount >= 8) {
+          this.vfxPool.emitRing(p.x, p.y - 18, 165, '#facc15', '#fef08a', 0.65, 5, true);
+          this.spawnFloatingText(p.x, p.y - 108, 'Kháng Long Hữu Hối đã mở khóa (8/8)!', '#fde047', 16);
+        } else {
+          this.spawnFloatingText(p.x, p.y - 104, `Tụ lực Giáng Long: ${nextCount}/8`, '#fbbf24', 13);
+        }
+        this.persistManualPlayerState();
+      }
+    }
+
     return true;
+  }
+
+  private applySkillSelfBuffsIfNeeded(
+    sourceId: string,
+    skillId: SkillId,
+    vfx: KeywordVfxProfile,
+    maxHp: number,
+    baseDmg: number,
+    skipLeechStat = false
+  ) {
+    const p = this.player;
+    const upsert = (buff: ActivePlayerBuff) => {
+      this.activeBuffs = this.activeBuffs.filter((b) => b.id !== buff.id);
+      this.activeBuffs.push(buff);
+    };
+
+    if (vfx.appliesShield) {
+      const dur = Math.max(3.5, Math.min(10, vfx.shieldDuration ?? 6));
+      const shieldAmt = Math.max(40, Math.round((maxHp * (vfx.shieldPctMaxHp ?? 25)) / 100));
+      upsert({
+        id: `${sourceId}_shield`,
+        skillId,
+        name: 'Giáp ảo',
+        life: dur,
+        maxLife: dur,
+        atkPct: 0,
+        atkSpdPct: 0,
+        spdPct: 0,
+        lifestealPct: 0,
+        buffKind: 'shield',
+        shieldHp: shieldAmt,
+        shieldMaxHp: shieldAmt,
+        color: '#38bdf8',
+        glow: '#bae6fd',
+      });
+      this.vfxPool.emitRing(p.x, p.y - 20, 68, '#38bdf8', '#bae6fd', 0.45, 3.5, true);
+      this.spawnFloatingText(p.x, p.y - 96, `+${shieldAmt} Giáp ảo`, '#7dd3fc', 13);
+    }
+
+    if (vfx.appliesReflect) {
+      const dur = Math.max(3, Math.min(8, vfx.reflectDuration ?? 5));
+      const pct = vfx.reflectPct ?? 40;
+      upsert({
+        id: `${sourceId}_reflect`,
+        skillId,
+        name: `Phản đòn ${pct}%`,
+        life: dur,
+        maxLife: dur,
+        atkPct: 0,
+        atkSpdPct: 0,
+        spdPct: 0,
+        lifestealPct: 0,
+        buffKind: 'reflect',
+        reflectPct: pct,
+        color: '#c084fc',
+        glow: '#facc15',
+      });
+      this.vfxPool.emitRing(p.x, p.y - 20, 64, '#c084fc', '#facc15', 0.42, 3, false);
+    }
+
+    if (vfx.appliesBlock) {
+      const dur = Math.max(2.5, Math.min(7, vfx.blockDuration ?? 4.5));
+      const pct = vfx.blockPct ?? 75;
+      upsert({
+        id: `${sourceId}_block`,
+        skillId,
+        name: pct >= 100 ? 'Chặn tuyệt đối' : `Đỡ đòn ${pct}%`,
+        life: dur,
+        maxLife: dur,
+        atkPct: 0,
+        atkSpdPct: 0,
+        spdPct: 0,
+        lifestealPct: 0,
+        buffKind: 'block',
+        blockPct: pct,
+        blockStacks: vfx.blockStacks ?? 1,
+        color: '#fbbf24',
+        glow: '#fef08a',
+      });
+      this.vfxPool.emitRing(p.x, p.y - 20, 62, '#fbbf24', '#fef08a', 0.4, 3.5, false);
+    }
+
+    if (vfx.appliesCounterStance) {
+      const dur = Math.max(2.5, Math.min(6, vfx.counterDuration ?? 4));
+      const redPct = vfx.counterReducePct ?? 75;
+      const rad = vfx.counterRadius ?? 240;
+      const kb = vfx.counterKnockback ?? 220;
+      const cDmg = Math.max(60, Math.round(baseDmg * 1.4));
+      upsert({
+        id: `${sourceId}_counter`,
+        skillId,
+        name: 'Hộ thể phản kích',
+        life: dur,
+        maxLife: dur,
+        atkPct: 0,
+        atkSpdPct: 0,
+        spdPct: 0,
+        lifestealPct: 0,
+        buffKind: 'counter',
+        counterReducePct: redPct,
+        counterRadius: rad,
+        counterDamage: cDmg,
+        counterKnockback: kb,
+        color: '#fde047',
+        glow: '#38bdf8',
+      });
+      this.vfxPool.emitRing(p.x, p.y - 20, 76, '#fde047', '#38bdf8', 0.5, 4, true);
+      this.spawnFloatingText(p.x, p.y - 102, 'Hộ thể phản kích!', '#fde047', 14);
+    }
+
+    if (vfx.appliesHaste) {
+      const dur = Math.max(2.5, Math.min(7, vfx.hasteDuration ?? 4));
+      const pct = vfx.hastePct ?? 45;
+      upsert({
+        id: `${sourceId}_haste`,
+        skillId,
+        name: `Bứt tốc +${pct}%`,
+        life: dur,
+        maxLife: dur,
+        atkPct: 0,
+        atkSpdPct: 15,
+        spdPct: pct,
+        lifestealPct: 0,
+        buffKind: 'haste',
+        color: '#22d3ee',
+        glow: '#cffafe',
+      });
+      this.vfxPool.emitRing(p.x, p.y - 12, 62, '#22d3ee', '#cffafe', 0.36, 3, false);
+    }
+
+    if (vfx.appliesUnstoppable) {
+      const dur = Math.max(2.5, Math.min(7, vfx.unstoppableDuration ?? 4));
+      upsert({
+        id: `${sourceId}_unstoppable`,
+        skillId,
+        name: 'Bá thể',
+        life: dur,
+        maxLife: dur,
+        atkPct: 0,
+        atkSpdPct: 0,
+        spdPct: 0,
+        lifestealPct: 0,
+        buffKind: 'unstoppable',
+        unstoppable: true,
+        color: '#f59e0b',
+        glow: '#ef4444',
+      });
+      this.vfxPool.emitRing(p.x, p.y - 20, 70, '#f59e0b', '#ef4444', 0.44, 4, false);
+      this.spawnFloatingText(p.x, p.y - 108, 'Bá thể!', '#fbbf24', 14);
+    }
+
+    if (!skipLeechStat && ((vfx.lifestealPct ?? 0) > 0 || (vfx.manaStealPct ?? 0) > 0)) {
+      const dur = Math.max(3.5, Math.min(10, vfx.durationSec ?? 6));
+      upsert({
+        id: `${sourceId}_leech`,
+        skillId,
+        name: (vfx.lifestealPct ?? 0) > 0 ? 'Hút máu' : 'Hồi nội lực',
+        life: dur,
+        maxLife: dur,
+        atkPct: 0,
+        atkSpdPct: 0,
+        spdPct: 0,
+        lifestealPct: vfx.lifestealPct ?? 0,
+        manaStealPct: vfx.manaStealPct ?? 0,
+        buffKind: 'stat',
+        color: '#10b981',
+        glow: '#6ee7b7',
+      });
+    }
+  }
+
+  private resetDragonRideState() {
+    this.heroDragonRideActive = false;
+    this.heroDragonRideDmg = 0;
+    this.heroDragonRideVfx = null;
+    this.heroDragonRideMountTimer = 0;
+    this.heroDragonRideHitCd.clear();
+  }
+
+  private activateDragonRide(
+    vfx: KeywordVfxProfile,
+    aim: number,
+    damage: number,
+    durationOverride?: number
+  ) {
+    const p = this.player;
+    const dur = Math.max(2.0, Math.min(5.0, durationOverride ?? vfx.dragonRideDuration ?? 3.0));
+    preloadDragonHeadSprite();
+    preloadDragonBodySprite();
+
+    // Launch one giant fire dragon forward from the player via Object Pool
+    this.vfxPool.emitSweepDragon(
+      p.x + Math.cos(aim) * 28,
+      p.y - 18 + Math.sin(aim) * 20,
+      aim,
+      580,
+      1.35,
+      0.55,
+      vfx.primaryColor || '#f59e0b',
+      vfx.glowColor || '#fef08a',
+      Math.random() * Math.PI * 2
+    );
+
+    this.heroFlightTimer = dur;
+    this.heroFlightDuration = dur;
+    this.heroFlightColor = vfx.primaryColor || '#f59e0b';
+    this.heroFlightGlow = vfx.glowColor || '#fef08a';
+    this.heroDragonRideActive = true;
+    this.heroDragonRideAngle = aim;
+    this.heroDragonRideDmg = Math.max(18, Math.round(damage));
+    this.heroDragonRideVfx = vfx;
+    this.heroDragonRidePhase = Math.random() * Math.PI * 2;
+    this.heroDragonRideMountTimer = 0.35;
+    this.heroDragonRideHitCd.clear();
+
+    // Leap upward onto the dragon's back & dash forward smoothly
+    this.heroJumpVz = Math.max(this.heroJumpVz, 340);
+    this.heroFlightZ = Math.max(this.heroFlightZ, 16);
+    p.vx = Math.cos(aim) * 460;
+    p.vy = Math.sin(aim) * 460;
+    p.facing = Math.cos(aim) >= 0 ? 1 : -1;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.55);
+    p.squashX = 1.18;
+    p.squashY = 0.86;
+    this.spawnRingParticle(p.x, p.y, vfx.primaryColor || '#f59e0b', 92);
+    this.shakeMag = Math.max(this.shakeMag, 4.0);
+  }
+
+  private resolvePlayerSafeLanding(ent: { x: number; y: number; radius: number }) {
+    // Run multiple passes to smoothly push out of overlapping props, walls, or buildings
+    for (let iter = 0; iter < 6; iter++) {
+      this.resolveCircleObstacles(ent);
+    }
+    const checkBlocked = (x: number, y: number): boolean => {
+      for (const prop of this.getCurrentProps()) {
+        if (Math.hypot(x - prop.x, y - prop.y) < prop.radius + ent.radius * 0.72) {
+          return true;
+        }
+      }
+      if (this.zone === 'citadel') {
+        const cx = Math.max(BLACKSMITH_X - BLACKSMITH_HALF_W, Math.min(BLACKSMITH_X + BLACKSMITH_HALF_W, x));
+        const cy = Math.max(BLACKSMITH_Y - BLACKSMITH_HALF_H, Math.min(BLACKSMITH_Y + BLACKSMITH_HALF_H, y));
+        if (Math.hypot(x - cx, y - cy) < ent.radius) return true;
+      }
+      return false;
+    };
+    if (!checkBlocked(ent.x, ent.y)) return;
+    const origX = ent.x;
+    const origY = ent.y;
+    for (let ring = 1; ring <= 6; ring++) {
+      const r = ring * 28;
+      for (let step = 0; step < 12; step++) {
+        const ang = (step / 12) * Math.PI * 2;
+        const tx = this.clampWorldX(origX + Math.cos(ang) * r);
+        const ty = this.clampWorldY(origY + Math.sin(ang) * r);
+        if (!checkBlocked(tx, ty)) {
+          ent.x = tx;
+          ent.y = ty;
+          return;
+        }
+      }
+    }
+  }
+
+  private isPointOnSpeedTrail(x: number, y: number): boolean {
+    for (const tr of this.speedTrails) {
+      if (this.isPointInWindRect(x, y, tr.x, tr.y, tr.angle, tr.length, tr.halfWidth)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private launchGiantGoldenDragon(aim: number, damage: number, vfx: KeywordVfxProfile) {
+    const p = this.player;
+    preloadDragonHeadSprite();
+    preloadDragonBodySprite();
+    const width = Math.min(720, Math.max(360, Math.round(this.getWorldW() * 0.44)));
+    const maxDist = Math.max(820, Math.round(this.viewW * 1.02));
+    this.giantDragonSweeps.push({
+      x: p.x + Math.cos(aim) * 28,
+      y: p.y - 12 + Math.sin(aim) * 20,
+      angle: aim,
+      speed: 980,
+      halfWidth: width * 0.5,
+      maxDist,
+      traveled: 0,
+      damage: Math.max(240, Math.round(damage)),
+      vfx,
+      hitIds: new Set<number>(),
+      phase: Math.random() * Math.PI * 2,
+    });
+    // Spawn golden speed-boost trail on the ground (5s duration, +50% move speed for player & allies)
+    this.speedTrails.push({
+      x: p.x,
+      y: p.y,
+      angle: aim,
+      length: maxDist,
+      halfWidth: width * 0.42,
+      life: 5.0,
+      maxLife: 5.0,
+    });
+    if (this.speedTrails.length > 3) this.speedTrails.shift();
+    this.vfxPool.emitRing(p.x, p.y - 16, 220, '#f59e0b', '#fef08a', 0.65, 7, true);
+    this.shakeMag = Math.max(this.shakeMag, 12);
+    this.screenFlash = Math.max(this.screenFlash, 0.14);
+    this.screenFlashColor = '#fde047';
+  }
+
+  private performBackDragonSweep(backAng: number, damage: number, vfx: KeywordVfxProfile) {
+    const p = this.player;
+    const sweepR = 230;
+    const halfCone = (78 * Math.PI) / 180;
+    if (vfx.shape === 'dragon' || vfx.tags.includes('dragon')) {
+      this.vfxPool.emitSweepDragon(
+        p.x + Math.cos(backAng) * 22,
+        p.y - 16 + Math.sin(backAng) * 18,
+        backAng,
+        540,
+        1.18,
+        0.48,
+        vfx.primaryColor || '#f59e0b',
+        '#fef08a',
+        Math.random() * Math.PI * 2
+      );
+    } else {
+      this.vfxPool.emitRing(
+        p.x + Math.cos(backAng) * 80,
+        p.y - 16 + Math.sin(backAng) * 60,
+        120,
+        vfx.primaryColor,
+        vfx.glowColor,
+        0.42,
+        4,
+        true
+      );
+    }
+    this.vfxPool.emitRing(
+      p.x + Math.cos(backAng) * 55,
+      p.y - 16 + Math.sin(backAng) * 40,
+      145,
+      '#fde047',
+      '#f59e0b',
+      0.4,
+      4.5,
+      true
+    );
+    for (const m of this.monsters) {
+      if (!m.alive) continue;
+      const dx = m.x - p.x;
+      const dy = m.y - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= sweepR + m.radius) {
+        const diff = Math.abs(this.normalizeAngle(Math.atan2(dy, dx) - backAng));
+        if (diff <= halfCone) {
+          this.damageMonster(m, damage, true, Math.atan2(dy, dx), 240, true, 'player');
+          this.applySkillKeywordEffectsToMonster(m, vfx, p.x, p.y, damage);
+        }
+      }
+    }
+    this.spawnFloatingText(p.x, p.y - 96, 'Quét đuôi rồng!', '#fde047', 14);
+  }
+
+  private applySkillDashIfNeeded(vfx: KeywordVfxProfile, aim: number) {
+    if (!vfx.appliesDash) return;
+    const p = this.player;
+    const dashDist = Math.max(90, Math.min(260, vfx.dashDistance ?? 175));
+    const steps = 5;
+    const stepDist = dashDist / steps;
+    const dx = Math.cos(aim) * stepDist;
+    const dy = Math.sin(aim) * stepDist;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.25);
+    p.facing = Math.cos(aim) >= 0 ? 1 : -1;
+    p.squashX = 1.28;
+    p.squashY = 0.78;
+    for (let s = 0; s < steps; s++) {
+      this.afterimages.push({
+        x: p.x,
+        y: p.y,
+        facing: p.facing,
+        tilt: Math.cos(aim) * 0.14,
+        scaleX: 1.05,
+        scaleY: 0.95,
+        alpha: 0.52 - s * 0.08,
+        tint: vfx.primaryColor || '#38bdf8',
+        pose: 'run',
+      });
+      p.x += dx;
+      p.y += dy;
+      this.resolveCircleObstacles(p);
+    }
+    p.vx = Math.cos(aim) * 260;
+    p.vy = Math.sin(aim) * 260;
+    this.spawnRingParticle(p.x, p.y, vfx.primaryColor || '#38bdf8', 58);
+    this.spawnSparks(p.x, p.y - 14, vfx.glowColor || '#bae6fd', 10, 175);
+  }
+
+  private applySkillKeywordEffectsToMonster(
+    m: MonsterState,
+    vfx: KeywordVfxProfile,
+    centerX: number,
+    centerY: number,
+    hitDamage: number,
+    skipKnockback = false
+  ) {
+    if (!m.alive) return;
+
+    // 1. Direct Knockback / Hất văng coordinate displacement
+    if (!skipKnockback && vfx.appliesKnockback) {
+      let dx = m.x - centerX;
+      let dy = m.y - centerY;
+      let dist = Math.hypot(dx, dy);
+      if (dist < 4) {
+        dx = m.x - this.player.x;
+        dy = m.y - this.player.y;
+        dist = Math.hypot(dx, dy);
+      }
+      const nx = dist > 0.01 ? dx / dist : this.player.facing;
+      const ny = dist > 0.01 ? dy / dist : 0;
+      const tierFactor = m.tier === 'boss' ? 0.5 : m.tier === 'sub_boss' ? 0.72 : 1.0;
+      const totalPush = (vfx.knockbackDist ?? 95) * tierFactor;
+      const steps = 3;
+      for (let s = 0; s < steps; s++) {
+        m.x += (nx * totalPush) / steps;
+        m.y += (ny * totalPush) / steps;
+        this.resolveCircleObstacles(m);
+      }
+      m.vx += nx * 165 * tierFactor;
+      m.vy += ny * 165 * tierFactor;
+    }
+
+    // 2. Hard CC: Choáng / Đóng băng / Đứng yên / Trói
+    if (vfx.appliesStun) {
+      const dur = Math.max(1.2, Math.min(5.0, vfx.stunDuration ?? 2.5));
+      m.isStunned = true;
+      m.stunTimer = Math.max(m.stunTimer ?? 0, dur);
+      m.stunKind = vfx.stunKind ?? 'stun';
+      m.aiState = 'recover';
+      if (!vfx.appliesKnockback || skipKnockback) {
+        m.vx = 0;
+        m.vy = 0;
+      }
+      const ccLabel =
+        m.stunKind === 'freeze' ? 'Đóng băng!' : m.stunKind === 'bind' ? 'Bị trói!' : 'Choáng!';
+      const ccColor =
+        m.stunKind === 'freeze' ? '#67e8f9' : m.stunKind === 'bind' ? '#c084fc' : '#fde047';
+      this.spawnFloatingText(m.x, m.y - 72 * m.scale, ccLabel, ccColor, 13);
+    }
+
+    // 3. Làm chậm (-50% tốc độ di chuyển & giảm tốc đánh)
+    if (vfx.appliesSlow) {
+      const slowDur = Math.max(2.0, Math.min(6.0, vfx.slowDuration ?? 3.5));
+      if ((vfx.slowPct ?? 35) >= 50) {
+        m.slowTimer = Math.max(m.slowTimer, slowDur);
+      } else {
+        m.chilledTimer = Math.max(m.chilledTimer, slowDur);
+      }
+      this.spawnFloatingText(m.x, m.y - 78 * m.scale, 'Làm chậm!', '#7dd3fc', 12);
+    }
+
+    // 3b. Câm lặng / Phong ấn (khóa dùng chiêu đặc biệt)
+    if (vfx.appliesSilence) {
+      const sDur = Math.max(2.0, Math.min(6.0, vfx.silenceDuration ?? 3.5));
+      m.silenceTimer = Math.max(m.silenceTimer ?? 0, sDur);
+      this.spawnFloatingText(m.x, m.y - 84 * m.scale, 'Câm lặng!', '#e879f9', 13);
+    }
+
+    // 3c. Làm mù (tăng tỷ lệ đánh trượt Miss)
+    if (vfx.appliesBlind) {
+      const bDur = Math.max(2.5, Math.min(6.0, vfx.blindDuration ?? 4.0));
+      m.blindTimer = Math.max(m.blindTimer ?? 0, bDur);
+      m.blindMissPct = Math.max(m.blindMissPct ?? 0, vfx.blindMissPct ?? 45);
+      this.spawnFloatingText(m.x, m.y - 90 * m.scale, 'Bị mù!', '#cbd5e1', 13);
+    }
+
+    // 3d. Phá giáp / Giảm thủ (tăng sát thương nhận vào)
+    if (vfx.appliesArmorBreak) {
+      const aDur = Math.max(3.0, Math.min(8.0, vfx.armorBreakDuration ?? 5.0));
+      m.armorBreakTimer = Math.max(m.armorBreakTimer ?? 0, aDur);
+      m.armorBreakPct = Math.max(m.armorBreakPct ?? 0, vfx.armorBreakPct ?? 35);
+      this.spawnFloatingText(m.x, m.y - 96 * m.scale, 'Phá giáp!', '#fb923c', 13);
+    }
+
+    // 4. Sát thương theo thời gian (DoT: Thiêu đốt / Nội thương / Độc / Chảy máu 3-5s)
+    const dotList = vfx.dotKinds ?? (vfx.dotKind ? [vfx.dotKind] : []);
+    if (dotList.length > 0) {
+      const dotDur = Math.max(3, Math.min(5, vfx.dotDuration ?? 4));
+      const tickDmg = Math.max(6, Math.round(Math.max(24, hitDamage) * 0.24));
+      m.dotDamagePerTick = Math.max(m.dotDamagePerTick ?? 0, tickDmg);
+      for (const dk of dotList) {
+        if (dk === 'burn') m.burnTimer = Math.max(m.burnTimer ?? 0, dotDur);
+        else if (dk === 'internal_injury') m.internalInjuryTimer = Math.max(m.internalInjuryTimer ?? 0, dotDur);
+        else if (dk === 'poison') {
+          m.poisonTimer = Math.max(m.poisonTimer ?? 0, dotDur);
+          m.necroCursedTimer = Math.max(m.necroCursedTimer, dotDur);
+        } else if (dk === 'bleed') {
+          m.bleedTimer = Math.max(m.bleedTimer ?? 0, dotDur);
+        }
+      }
+      if ((m.dotTickTimer ?? 0) <= 0) {
+        m.dotTickTimer = 1.0;
+      }
+    }
+  }
+
+  private applyDotDamage(m: MonsterState, dmg: number, color: string, label: string) {
+    if (!m.alive || dmg <= 0) return;
+    if (m.isTrainingDummy) {
+      m.hp = Math.max(1, m.hp - dmg);
+      m.hitFlash = Math.max(m.hitFlash, 0.08);
+      const now = this.elapsed;
+      if (!m.dummyWindowStart || now - (m.dummyLastHitAt ?? 0) > 4.5) {
+        m.dummyWindowStart = now;
+        m.dummyWindowDamage = 0;
+      }
+      m.dummyLastHitAt = now;
+      m.dummyTotalDamage = (m.dummyTotalDamage ?? 0) + dmg;
+      m.dummyWindowDamage = (m.dummyWindowDamage ?? 0) + dmg;
+      m.dummyDps = Math.round(
+        m.dummyWindowDamage / Math.max(0.6, now - m.dummyWindowStart)
+      );
+      m.dummyHealTimer = 2.6;
+      m.dummyIdleResetTimer = 2.6;
+      this.spawnFloatingText(
+        m.x + (Math.random() - 0.5) * 18,
+        m.y - 46 * m.scale,
+        `${label} -${dmg}`,
+        color,
+        12
+      );
+      return;
+    }
+    this.damageMonster(m, dmg, false, 0, 0, false, 'player');
+    this.spawnFloatingText(
+      m.x + (Math.random() - 0.5) * 18,
+      m.y - 46 * m.scale,
+      `${label} -${dmg}`,
+      color,
+      12
+    );
   }
 
   private triggerHomingExplosion(pr: Projectile) {
@@ -3493,13 +4772,15 @@ export class ChibiGameEngine {
         y: pr.y,
         radius: rad * 0.85,
         damage: 0,
-        life: 0.48,
-        maxLife: 0.48,
+        life: vfx.appliesPull ? 1.6 : 0.48,
+        maxLife: vfx.appliesPull ? 1.6 : 0.48,
         delay: 0,
         triggered: true,
         color: pr.color,
         tickTimer: 0,
         seed: Math.random() * 100,
+        appliesPull: vfx.appliesPull,
+        pullStrength: vfx.pullStrength,
       });
     }
     const splashDmg = Math.max(12, pr.explodeDamage ?? Math.round(pr.damage * 0.65));
@@ -3516,6 +4797,9 @@ export class ChibiGameEngine {
           false,
           'player'
         );
+        if (vfx) {
+          this.applySkillKeywordEffectsToMonster(m, vfx, pr.x, pr.y, splashDmg);
+        }
       }
     }
   }
@@ -3548,6 +4832,99 @@ export class ChibiGameEngine {
     if (dismissed) {
       this.spawnRingParticle(dismissed.x, dismissed.y, '#94a3b8', 50);
       this.spawnFloatingText(dismissed.x, dismissed.y - 40, `Giải tán (-${dismissed.soulCost} linh hồn)`, '#94a3b8', 13);
+      chibiAudio.equipItem();
+    }
+    this.emitHud();
+  }
+
+  public resurrectAllDeadMinions(): boolean {
+    const deadMinions = this.minions.filter((m) => m.isDead);
+    if (deadMinions.length === 0) {
+      this.spawnFloatingText(this.player.x, this.player.y - 70, 'Không có đệ tử tử trận nào!', '#cbd5e1', 13);
+      return false;
+    }
+
+    let highestTier: MonsterTier = 'normal';
+    for (const m of deadMinions) {
+      if (m.tier === 'boss') highestTier = 'boss';
+      else if (m.tier === 'sub_boss' && highestTier !== 'boss') highestTier = 'sub_boss';
+      else if (m.tier === 'elite' && highestTier !== 'boss' && highestTier !== 'sub_boss') highestTier = 'elite';
+    }
+
+    const mpRatio =
+      highestTier === 'boss'
+        ? 1.0
+        : highestTier === 'sub_boss'
+          ? 0.5
+          : highestTier === 'elite'
+            ? 0.35
+            : 0.20;
+
+    const stats = this.getEffectiveStats();
+    const mpCost = Math.round(stats.maxMp * mpRatio);
+
+    if (this.player.mp < mpCost) {
+      this.spawnFloatingText(this.player.x, this.player.y - 70, `Không đủ MP! Cần ${mpCost} MP để Trỗi dậy`, '#f87171', 14);
+      chibiAudio.forgeFail();
+      return false;
+    }
+
+    this.player.mp = Math.max(0, this.player.mp - mpCost);
+    deadMinions.forEach((m, idx) => {
+      if (m.recalled) {
+        const ang = (idx / Math.max(1, deadMinions.length)) * Math.PI * 2;
+        m.x = this.clampWorldX(this.player.x + Math.cos(ang) * 48);
+        m.y = this.clampWorldY(this.player.y + Math.sin(ang) * 48);
+      }
+      m.hp = m.maxHp;
+      m.isDead = false;
+      m.recalled = false;
+      m.vx = 0;
+      m.vy = 0;
+      this.spawnRingParticle(m.x, m.y, '#10b981', 60);
+      this.spawnSparks(m.x, m.y - 12, '#34d399', 12, 140);
+    });
+
+    this.spawnFloatingText(this.player.x, this.player.y - 85, `TRỖI DẬY! (Tốn ${mpCost} MP)`, '#34d399', 16);
+    chibiAudio.levelUp();
+    this.emitHud();
+    return true;
+  }
+
+  public recallAllMinions() {
+    let count = 0;
+    for (const m of this.minions) {
+      if (!m.recalled) {
+        m.recalled = true;
+        m.vx = 0;
+        m.vy = 0;
+        count++;
+      }
+    }
+    if (count > 0) {
+      this.spawnFloatingText(this.player.x, this.player.y - 70, `Đã thu hồi ${count} đệ tử`, '#94a3b8', 13);
+      chibiAudio.equipItem();
+    }
+    this.emitHud();
+  }
+
+  public summonRecalledMinions() {
+    let count = 0;
+    const p = this.player;
+    this.minions.forEach((m, idx) => {
+      if (m.recalled) {
+        m.recalled = false;
+        const ang = (idx / Math.max(1, this.minions.length)) * Math.PI * 2;
+        m.x = this.clampWorldX(p.x + Math.cos(ang) * 45);
+        m.y = this.clampWorldY(p.y + Math.sin(ang) * 45);
+        m.vx = 0;
+        m.vy = 0;
+        this.spawnRingParticle(m.x, m.y, m.isDead ? '#ef4444' : '#f59e0b', 50);
+        count++;
+      }
+    });
+    if (count > 0) {
+      this.spawnFloatingText(p.x, p.y - 70, `Đã triệu tập ${count} đệ tử`, '#fbbf24', 14);
       chibiAudio.equipItem();
     }
     this.emitHud();
@@ -4046,22 +5423,23 @@ export class ChibiGameEngine {
       p.squashX = 1.24;
       p.squashY = 0.84;
       this.heroShear = Math.cos(aimAngle) * (step === 1 ? -0.2 : 0.22);
-      this.swordSwingTimer = 0.22;
+      this.swordSwingDuration = 0.26;
+      this.swordSwingTimer = 0.26;
       this.swordSwingAngle = aimAngle;
       this.swordSwingDir = step === 1 ? -1 : 1;
-      this.swordSwingColor = '#fef08a';
+      this.swordSwingColor = '#fde047';
       this.heroCastTimer = 0.24;
       this.heroCastColor = '#38bdf8';
 
       this.slashes.push({
-        x: p.x + Math.cos(aimAngle) * 28,
-        y: p.y - 16 + Math.sin(aimAngle) * 18,
+        x: p.x + Math.cos(aimAngle) * 32,
+        y: p.y - 16 + Math.sin(aimAngle) * 20,
         angle: aimAngle,
-        radius: 146,
-        spread: 2.35,
-        life: 0.2,
-        maxLife: 0.2,
-        color: '#fef08a',
+        radius: 148,
+        spread: 2.45,
+        life: 0.24,
+        maxLife: 0.24,
+        color: '#fde047',
         secondary: '#38bdf8',
         flip: step === 1,
         heavy: true,
@@ -4106,6 +5484,11 @@ export class ChibiGameEngine {
       p.attackCooldown = 0.34 * cdScale;
       p.squashX = 1.15;
       p.squashY = 0.88;
+      this.swordSwingDuration = 0.25;
+      this.swordSwingTimer = 0.25;
+      this.swordSwingAngle = aimAngle;
+      this.swordSwingDir = step === 1 ? -1 : 1;
+      this.swordSwingColor = '#fde047';
       this.heroCastTimer = 0.26;
       this.heroCastColor = activeWeapon?.accentColor || '#38bdf8';
       const magicDmg = Math.round(stats.int * (step === 2 ? 1.38 : 1.05));
@@ -4140,6 +5523,11 @@ export class ChibiGameEngine {
       p.attackCooldown = 0.32 * cdScale;
       p.squashX = 1.12;
       p.squashY = 0.9;
+      this.swordSwingDuration = 0.24;
+      this.swordSwingTimer = 0.24;
+      this.swordSwingAngle = aimAngle;
+      this.swordSwingDir = 1;
+      this.swordSwingColor = '#fde047';
       const arrowDmg = Math.round(stats.atk * (step === 2 ? 1.35 : 1.0));
       const crit = Math.random() < (step === 2 ? 0.35 : 0.16);
       const speed = 820;
@@ -4188,11 +5576,11 @@ export class ChibiGameEngine {
       this.heroCastColor = '#fbbf24';
     }
 
-    this.swordSwingTimer = 0.22;
+    this.swordSwingDuration = step === 2 ? 0.3 : 0.26;
+    this.swordSwingTimer = this.swordSwingDuration;
     this.swordSwingAngle = aimAngle;
     this.swordSwingDir = step === 1 ? -1 : 1;
-    this.swordSwingColor =
-      step === 2 ? '#fde047' : step === 1 ? '#e879f9' : activeWeapon?.accentColor || '#fb7185';
+    this.swordSwingColor = '#fde047';
 
     const range = isSpear
       ? step === 2
@@ -4225,6 +5613,20 @@ export class ChibiGameEngine {
     const wDmgMul = isGreat ? 1.32 : isLong ? 1.18 : isSpear ? 1.14 : 1.0;
     const baseDmg = Math.round(stats.atk * wDmgMul * (step === 2 ? 1.45 : 1.0));
     const crit = step === 2 ? Math.random() < 0.45 : Math.random() < 0.12;
+
+    this.slashes.push({
+      x: p.x + Math.cos(aimAngle) * 24,
+      y: p.y - 16 + Math.sin(aimAngle) * 14,
+      angle: aimAngle,
+      radius: Math.max(88, Math.min(138, range * 0.95)),
+      spread: isSpear ? 1.2 : Math.max(2.15, Math.min(2.62, spread)),
+      life: 0.22,
+      maxLife: 0.22,
+      color: '#fde047',
+      secondary: activeWeapon?.accentColor || '#38bdf8',
+      flip: step === 1,
+      heavy: step === 2 || isGreat,
+    });
 
     chibiAudio.slash(step);
 
@@ -4292,6 +5694,28 @@ export class ChibiGameEngine {
     chibiAudio.unlock();
     const tpl = getSkillTemplate(skill.skillId);
     const p = this.player;
+    const isCoreSpecial =
+      skill.skillId === 'shadow_clone' ||
+      skill.skillId === 'necromancy_summon' ||
+      skill.skillId === 'condensed_wind' ||
+      skill.skillId === 'giang_long_thap_bat_chuong';
+    const parsedToggleVfx = !isCoreSpecial
+      ? parseVfxFromVietnameseDesc(tpl.vfxDescription || tpl.shortDesc, tpl.name)
+      : null;
+    if (parsedToggleVfx?.isToggleAura && this.turnOffToggleAura(skill.skillId, tpl.name)) {
+      onCooldown(0.35);
+      return true;
+    }
+    if (skill.skillId === 'giang_long_thap_bat_chuong' && this.giangLongUsedSubIds.size < 8) {
+      this.spawnFloatingText(
+        p.x,
+        p.y - 84,
+        `Cần dùng đủ 8 chiêu phụ (${this.giangLongUsedSubIds.size}/8)!`,
+        '#fbbf24',
+        14
+      );
+      return false;
+    }
     if (p.mp < tpl.mpCost) {
       this.spawnFloatingText(p.x, p.y - 76, `Thiếu MP (${tpl.mpCost})`, '#38bdf8', 13);
       return false;
@@ -4300,8 +5724,9 @@ export class ChibiGameEngine {
     const stats = this.getEffectiveStats();
     p.mp = Math.max(0, p.mp - tpl.mpCost);
     const dmg = computeSkillDamage(skill, stats.int);
-    const maxCd =
-      skill.skillId === 'shadow_clone'
+    const maxCd = parsedToggleVfx?.isToggleAura
+      ? 0.5
+      : skill.skillId === 'shadow_clone'
         ? 30
         : Math.max(0.75, Number((computeSkillCooldown(skill) * 0.92).toFixed(2)));
     onCooldown(maxCd);
@@ -4316,10 +5741,24 @@ export class ChibiGameEngine {
     this.heroCastTimer = 0.42;
     this.heroCastColor = tpl.color;
     this.heroJumpVz = Math.max(this.heroJumpVz, 120);
-    this.swordSwingTimer = 0.18;
+    this.swordSwingDuration = 0.3;
+    this.swordSwingTimer = 0.3;
     this.swordSwingAngle = aim;
     this.swordSwingDir = 1;
-    this.swordSwingColor = tpl.color;
+    this.swordSwingColor = '#fde047';
+    this.slashes.push({
+      x: p.x + Math.cos(aim) * 26,
+      y: p.y - 16 + Math.sin(aim) * 16,
+      angle: aim,
+      radius: 124,
+      spread: 2.42,
+      life: 0.24,
+      maxLife: 0.24,
+      color: '#fde047',
+      secondary: tpl.color || '#38bdf8',
+      flip: false,
+      heavy: true,
+    });
 
     chibiAudio.castSkill(skill.skillId);
     this.spawnFloatingText(p.x, p.y - 78, tpl.name, tpl.glow, 14);
@@ -4468,23 +5907,80 @@ export class ChibiGameEngine {
         break;
       }
 
-      default: {
-        const vfx = parseVfxFromVietnameseDesc(tpl.vfxDescription || tpl.shortDesc, tpl.name);
-        const nearTarget = targetWorld ? null : this.findNearestMonster(tpl.range || 320);
-        const cx = targetWorld
-          ? targetWorld.x
-          : nearTarget
-            ? nearTarget.x
-            : this.clampWorldX(p.x + Math.cos(aim) * Math.min(220, (tpl.range || 280) * 0.65));
-        const cy = targetWorld
-          ? targetWorld.y
-          : nearTarget
-            ? nearTarget.y
-            : this.clampWorldY(p.y + Math.sin(aim) * Math.min(220, (tpl.range || 280) * 0.65));
+      case 'giang_long_thap_bat_chuong': {
+        // Chiêu Trấn Phái: Giáng Long Thập Bát Chưởng (tích 8/8) — 1 colossal golden dragon + 5s/+50% speed trail!
+        const ultDmg = Math.max(260, Math.round(dmg * 5.2));
+        const ultVfx = parseVfxFromVietnameseDesc(
+          'Phóng 1 rồng vàng khổng lồ để lại vệt sáng vàng tăng tốc độ gây thiêu đốt và phá giáp 35% đẩy lùi mạnh kẻ địch.',
+          'Giáng Long Thập Bát Chưởng'
+        );
+        this.launchGiantGoldenDragon(aim, ultDmg, ultVfx);
+        this.spawnFloatingText(p.x, p.y - 114, 'GIÁNG LONG THẬP BÁT CHƯỞNG!', '#fde047', 21);
+        this.giangLongUsedSubIds.clear();
+        this.persistManualPlayerState();
+        break;
+      }
 
-        if (vfx.delivery === 'heal_nova') {
+      default: {
+        const vfx =
+          parsedToggleVfx ??
+          parseVfxFromVietnameseDesc(tpl.vfxDescription || tpl.shortDesc, tpl.name);
+        if (vfx.isToggleAura) {
+          this.applySkillSelfBuffsIfNeeded(skill.uid, skill.skillId, vfx, stats.maxHp, dmg);
+          this.activateToggleAura(skill.skillId, tpl.name, vfx, tpl.range || 320, skill.level, dmg);
+          this.spawnParsedSummons(vfx, tpl.name, aim, dmg, stats);
+          break;
+        }
+        if (vfx.appliesGiantDragonTrail) {
+          this.launchGiantGoldenDragon(aim, Math.max(120, Math.round(dmg * 3.4)), vfx);
+          break;
+        }
+        if (vfx.appliesDragonRide) {
+          this.activateDragonRide(vfx, aim, Math.max(20, dmg));
+          this.applySkillSelfBuffsIfNeeded(skill.uid, skill.skillId, vfx, stats.maxHp, dmg);
+          break;
+        }
+        if (vfx.appliesBackSweep) {
+          this.performBackDragonSweep(aim + Math.PI, Math.max(30, Math.round(dmg * 1.2)), vfx);
+        }
+        this.applySkillDashIfNeeded(vfx, aim);
+        this.applySkillSelfBuffsIfNeeded(skill.uid, skill.skillId, vfx, stats.maxHp, dmg);
+
+        if (vfx.appliesProtectVortex) {
+          this.executeParsedProtectVortex(vfx, aim, Math.max(24, dmg), skill.level);
+        }
+        if (vfx.appliesFanBurst) {
+          this.executeParsedFanBurst(vfx, aim, Math.max(24, dmg), skill.level);
+        }
+
+        const nearTarget = targetWorld ? null : this.findNearestMonster(tpl.range || 320);
+        const isFrontPull = Boolean(
+          vfx.appliesPull && (vfx.pullToFront || (vfx.appliesPullItems && !vfx.followPlayer))
+        );
+        const followPlayer = Boolean(vfx.followPlayer || vfx.isMagnet) && !isFrontPull;
+        const cx = followPlayer
+          ? p.x
+          : isFrontPull
+            ? this.clampWorldX(p.x + Math.cos(aim) * 76)
+            : targetWorld
+              ? targetWorld.x
+              : nearTarget
+                ? nearTarget.x
+                : this.clampWorldX(p.x + Math.cos(aim) * Math.min(220, (tpl.range || 280) * 0.65));
+        const cy = followPlayer
+          ? p.y
+          : isFrontPull
+            ? this.clampWorldY(p.y + Math.sin(aim) * 76)
+            : targetWorld
+              ? targetWorld.y
+              : nearTarget
+                ? nearTarget.y
+                : this.clampWorldY(p.y + Math.sin(aim) * Math.min(220, (tpl.range || 280) * 0.65));
+
+        if (vfx.healsPlayer || vfx.delivery === 'heal_nova') {
           const healAmt = Math.round(
-            (tpl.healAmount ?? 95) * (1 + (skill.level - 1) * 0.25) +
+            (tpl.healAmount ?? Math.max(70, Math.round(stats.maxHp * 0.14))) *
+              (1 + (skill.level - 1) * 0.25) +
               Math.max(0, stats.int - 30) * 1.4
           );
           const beforeHp = p.hp;
@@ -4493,6 +5989,7 @@ export class ChibiGameEngine {
           this.spawnFloatingText(p.x, p.y - 92, `+${gained > 0 ? gained : healAmt} HP`, '#34d399', 17);
           const healR = 135 + skill.level * 8;
           for (const mn of this.minions) {
+            if (mn.isDead || mn.recalled) continue;
             if (Math.hypot(mn.x - p.x, mn.y - p.y) <= healR) {
               mn.hp = Math.min(mn.maxHp, mn.hp + Math.round(healAmt * 0.8));
             }
@@ -4502,107 +5999,120 @@ export class ChibiGameEngine {
               cl.hp = Math.min(cl.maxHp, cl.hp + Math.round(healAmt * 0.8));
             }
           }
-          this.areas.push({
-            id: this.nextId++,
-            kind: 'keyword_vfx',
-            vfxProfile: vfx,
-            x: p.x,
-            y: p.y,
-            radius: healR,
-            damage: 0,
-            life: 1.15,
-            maxLife: 1.15,
-            delay: 0,
-            triggered: true,
-            color: vfx.primaryColor,
-            tickTimer: 0,
-            seed: Math.random() * 100,
-          });
           this.spawnRingParticle(p.x, p.y, vfx.primaryColor, healR);
           this.spawnPetals(p.x, p.y - 24, vfx.glowColor, 14, 150);
-        } else if (vfx.delivery === 'projectile') {
-          const speed = vfx.tags.includes('dragon') ? 470 : 560;
-          const projR = (vfx.tags.includes('dragon') ? 42 : 34) + skill.level * 3;
-          const maxLife = Math.max(0.7, (tpl.range || 340) / speed);
-          this.spawnProjectilePooled({
-            id: this.nextId++,
-            x: p.x + Math.cos(aim) * 26,
-            y: p.y + Math.sin(aim) * 26 - 12,
-            vx: Math.cos(aim) * speed,
-            vy: Math.sin(aim) * speed,
-            angle: aim,
-            radius: projR,
-            damage: Math.max(24, dmg),
-            color: vfx.primaryColor,
-            glow: vfx.glowColor,
-            life: maxLife,
-            maxLife,
-            pierce: true,
-            homing: vfx.tags.includes('dragon'),
-            kind: 'keyword_vfx',
-            vfxProfile: vfx,
-          });
-          this.spawnRingParticle(p.x + Math.cos(aim) * 28, p.y + Math.sin(aim) * 28, vfx.primaryColor, 54);
-          this.shakeMag = Math.max(this.shakeMag, 4.2);
+          if (vfx.delivery === 'heal_nova') {
+            const areaDur =
+              vfx.durationSec !== undefined
+                ? Math.max(1.0, Math.min(60, vfx.durationSec))
+                : vfx.appliesPull
+                  ? 2.2
+                  : 1.15;
+            this.spawnParsedKeywordArea(vfx, p.x, p.y, healR, 0, areaDur, {
+              followPlayer: true,
+            });
+            if (
+              vfx.appliesPull ||
+              vfx.appliesKnockback ||
+              vfx.appliesStun ||
+              vfx.appliesSlow ||
+              vfx.appliesSilence ||
+              vfx.appliesBlind ||
+              vfx.appliesArmorBreak ||
+              vfx.dotKind
+            ) {
+              for (const m of this.monsters) {
+                if (!m.alive) continue;
+                if (Math.hypot(m.x - p.x, m.y - p.y) <= healR + m.radius) {
+                  this.applySkillKeywordEffectsToMonster(m, vfx, p.x, p.y, Math.max(20, dmg));
+                }
+              }
+            }
+          }
+        }
+
+        if (!vfx.isToggleAura && !vfx.isMagnet && this.tryExecuteModularSkill(vfx, cx, cy, Math.max(24, dmg), skill.level, stats.maxHp, aim)) {
+          if (vfx.hasSummon) {
+            this.spawnParsedSummons(vfx, tpl.name, aim, Math.max(24, dmg), stats);
+          }
+          break;
+        }
+
+        if (vfx.delivery === 'projectile') {
+          this.spawnParsedProjectiles(vfx, aim, Math.max(24, dmg), tpl.range || 360, skill.level);
+          if (vfx.appliesPull || vfx.appliesPullItems || vfx.appliesDragonRain) {
+            const auxR = 148 + skill.level * 6;
+            const auxDur = Math.max(1.8, Math.min(60, vfx.durationSec ?? 2.4));
+            this.spawnParsedKeywordArea(vfx, cx, cy, auxR, Math.max(14, Math.round(dmg * 0.4)), auxDur, {
+              followPlayer,
+              isMagnet: Boolean(vfx.isMagnet),
+              appliesDragonRain: Boolean(vfx.appliesDragonRain),
+              pullStrength: isFrontPull ? 360 : vfx.pullStrength,
+            });
+          }
         } else if (vfx.delivery === 'strike') {
           const strikeRadius = 96 + skill.level * 6;
-          this.areas.push({
-            id: this.nextId++,
-            kind: 'keyword_vfx',
-            vfxProfile: vfx,
-            x: cx,
-            y: cy,
-            radius: strikeRadius,
-            damage: Math.max(28, dmg),
-            life: 0.72,
-            maxLife: 0.72,
+          const strikeLife =
+            vfx.durationSec !== undefined
+              ? Math.max(1.0, Math.min(60, vfx.durationSec))
+              : vfx.appliesPull
+                ? 2.2
+                : 0.72;
+          this.spawnParsedKeywordArea(vfx, cx, cy, strikeRadius, Math.max(28, dmg), strikeLife, {
             delay: 0.14,
-            maxDelay: 0.14,
             triggered: false,
-            color: vfx.primaryColor,
-            tickTimer: 0,
-            seed: Math.random() * 100,
+            followPlayer,
+            isMagnet: Boolean(vfx.isMagnet),
+            pullStrength: isFrontPull ? 360 : vfx.pullStrength,
           });
           this.spawnRingParticle(cx, cy, vfx.primaryColor, strikeRadius);
           this.shakeMag = Math.max(this.shakeMag, 4.5);
-        } else if (vfx.delivery === 'area_dot') {
-          const dotRadius = 118 + skill.level * 6;
-          this.areas.push({
-            id: this.nextId++,
-            kind: 'keyword_vfx',
-            vfxProfile: vfx,
-            x: cx,
-            y: cy,
-            radius: dotRadius,
-            damage: Math.max(16, Math.round(dmg * 0.44)),
-            life: 4.0,
-            maxLife: 4.0,
-            delay: 0,
-            triggered: true,
-            color: vfx.primaryColor,
-            tickTimer: 0.08,
-            seed: Math.random() * 100,
-          });
+        } else if (vfx.delivery === 'area_dot' || vfx.appliesDragonRain || followPlayer) {
+          const dotRadius =
+            vfx.isMagnet
+              ? Math.max(170, Math.min(340, Math.round((tpl.range || 300) * 0.68) + skill.level * 6))
+              : 128 + skill.level * 6;
+          const areaDur =
+            vfx.durationSec !== undefined
+              ? Math.max(1.2, Math.min(60, vfx.durationSec))
+              : 4.5;
+          const isRain = Boolean(vfx.appliesDragonRain);
+          this.spawnParsedKeywordArea(
+            vfx,
+            cx,
+            cy,
+            dotRadius,
+            Math.max(16, Math.round(dmg * 0.44)),
+            areaDur,
+            {
+              followPlayer,
+              isMagnet: Boolean(vfx.isMagnet),
+              appliesDragonRain: isRain,
+              pullStrength: isFrontPull ? 360 : vfx.pullStrength,
+            }
+          );
+          if (!isRain) {
+            for (const m of this.monsters) {
+              if (!m.alive) continue;
+              if (Math.hypot(m.x - cx, m.y - cy) <= dotRadius + m.radius) {
+                this.applySkillKeywordEffectsToMonster(m, vfx, cx, cy, Math.max(20, dmg));
+              }
+            }
+          }
           this.spawnRingParticle(cx, cy, vfx.primaryColor, dotRadius);
           this.shakeMag = Math.max(this.shakeMag, 3.0);
-        } else {
-          // area_burst
-          const burstRadius = 126 + skill.level * 6;
-          this.areas.push({
-            id: this.nextId++,
-            kind: 'keyword_vfx',
-            vfxProfile: vfx,
-            x: cx,
-            y: cy,
-            radius: burstRadius,
-            damage: Math.max(26, dmg),
-            life: 0.85,
-            maxLife: 0.85,
-            delay: 0,
-            triggered: true,
-            color: vfx.primaryColor,
-            tickTimer: 0,
-            seed: Math.random() * 100,
+        } else if (vfx.delivery !== 'heal_nova' && !vfx.appliesProtectVortex && !vfx.appliesFanBurst) {
+          const burstRadius = isFrontPull ? 155 + skill.level * 6 : 128 + skill.level * 6;
+          const burstLife =
+            vfx.durationSec !== undefined
+              ? Math.max(0.85, Math.min(60, vfx.durationSec))
+              : vfx.appliesPull
+                ? 2.2
+                : 0.85;
+          this.spawnParsedKeywordArea(vfx, cx, cy, burstRadius, Math.max(26, dmg), burstLife, {
+            followPlayer,
+            isMagnet: Boolean(vfx.isMagnet),
+            pullStrength: isFrontPull ? 360 : vfx.pullStrength,
           });
           this.spawnRingParticle(cx, cy, vfx.primaryColor, burstRadius);
           this.spawnSparks(cx, cy, vfx.glowColor, 14, 180);
@@ -4610,20 +6120,24 @@ export class ChibiGameEngine {
             if (!m.alive) continue;
             if (Math.hypot(m.x - cx, m.y - cy) <= burstRadius + m.radius) {
               const ang = Math.atan2(m.y - cy, m.x - cx);
+              const hitDmg = Math.max(26, dmg);
               this.damageMonster(
                 m,
-                Math.max(26, dmg),
+                hitDmg,
                 true,
                 ang,
-                vfx.appliesKnockback ? 240 : 120,
+                vfx.appliesPull ? 20 : vfx.appliesKnockback ? 240 : 120,
                 true,
-                'player'
+                'player',
+                Boolean(vfx.appliesExecute)
               );
-              if (vfx.appliesSlow) m.chilledTimer = Math.max(m.chilledTimer, 2.5);
+              this.applySkillKeywordEffectsToMonster(m, vfx, cx, cy, hitDmg);
             }
           }
           this.shakeMag = Math.max(this.shakeMag, 5.2);
         }
+
+        this.spawnParsedSummons(vfx, tpl.name, aim, Math.max(20, dmg), stats);
         break;
       }
     }
@@ -4783,11 +6297,29 @@ export class ChibiGameEngine {
       this.smithyGateOpen >= 0.72 &&
       inSmithyExitBand;
 
+    const inTrainingCitadelBand = Math.abs(ent.y - TRAINING_GATE_CITADEL_Y) < TRAINING_GATE_HALF_H - 12;
+    const trainingCitadelPassable =
+      isPlayer &&
+      this.zone === 'citadel' &&
+      this.trainingGateOpen >= 0.72 &&
+      inTrainingCitadelBand;
+
+    const inTrainingExitBand = Math.abs(ent.y - TRAINING_EXIT_GATE_Y) < TRAINING_GATE_HALF_H - 12;
+    const trainingExitPassable =
+      isPlayer &&
+      this.zone === 'training' &&
+      this.trainingGateOpen >= 0.72 &&
+      inTrainingExitBand;
+
     const radInset = this.zone === 'custom' && this.customCellSize <= 56 ? ent.radius * 0.25 : ent.radius * 0.4;
     const minX =
-      this.zone === 'graveyard' && gatePassable ? 12 : wallPad + radInset;
+      (this.zone === 'graveyard' && gatePassable) || trainingCitadelPassable
+        ? 12
+        : wallPad + radInset;
     const maxX =
-      this.zone === 'citadel' && gatePassable ? w - 12 : w - wallPad - radInset;
+      (this.zone === 'citadel' && gatePassable) || trainingExitPassable
+        ? w - 12
+        : w - wallPad - radInset;
     const minY = farmExitPassable || smithyCitadelPassable ? 12 : wallPad + radInset;
     const maxY = farmCitadelPassable || smithyExitPassable ? h - 12 : h - wallPad - radInset;
 
@@ -4837,6 +6369,20 @@ export class ChibiGameEngine {
         }
       }
     }
+
+    // Solid collision footprint for Kệ Sách Võ Công in Training Room
+    if (this.zone === 'training') {
+      const dx = ent.x - TRAINING_BOOKSHELF_X;
+      const dy = ent.y - TRAINING_BOOKSHELF_Y;
+      const dist = Math.hypot(dx, dy);
+      const minDist = TRAINING_BOOKSHELF_RADIUS + ent.radius * 0.72;
+      if (dist < minDist) {
+        const nx = dist > 0.001 ? dx / dist : 0;
+        const ny = dist > 0.001 ? dy / dist : 1;
+        ent.x = TRAINING_BOOKSHELF_X + nx * minDist;
+        ent.y = TRAINING_BOOKSHELF_Y + ny * minDist;
+      }
+    }
   }
 
   private updateGateAndTransition(dt: number) {
@@ -4857,14 +6403,21 @@ export class ChibiGameEngine {
         this.initMonstersForZone();
         this.slashes = [];
         this.clearProjectilesPooled();
+        this.vfxPool.clear();
         this.areas = [];
+        this.modularStructures = [];
+        this.playerHiddenInShelter = false;
         this.attackingHold = false;
         this.skillDragTarget = null;
         this.player.vx = 0;
         this.player.vy = 0;
+        this.heroFlightTimer = 0;
+        this.heroFlightZ = 0;
+        this.resetDragonRideState();
         this.gateOpen = 0.95;
         this.farmGateOpen = 0.95;
         this.smithyGateOpen = 0.95;
+        this.trainingGateOpen = 0.95;
         this.farmGateNotice = null;
         this.farmGateDeniedCooldown = false;
         this.smithyGateDeniedCooldown = false;
@@ -4882,6 +6435,11 @@ export class ChibiGameEngine {
             this.player.y = 104;
             this.player.facing = 1;
             this.player.aimAngle = Math.PI / 2;
+          } else if (prevZone === 'training') {
+            this.player.x = 112;
+            this.player.y = TRAINING_GATE_CITADEL_Y;
+            this.player.facing = 1;
+            this.player.aimAngle = 0;
           } else if (prevZone === 'custom' && this.lastEnteredCitadelPortal) {
             const ret = this.lastEnteredCitadelPortal;
             const dx = CITADEL_W * 0.5 - ret.citadelX;
@@ -4906,6 +6464,18 @@ export class ChibiGameEngine {
             const ang = (idx / Math.max(1, this.minions.length)) * Math.PI * 0.9 - Math.PI * 0.45;
             mn.x = this.player.x + Math.cos(ang) * 32;
             mn.y = this.player.y + Math.sin(ang) * 34;
+            mn.vx = 0;
+            mn.vy = 0;
+          });
+        } else if (dest === 'training') {
+          this.player.x = TRAINING_EXIT_GATE_X - 115;
+          this.player.y = TRAINING_EXIT_GATE_Y;
+          this.player.facing = -1;
+          this.player.aimAngle = Math.PI;
+          this.minions.forEach((mn, idx) => {
+            const ang = (idx / Math.max(1, this.minions.length)) * Math.PI * 0.9 - Math.PI * 0.45;
+            mn.x = this.player.x + Math.cos(ang) * 38;
+            mn.y = this.player.y + Math.sin(ang) * 38;
             mn.vx = 0;
             mn.vy = 0;
           });
@@ -5146,6 +6716,45 @@ export class ChibiGameEngine {
           }
         }
       }
+
+      // West Training Room Gate inside Citadel (open to all professions)
+      const distToTrainingGate = Math.hypot(
+        this.player.x - TRAINING_GATE_CITADEL_X,
+        this.player.y - TRAINING_GATE_CITADEL_Y
+      );
+      const targetTrainOpen = distToTrainingGate < 175 ? 1 : 0;
+      this.trainingGateOpen += (targetTrainOpen - this.trainingGateOpen) * Math.min(1, 5.5 * dt);
+      if (
+        this.active &&
+        !this.playerDead &&
+        this.transitionPhase === 'none' &&
+        this.trainingGateOpen >= 0.72 &&
+        this.player.x <= 48 &&
+        Math.abs(this.player.y - TRAINING_GATE_CITADEL_Y) < TRAINING_GATE_HALF_H - 10
+      ) {
+        this.transitionPhase = 'out';
+        this.pendingZone = 'training';
+        return;
+      }
+    } else if (this.zone === 'training') {
+      const distToExit = Math.hypot(
+        this.player.x - TRAINING_EXIT_GATE_X,
+        this.player.y - TRAINING_EXIT_GATE_Y
+      );
+      const targetTrainExitOpen = distToExit < 175 ? 1 : 0;
+      this.trainingGateOpen += (targetTrainExitOpen - this.trainingGateOpen) * Math.min(1, 5.5 * dt);
+      if (
+        this.active &&
+        !this.playerDead &&
+        this.transitionPhase === 'none' &&
+        this.trainingGateOpen >= 0.72 &&
+        this.player.x >= TRAINING_W - 48 &&
+        Math.abs(this.player.y - TRAINING_EXIT_GATE_Y) < TRAINING_GATE_HALF_H - 10
+      ) {
+        this.transitionPhase = 'out';
+        this.pendingZone = 'citadel';
+        return;
+      }
     } else if (this.zone === 'farm') {
       const distToExit = Math.hypot(
         this.player.x - FARM_EXIT_GATE_X,
@@ -5330,9 +6939,86 @@ export class ChibiGameEngine {
     knockAngle: number,
     knockForce: number,
     canDrop: boolean,
-    source: 'player' | 'skill_necro' | 'minion' = 'player'
+    source: 'player' | 'skill_necro' | 'minion' = 'player',
+    appliesExecute = false
   ) {
     if (!m.alive) return;
+
+    // Armor Break / Phá giáp amplifies incoming damage
+    if ((m.armorBreakTimer ?? 0) > 0 && (m.armorBreakPct ?? 0) > 0) {
+      dmg = Math.round(dmg * (1 + Math.min(0.85, (m.armorBreakPct ?? 35) / 100)));
+    }
+
+    // Execute / Kết liễu doubles crit damage when target HP < 30%
+    let isExecuteProc = false;
+    if (appliesExecute && m.hp / Math.max(1, m.maxHp) < 0.3) {
+      isExecuteProc = true;
+      dmg = Math.round(dmg * (crit ? 2.0 : 2.5));
+      crit = true;
+    }
+
+    // Lifesteal & ManaSteal recovery + pooled homing orbs
+    if (source === 'player' && dmg > 0 && !this.playerDead && this.activeBuffs.length > 0) {
+      const bonuses = this.getActiveBuffBonuses();
+      const stats = this.getEffectiveStats();
+      if (bonuses.lifestealPct > 0) {
+        const healAmt = Math.max(1, Math.round((dmg * bonuses.lifestealPct) / 100));
+        if (this.player.hp < stats.maxHp) {
+          this.player.hp = Math.min(stats.maxHp, this.player.hp + healAmt);
+        }
+        this.vfxPool.emitLeechOrb(m.x, m.y - 24 * m.scale, 'hp', 2);
+      }
+      if (bonuses.manaStealPct > 0) {
+        const mpAmt = Math.max(1, Math.round((dmg * bonuses.manaStealPct) / 100));
+        if (this.player.mp < stats.maxMp) {
+          this.player.mp = Math.min(stats.maxMp, this.player.mp + mpAmt);
+        }
+        this.vfxPool.emitLeechOrb(m.x, m.y - 28 * m.scale, 'mp', 2);
+      }
+    }
+
+    if (m.isTrainingDummy) {
+      m.hp = Math.max(1, m.hp - dmg);
+      m.hitFlash = 0.16;
+      m.vx += Math.cos(knockAngle) * knockForce;
+      m.vy += Math.sin(knockAngle) * knockForce;
+      const now = this.elapsed;
+      const hasActiveDot =
+        (m.burnTimer ?? 0) > 0 ||
+        (m.poisonTimer ?? 0) > 0 ||
+        (m.bleedTimer ?? 0) > 0 ||
+        (m.internalInjuryTimer ?? 0) > 0;
+      if (!m.dummyWindowStart || (now - (m.dummyLastHitAt ?? 0) > 4.5 && !hasActiveDot)) {
+        m.dummyWindowStart = now;
+        m.dummyWindowDamage = 0;
+      }
+      m.dummyLastHitAt = now;
+      m.dummyTotalDamage = (m.dummyTotalDamage ?? 0) + dmg;
+      m.dummyWindowDamage = (m.dummyWindowDamage ?? 0) + dmg;
+      m.dummyDps = Math.round(
+        m.dummyWindowDamage / Math.max(0.6, now - m.dummyWindowStart)
+      );
+      m.dummyHealTimer = 2.6;
+      m.dummyIdleResetTimer = 2.6;
+
+      chibiAudio.hit(crit);
+      this.spawnFloatingText(
+        m.x + (Math.random() - 0.5) * 20,
+        m.y - 54 * m.scale,
+        isExecuteProc ? `KẾT LIỄU ${dmg}!` : crit ? `${dmg}!` : `${dmg}`,
+        isExecuteProc ? '#f43f5e' : crit ? '#fde047' : '#ffffff',
+        isExecuteProc ? 24 : crit ? 22 : 15
+      );
+      this.spawnSparks(
+        m.x,
+        m.y - 18,
+        isExecuteProc ? '#f43f5e' : crit ? '#fde047' : '#f59e0b',
+        crit ? 12 : 6,
+        crit ? 200 : 130
+      );
+      return;
+    }
+
     m.hp = Math.max(0, m.hp - dmg);
     m.hitFlash = 0.14;
     m.vx += Math.cos(knockAngle) * knockForce;
@@ -5345,24 +7031,20 @@ export class ChibiGameEngine {
     }
 
     chibiAudio.hit(crit);
-    if (source === 'player' && dmg > 0 && !this.playerDead && this.activeBuffs.length > 0) {
-      const lsPct = this.getActiveBuffBonuses().lifestealPct;
-      if (lsPct > 0) {
-        const stats = this.getEffectiveStats();
-        const healAmt = Math.max(1, Math.round((dmg * lsPct) / 100));
-        if (this.player.hp < stats.maxHp) {
-          this.player.hp = Math.min(stats.maxHp, this.player.hp + healAmt);
-        }
-      }
-    }
     this.spawnFloatingText(
       m.x + (Math.random() - 0.5) * 20,
       m.y - 54 * m.scale,
-      crit ? `${dmg}!` : `${dmg}`,
-      crit ? '#fde047' : '#ffffff',
-      crit ? 22 : 15
+      isExecuteProc ? `KẾT LIỄU ${dmg}!` : crit ? `${dmg}!` : `${dmg}`,
+      isExecuteProc ? '#f43f5e' : crit ? '#fde047' : '#ffffff',
+      isExecuteProc ? 24 : crit ? 22 : 15
     );
-    this.spawnSparks(m.x, m.y - 18, crit ? '#fde047' : '#fb7185', crit ? 14 : 7, crit ? 220 : 140);
+    this.spawnSparks(
+      m.x,
+      m.y - 18,
+      isExecuteProc ? '#f43f5e' : crit ? '#fde047' : '#fb7185',
+      crit ? 14 : 7,
+      crit ? 220 : 140
+    );
 
     // Equipment & Skill drops disabled — only bone material drops on death!
     void canDrop;
@@ -5423,8 +7105,8 @@ export class ChibiGameEngine {
         speed: m.speed,
         damage: m.damage,
         attackRange: m.attackRange,
-        life: 10,
-        maxLife: 10,
+        life: 15,
+        maxLife: 15,
         fallProg: 0,
         killedByPlayer,
         summonTried: false,
@@ -6316,6 +7998,8 @@ export class ChibiGameEngine {
     this.clearProjectilesPooled();
     this.bossTelegraphs = [];
     this.areas = [];
+    this.modularStructures = [];
+    this.playerHiddenInShelter = false;
     this.attackingHold = false;
     this.skillDragTarget = null;
     this.cutsceneNpcs = [];
@@ -6339,6 +8023,8 @@ export class ChibiGameEngine {
     this.clearProjectilesPooled();
     this.bossTelegraphs = [];
     this.areas = [];
+    this.modularStructures = [];
+    this.playerHiddenInShelter = false;
     this.attackingHold = false;
     this.skillDragTarget = null;
     this.cutsceneNpcs = [];
@@ -6974,6 +8660,7 @@ export class ChibiGameEngine {
       this.updateSmithyWorkers(dt);
     }
     this.updateCustomNpcs(dt);
+    this.updateModularStructures(dt);
     this.updateEffects(dt);
     this.updateCamera(dt);
 
@@ -7094,10 +8781,22 @@ export class ChibiGameEngine {
         }
       }
 
-      if (mn.hp <= 0) {
-        this.spawnRingParticle(mn.x, mn.y, '#10b981', 50 * mn.scale);
-        this.spawnSparks(mn.x, mn.y - 16, '#34d399', 8, 120);
-        this.minions.splice(i, 1);
+      if (mn.recalled) continue;
+
+      if (mn.hp <= 0 && !mn.isDead) {
+        mn.isDead = true;
+        mn.hp = 0;
+        mn.vx = 0;
+        mn.vy = 0;
+        this.spawnRingParticle(mn.x, mn.y, '#ef4444', 45 * mn.scale);
+        this.spawnSparks(mn.x, mn.y - 16, '#f87171', 8, 100);
+        this.spawnFloatingText(mn.x, mn.y - 40, `${mn.name} đã tử trận!`, '#f87171', 12);
+        continue;
+      }
+
+      if (mn.isDead) {
+        mn.vx = 0;
+        mn.vy = 0;
         continue;
       }
 
@@ -7152,8 +8851,9 @@ export class ChibiGameEngine {
       }
 
       const auraSpeedMult = (mn.auraBuffTimer ?? 0) > 0 ? 1.28 : 1.0;
+      const trailSpeedMult = this.isPointOnSpeedTrail(mn.x, mn.y) ? 1.5 : 1.0;
       const auraDmgMult = (mn.auraBuffTimer ?? 0) > 0 ? 1.25 : 1.0;
-      const effSpeed = Math.max(mn.speed, p.baseSpd * 0.72) * auraSpeedMult;
+      const effSpeed = Math.max(mn.speed, p.baseSpd * 0.72) * auraSpeedMult * trailSpeedMult;
       const effDamage = Math.round(mn.damage * auraDmgMult);
 
       if (distOwner > 360) {
@@ -7179,6 +8879,7 @@ export class ChibiGameEngine {
           this.spawnRingParticle(mn.x, mn.y, '#ef4444', 180);
           this.spawnFloatingText(mn.x, mn.y - 102, 'Aura Huyết Xương!', '#fca5a5', 14);
           for (const ally of this.minions) {
+            if (ally.isDead || ally.recalled) continue;
             if (Math.hypot(ally.x - mn.x, ally.y - mn.y) <= 440) {
               ally.auraBuffTimer = 10.0;
             }
@@ -7797,7 +9498,8 @@ export class ChibiGameEngine {
       }
 
       const stats = this.getEffectiveStats();
-      const moveSpeed = stats.spd * (this.heroFlightTimer > 0 ? 1.65 : 1);
+      const trailBoost = this.isPointOnSpeedTrail(p.x, p.y) ? 1.5 : 1.0;
+      const moveSpeed = stats.spd * (this.heroFlightTimer > 0 ? 1.65 : 1) * trailBoost;
       const targetVx = input.x * moveSpeed;
       const targetVy = input.y * moveSpeed;
       const hasInput = Math.hypot(input.x, input.y) > 0.05;
@@ -7815,16 +9517,46 @@ export class ChibiGameEngine {
       const speed = Math.hypot(p.vx, p.vy);
       const speedNorm = Math.min(1, speed / moveSpeed);
       this.fpMoveSpeedNorm += (speedNorm - this.fpMoveSpeedNorm) * Math.min(1, 12 * dt);
-      if (speed > 26) {
+      if (speed > 18) {
         this.fpBobPhase += dt * (10 + speedNorm * 4);
       }
-      if (Math.abs(input.x) > 0.08) {
+      if (Math.abs(input.x) > 0.03) {
         p.facing = input.x > 0 ? 1 : -1;
+      } else if (Math.abs(p.vx) > 6 && p.attackTimer <= 0 && this.swordSwingTimer <= 0) {
+        p.facing = p.vx > 0 ? 1 : -1;
       }
-      if (speed > 26) {
-        p.walkPhase += dt * (12.5 + speed * 0.015);
-        p.tilt += ((p.vx / moveSpeed) * 0.035 - p.tilt) * Math.min(1, 14 * dt);
-        if (Math.random() < 0.34) {
+      if (speed > 10) {
+        p.walkPhase += dt * (12.5 + speed * 0.016);
+        p.tilt += ((p.vx / moveSpeed) * 0.045 - p.tilt) * Math.min(1, 14 * dt);
+        const hasHaste = this.activeBuffs.some((b) => b.buffKind === 'haste' || b.spdPct >= 30);
+        if (hasHaste) {
+          if (Math.random() < 0.65) {
+            this.vfxPool.emitParticle(
+              p.x + (Math.random() - 0.5) * 20,
+              p.y - 8 - Math.random() * 26,
+              -p.vx * 0.55,
+              -p.vy * 0.55,
+              4.2,
+              '#67e8f9',
+              0.24,
+              'wind_streak'
+            );
+          }
+          if (Math.random() < 0.35) {
+            this.afterimages.push({
+              x: p.x,
+              y: p.y,
+              facing: p.facing,
+              tilt: p.tilt,
+              scaleX: p.squashX,
+              scaleY: p.squashY,
+              alpha: 0.38,
+              tint: '#22d3ee',
+              pose: 'run',
+            });
+          }
+        }
+        if (speed > 26 && Math.random() < 0.34) {
           this.spawnParticlePooled({
             x: p.x + (Math.random() - 0.5) * 16,
             y: p.y + 3,
@@ -7849,12 +9581,97 @@ export class ChibiGameEngine {
       p.squashY += (1 - p.squashY) * Math.min(1, 14 * dt);
     }
 
-    // Sub-skill flight_dash elevation & safe obstacle resolution on landing
+    // Sub-skill flight_dash & Dragon Ride elevation, mobile hitbox, and safe obstacle resolution on landing
     if (this.heroFlightTimer > 0) {
       const prevFlight = this.heroFlightTimer;
       this.heroFlightTimer = Math.max(0, this.heroFlightTimer - dt);
-      this.heroFlightZ += (44 - this.heroFlightZ) * Math.min(1, 10 * dt);
-      if (Math.random() < 0.35) {
+      const targetZ = this.heroDragonRideActive ? 48 : 44;
+      this.heroFlightZ += (targetZ - this.heroFlightZ) * Math.min(1, 10 * dt);
+
+      if (this.heroDragonRideActive) {
+        this.heroDragonRidePhase += dt;
+        this.heroDragonRideMountTimer = Math.max(0, this.heroDragonRideMountTimer - dt);
+
+        // Smoothly steer the dragon underneath the player toward movement velocity
+        const spd = Math.hypot(p.vx, p.vy);
+        if (spd > 28) {
+          const desiredAng = Math.atan2(p.vy, p.vx);
+          const diff = this.normalizeAngle(desiredAng - this.heroDragonRideAngle);
+          this.heroDragonRideAngle = this.normalizeAngle(
+            this.heroDragonRideAngle + diff * Math.min(1, 11 * dt)
+          );
+        }
+
+        // Subtle pooled ember trail behind the riding dragon
+        if (Math.random() < 0.45) {
+          const backAng = this.heroDragonRideAngle + Math.PI;
+          const distBack = 32 + Math.random() * 90;
+          const tx = p.x + Math.cos(backAng) * distBack + (Math.random() - 0.5) * 26;
+          const ty = p.y - this.heroFlightZ * 0.5 + Math.sin(backAng) * distBack * 0.72 + (Math.random() - 0.5) * 16;
+          this.vfxPool.emitParticle(
+            tx,
+            ty,
+            Math.cos(backAng) * (35 + Math.random() * 45),
+            Math.sin(backAng) * (24 + Math.random() * 35) - 18,
+            4 + Math.random() * 4,
+            Math.random() < 0.5 ? '#fde047' : '#f97316',
+            0.35 + Math.random() * 0.2,
+            'flame'
+          );
+        }
+
+        // Tick down per-monster 0.5s damage cooldowns
+        for (const [mid, cd] of this.heroDragonRideHitCd) {
+          const next = cd - dt;
+          if (next <= 0) this.heroDragonRideHitCd.delete(mid);
+          else this.heroDragonRideHitCd.set(mid, next);
+        }
+
+        // Moving dragon-body corridor hitbox (head forward to tail behind)
+        const cosA = Math.cos(this.heroDragonRideAngle);
+        const sinA = Math.sin(this.heroDragonRideAngle);
+        const ax = p.x + cosA * 56;
+        const ay = p.y + sinA * 56;
+        const bx = p.x - cosA * 155;
+        const by = p.y - sinA * 155;
+        const abx = bx - ax;
+        const aby = by - ay;
+        const abLenSq = Math.max(1, abx * abx + aby * aby);
+        // Perpendicular unit vector for gentle lateral knockback to both sides
+        const nx = -sinA;
+        const ny = cosA;
+
+        for (const m of this.monsters) {
+          if (!m.alive) continue;
+          if ((this.heroDragonRideHitCd.get(m.id) ?? 0) > 0) continue;
+          const tProj = Math.max(0, Math.min(1, ((m.x - ax) * abx + (m.y - ay) * aby) / abLenSq));
+          const cx = ax + abx * tProj;
+          const cy = ay + aby * tProj;
+          if (Math.hypot(m.x - cx, m.y - cy) <= 58 + m.radius) {
+            this.heroDragonRideHitCd.set(m.id, 0.5);
+            const side = (m.x - cx) * nx + (m.y - cy) * ny >= 0 ? 1 : -1;
+            const pushAng = Math.atan2(ny * side, nx * side);
+            this.damageMonster(
+              m,
+              this.heroDragonRideDmg,
+              true,
+              pushAng,
+              125,
+              true,
+              'player'
+            );
+            if (this.heroDragonRideVfx) {
+              this.applySkillKeywordEffectsToMonster(
+                m,
+                this.heroDragonRideVfx,
+                cx,
+                cy,
+                this.heroDragonRideDmg
+              );
+            }
+          }
+        }
+      } else if (Math.random() < 0.35) {
         this.afterimages.push({
           x: p.x,
           y: p.y - this.heroFlightZ,
@@ -7867,9 +9684,16 @@ export class ChibiGameEngine {
           pose: 'run',
         });
       }
+
       if (prevFlight > 0 && this.heroFlightTimer <= 0) {
-        this.resolveCircleObstacles(p);
-        this.spawnRingParticle(p.x, p.y, this.heroFlightColor || '#38bdf8', 58);
+        const wasRiding = this.heroDragonRideActive;
+        this.resetDragonRideState();
+        if (wasRiding) {
+          this.resolvePlayerSafeLanding(p);
+        } else {
+          this.resolveCircleObstacles(p);
+        }
+        this.spawnRingParticle(p.x, p.y, this.heroFlightColor || '#f59e0b', wasRiding ? 72 : 58);
       }
     } else if (this.heroFlightZ > 0.1) {
       this.heroFlightZ = Math.max(0, this.heroFlightZ - 160 * dt);
@@ -8017,6 +9841,13 @@ export class ChibiGameEngine {
       this.nearAngelSword = false;
     }
 
+    if (this.zone === 'training' && this.active && !this.playerDead && this.transitionPhase === 'none') {
+      const distToShelf = Math.hypot(p.x - TRAINING_BOOKSHELF_X, p.y - TRAINING_BOOKSHELF_Y);
+      this.nearBookshelf = distToShelf <= TRAINING_BOOKSHELF_INTERACT_RADIUS;
+    } else {
+      this.nearBookshelf = false;
+    }
+
     this.updatePointerWorld();
   }
 
@@ -8151,6 +9982,33 @@ export class ChibiGameEngine {
       };
     }
 
+    if (this.zone === 'training') {
+      return {
+        zone: 'training',
+        worldW: TRAINING_W,
+        worldH: TRAINING_H,
+        conquered: true,
+        fogCols: 0,
+        fogRows: 0,
+        fogCellSize: FOG_CELL_SIZE,
+        fogBits: '',
+        playerX: this.player.x,
+        playerY: this.player.y,
+        gateX: TRAINING_EXIT_GATE_X - 40,
+        gateY: TRAINING_EXIT_GATE_Y,
+        obstacles: [
+          ...TRAINING_PROPS.map((pr) => ({ x: pr.x, y: pr.y, r: pr.radius })),
+          ...this.getCustomPropsForZone('training').map((pr) => ({ x: pr.x, y: pr.y, r: pr.radius })),
+        ],
+        markers: TRAINING_DUMMY_SPAWNS.map((d) => ({
+          x: d.x,
+          y: d.y,
+          kind: 'sub_boss' as const,
+          label: d.name,
+        })),
+      };
+    }
+
     if (this.zone === 'custom') {
       return {
         zone: 'custom',
@@ -8276,6 +10134,20 @@ export class ChibiGameEngine {
       }
       destX = Math.max(120, Math.min(SMITHY_W - 120, destX));
       destY = Math.max(150, Math.min(SMITHY_H - 80, destY));
+    } else if (this.zone === 'training') {
+      for (const prop of TRAINING_PROPS) {
+        const dx = destX - prop.x;
+        const dy = destY - prop.y;
+        const d = Math.hypot(dx, dy);
+        const minDist = prop.radius + this.player.radius + 14;
+        if (d < minDist) {
+          const ang = d > 0.01 ? Math.atan2(dy, dx) : 0;
+          destX = prop.x + Math.cos(ang) * minDist;
+          destY = prop.y + Math.sin(ang) * minDist;
+        }
+      }
+      destX = Math.max(76, Math.min(TRAINING_W - 76, destX));
+      destY = Math.max(76, Math.min(TRAINING_H - 76, destY));
     } else {
       for (const prop of CITADEL_PROPS) {
         const dx = destX - prop.x;
@@ -8599,21 +10471,168 @@ export class ChibiGameEngine {
     updateChain(this.capeRibbonRight, -4, -33, 1.8);
   }
 
-  private applyPlayerDamage(rawDmg: number, pushX: number, pushY: number) {
+  private applyPlayerDamage(
+    rawDmg: number,
+    pushX: number,
+    pushY: number,
+    attacker?: MonsterState | null
+  ) {
     const p = this.player;
-    if (this.playerDead || p.invulnTimer > 0) return;
+    if (this.playerDead || p.invulnTimer > 0 || this.playerHiddenInShelter) return;
+
+    // 1. Unstoppable / Bá thể negates incoming knockback
+    if (this.isPlayerUnstoppable()) {
+      pushX = 0;
+      pushY = 0;
+    }
+
     const stats = this.getEffectiveStats();
-    const reduced = Math.max(1, Math.round(rawDmg * (100 / (100 + stats.def * 0.6))));
-    p.hp = Math.max(0, p.hp - reduced);
-    p.hitFlash = 0.22;
+    let reduced = Math.max(1, Math.round(rawDmg * (100 / (100 + stats.def * 0.6))));
+
+    // 2. Counter Stance / Hộ thể phản kích: 75% damage reduction + circular blast + wide knockback
+    const counterIdx = this.activeBuffs.findIndex(
+      (b) => b.buffKind === 'counter' || (b.counterReducePct ?? 0) > 0
+    );
+    if (counterIdx !== -1) {
+      const cBuff = this.activeBuffs[counterIdx];
+      const redPct = Math.max(50, Math.min(90, cBuff.counterReducePct ?? 75));
+      reduced = Math.max(1, Math.round(reduced * (1 - redPct / 100)));
+      const rad = cBuff.counterRadius ?? 240;
+      const blastDmg = Math.max(45, cBuff.counterDamage ?? Math.round(stats.int * 2.4 + stats.atk));
+      const kbForce = cBuff.counterKnockback ?? 220;
+      this.activeBuffs.splice(counterIdx, 1);
+
+      this.vfxPool.emitRing(p.x, p.y - 20, rad, '#facc15', '#38bdf8', 0.55, 7, true);
+      this.vfxPool.emitRing(p.x, p.y - 20, rad * 0.72, '#ffffff', '#fde047', 0.4, 4, false);
+      this.shakeMag = Math.max(this.shakeMag, 9.5);
+      this.spawnFloatingText(p.x, p.y - 98, 'Hộ thể phản kích!', '#fde047', 16);
+
+      // Shockwave counter-blast beam toward attacker (no forced dragon)
+      const counterAng =
+        attacker ? Math.atan2(attacker.y - p.y, attacker.x - p.x) : p.aimAngle + Math.PI;
+      this.vfxPool.emitRing(
+        p.x + Math.cos(counterAng) * 68,
+        p.y - 16 + Math.sin(counterAng) * 52,
+        125,
+        '#facc15',
+        '#38bdf8',
+        0.4,
+        5,
+        true
+      );
+
+      for (const m of this.monsters) {
+        if (!m.alive) continue;
+        const dx = m.x - p.x;
+        const dy = m.y - p.y;
+        const d = Math.hypot(dx, dy);
+        if (d <= rad + m.radius) {
+          const ang = d > 0.01 ? Math.atan2(dy, dx) : p.facing > 0 ? 0 : Math.PI;
+          const tierMul = m.tier === 'boss' ? 0.55 : m.tier === 'sub_boss' ? 0.75 : 1;
+          const pushStep = kbForce * tierMul;
+          for (let s = 0; s < 3; s++) {
+            m.x += (Math.cos(ang) * pushStep) / 3;
+            m.y += (Math.sin(ang) * pushStep) / 3;
+            this.resolveCircleObstacles(m);
+          }
+          this.damageMonster(m, blastDmg, true, ang, 240 * tierMul, true, 'player');
+        }
+      }
+    }
+
+    // 3. Block / Chặn đòn / Đỡ đòn
+    const blockIdx = this.activeBuffs.findIndex(
+      (b) => b.buffKind === 'block' || (b.blockPct ?? 0) > 0
+    );
+    if (blockIdx !== -1 && reduced > 0) {
+      const bBuff = this.activeBuffs[blockIdx];
+      const bPct = Math.max(50, Math.min(100, bBuff.blockPct ?? 75));
+      reduced = bPct >= 100 ? 0 : Math.max(1, Math.round(reduced * (1 - bPct / 100)));
+      this.vfxPool.emitRing(p.x, p.y - 22, 58, '#fbbf24', '#ffffff', 0.32, 4, false);
+      for (let sp = 0; sp < 6; sp++) {
+        const a = Math.random() * Math.PI * 2;
+        this.vfxPool.emitParticle(
+          p.x + p.facing * 12,
+          p.y - 24,
+          Math.cos(a) * 180,
+          Math.sin(a) * 140 - 60,
+          3,
+          '#fde047',
+          0.26,
+          'spark'
+        );
+      }
+      this.spawnFloatingText(p.x, p.y - 84, 'Đỡ đòn!', '#fde047', 15);
+      const nextStacks = (bBuff.blockStacks ?? 1) - 1;
+      if (nextStacks <= 0) {
+        this.activeBuffs.splice(blockIdx, 1);
+      } else {
+        bBuff.blockStacks = nextStacks;
+      }
+    }
+
+    // 4. Reflect / Phản đòn
+    if (attacker && attacker.alive) {
+      let totalReflect = 0;
+      for (let i = 0; i < this.activeBuffs.length; i++) {
+        totalReflect += this.activeBuffs[i].reflectPct ?? 0;
+      }
+      if (totalReflect > 0) {
+        const reflectDmg = Math.max(5, Math.round((rawDmg * Math.min(120, totalReflect)) / 100));
+        this.vfxPool.emitBeam(
+          p.x,
+          p.y - 24,
+          attacker.x,
+          attacker.y - 24 * attacker.scale,
+          '#facc15',
+          '#c084fc',
+          0.36
+        );
+        const rAng = Math.atan2(attacker.y - p.y, attacker.x - p.x);
+        this.damageMonster(attacker, reflectDmg, false, rAng, 60, false, 'player');
+        this.spawnFloatingText(p.x, p.y - 90, 'Phản đòn!', '#e879f9', 13);
+      }
+    }
+
+    // 5. Shield / Giáp ảo absorption before HP loss
+    if (reduced > 0) {
+      let absorbedTotal = 0;
+      for (let i = this.activeBuffs.length - 1; i >= 0 && reduced > 0; i--) {
+        const sb = this.activeBuffs[i];
+        if ((sb.shieldHp ?? 0) > 0) {
+          const take = Math.min(sb.shieldHp!, reduced);
+          sb.shieldHp = Math.max(0, sb.shieldHp! - take);
+          reduced -= take;
+          absorbedTotal += take;
+          if (sb.shieldHp <= 0) {
+            this.vfxPool.emitRing(p.x, p.y - 22, 62, '#7dd3fc', '#ffffff', 0.35, 3, false);
+            this.activeBuffs.splice(i, 1);
+          }
+        }
+      }
+      if (absorbedTotal > 0) {
+        this.spawnFloatingText(p.x, p.y - 76, `Hấp thụ -${absorbedTotal}`, '#7dd3fc', 13);
+      }
+    }
+
+    p.hitFlash = 0.2;
     p.invulnTimer = 0.5;
     p.vx += pushX;
     p.vy += pushY;
+
+    if (reduced <= 0) {
+      return;
+    }
+
+    p.hp = Math.max(0, p.hp - reduced);
     this.shakeMag = Math.max(this.shakeMag, 7.2);
     chibiAudio.playerHurt();
     this.spawnFloatingText(p.x, p.y - 68, `-${reduced}`, '#fda4af', 17);
     if (p.hp <= 0) {
       this.playerDead = true;
+      this.heroFlightTimer = 0;
+      this.heroFlightZ = 0;
+      this.resetDragonRideState();
     }
   }
 
@@ -8724,6 +10743,190 @@ export class ChibiGameEngine {
       m.attackCooldown = Math.max(0, m.attackCooldown - dt);
       m.attackAnimTimer = Math.max(0, m.attackAnimTimer - dt);
 
+      if ((m.stunTimer ?? 0) > 0) {
+        m.stunTimer = Math.max(0, (m.stunTimer ?? 0) - dt);
+        m.isStunned = m.stunTimer > 0;
+      } else {
+        m.isStunned = false;
+      }
+      m.burnTimer = Math.max(0, (m.burnTimer ?? 0) - dt);
+      m.poisonTimer = Math.max(0, (m.poisonTimer ?? 0) - dt);
+      m.bleedTimer = Math.max(0, (m.bleedTimer ?? 0) - dt);
+      m.internalInjuryTimer = Math.max(0, (m.internalInjuryTimer ?? 0) - dt);
+      m.silenceTimer = Math.max(0, (m.silenceTimer ?? 0) - dt);
+      m.blindTimer = Math.max(0, (m.blindTimer ?? 0) - dt);
+      m.armorBreakTimer = Math.max(0, (m.armorBreakTimer ?? 0) - dt);
+
+      // Pooled Blind smoke puffs around head
+      if ((m.blindTimer ?? 0) > 0 && Math.random() < 0.22) {
+        this.vfxPool.emitParticle(
+          m.x + (Math.random() - 0.5) * 20 * m.scale,
+          m.y - (52 + Math.random() * 14) * m.scale,
+          (Math.random() - 0.5) * 18,
+          -14 - Math.random() * 10,
+          5.5 * m.scale,
+          '#1e293b',
+          0.45,
+          'smoke'
+        );
+      }
+
+      const hasBurn = (m.burnTimer ?? 0) > 0;
+      const hasPoison = (m.poisonTimer ?? 0) > 0;
+      const hasBleed = (m.bleedTimer ?? 0) > 0;
+      const hasInternal = (m.internalInjuryTimer ?? 0) > 0;
+      if (hasBurn || hasPoison || hasBleed || hasInternal) {
+        if (Math.random() < 0.26) {
+          if (hasBurn) {
+            this.vfxPool.emitParticle(
+              m.x + (Math.random() - 0.5) * 24 * m.scale,
+              m.y - (10 + Math.random() * 28) * m.scale,
+              (Math.random() - 0.5) * 16,
+              -38,
+              4.2,
+              '#fb923c',
+              0.4,
+              'flame'
+            );
+          } else if (hasInternal || hasBleed) {
+            this.vfxPool.emitParticle(
+              m.x + (Math.random() - 0.5) * 24 * m.scale,
+              m.y - (12 + Math.random() * 26) * m.scale,
+              (Math.random() - 0.5) * 16,
+              hasInternal ? -32 : 24,
+              3.6,
+              hasInternal ? '#f43f5e' : '#ef4444',
+              0.4,
+              'blood_qi'
+            );
+          } else {
+            this.spawnParticlePooled({
+              x: m.x + (Math.random() - 0.5) * 24 * m.scale,
+              y: m.y - (10 + Math.random() * 28) * m.scale,
+              vx: (Math.random() - 0.5) * 18,
+              vy: -34,
+              size: 3.1,
+              color: '#4ade80',
+              alpha: 0.85,
+              life: 0.42,
+              maxLife: 0.42,
+              shape: 'diamond',
+            });
+          }
+        }
+        m.dotTickTimer = (m.dotTickTimer ?? 1.0) - dt;
+        if (m.dotTickTimer <= 0) {
+          m.dotTickTimer += 1.0;
+          const baseDot = Math.max(6, m.dotDamagePerTick ?? Math.round(m.maxHp * 0.025));
+          if (hasBurn) this.applyDotDamage(m, baseDot, '#fb923c', 'Thiêu đốt');
+          if (m.alive && hasInternal) this.applyDotDamage(m, baseDot, '#f43f5e', 'Nội thương');
+          if (m.alive && hasPoison) this.applyDotDamage(m, baseDot, '#4ade80', 'Độc');
+          if (m.alive && hasBleed) this.applyDotDamage(m, baseDot, '#f87171', 'Chảy máu');
+        }
+      } else {
+        m.dotTickTimer = 0;
+      }
+      if (!m.alive) continue;
+
+      // Training Dummy: stationary, immortal, tracks DPS & springs gently back to anchor post
+      if (m.isTrainingDummy) {
+        const hasAnyDot =
+          (m.burnTimer ?? 0) > 0 ||
+          (m.poisonTimer ?? 0) > 0 ||
+          (m.bleedTimer ?? 0) > 0 ||
+          (m.internalInjuryTimer ?? 0) > 0;
+        if ((m.dummyHealTimer ?? 0) > 0) {
+          m.dummyHealTimer = Math.max(0, (m.dummyHealTimer ?? 0) - dt);
+        } else if (!hasAnyDot && m.hp < m.maxHp) {
+          m.hp = m.maxHp;
+        }
+        if ((m.dummyIdleResetTimer ?? 0) > 0) {
+          m.dummyIdleResetTimer = Math.max(0, (m.dummyIdleResetTimer ?? 0) - dt);
+        } else if (!m.isStunned) {
+          const homeDx = m.homeX - m.x;
+          const homeDy = m.homeY - m.y;
+          if (Math.hypot(homeDx, homeDy) > 2) {
+            m.x += homeDx * Math.min(1, 5.5 * dt);
+            m.y += homeDy * Math.min(1, 5.5 * dt);
+          }
+        }
+        if ((m.dummyWindowDamage ?? 0) > 0 && (this.elapsed - (m.dummyLastHitAt ?? 0)) > 4.5 && !hasAnyDot) {
+          m.dummyWindowDamage = 0;
+          m.dummyWindowStart = 0;
+          m.dummyDps = 0;
+        } else if ((m.dummyWindowDamage ?? 0) > 0 && m.dummyWindowStart) {
+          m.dummyDps = Math.round(
+            (m.dummyWindowDamage ?? 0) / Math.max(0.6, this.elapsed - m.dummyWindowStart)
+          );
+        }
+
+        // Immortal Sparring Dummy: periodic light practice strikes so players can test Blind, Block, Reflect, Counter Stance, Shield
+        if (m.isSparringDummy && this.active && !this.playerDead && !m.isStunned) {
+          const slowRate = m.slowTimer > 0 ? 0.55 : m.chilledTimer > 0 ? 0.72 : 1.0;
+          m.dummyAttackTimer = (m.dummyAttackTimer ?? 2.0) - dt * slowRate;
+          const pdx = p.x - m.x;
+          const pdy = p.y - m.y;
+          const pdist = Math.hypot(pdx, pdy);
+          if (pdist <= 430) {
+            m.facing = pdx >= 0 ? 1 : -1;
+            if ((m.dummyAttackTimer ?? 0) <= 0) {
+              m.dummyAttackTimer = 2.2;
+              const ang = Math.atan2(pdy, pdx);
+              m.attackAngle = ang;
+              m.attackAnimTimer = 0.28;
+              if ((m.blindTimer ?? 0) > 0 && Math.random() * 100 < (m.blindMissPct ?? 45)) {
+                this.spawnFloatingText(m.x, m.y - 78 * m.scale, 'Trượt (Miss)!', '#94a3b8', 13);
+              } else if (pdist <= 105) {
+                this.applyPlayerDamage(
+                  Math.max(12, m.damage),
+                  Math.cos(ang) * 165,
+                  Math.sin(ang) * 165,
+                  m
+                );
+              } else {
+                this.spawnProjectilePooled({
+                  id: this.nextId++,
+                  x: m.x + Math.cos(ang) * 28,
+                  y: m.y - 24 + Math.sin(ang) * 28,
+                  vx: Math.cos(ang) * 330,
+                  vy: Math.sin(ang) * 330,
+                  angle: ang,
+                  spinAngle: 0,
+                  radius: 16,
+                  damage: Math.max(12, m.damage),
+                  color: '#fb7185',
+                  glow: '#fda4af',
+                  life: 1.6,
+                  maxLife: 1.6,
+                  pierce: false,
+                  homing: false,
+                  isEnemy: true,
+                  sourceMonsterId: m.id,
+                  kind: 'enemy_bone_shard',
+                });
+              }
+            }
+          }
+        }
+
+        m.vx *= Math.pow(0.015, dt);
+        m.vy *= Math.pow(0.015, dt);
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        this.resolveCircleObstacles(m);
+        continue;
+      }
+
+      // Hard CC (isStunned): locks movement AI & all monster attacks/skills completely
+      if (m.isStunned) {
+        m.vx *= Math.pow(0.02, dt);
+        m.vy *= Math.pow(0.02, dt);
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        this.resolveCircleObstacles(m);
+        continue;
+      }
+
       // In unconquered Graveyard, monsters outside live wall-blocked 300px vision freeze completely
       if (isUnconqueredGrave && this.fogFadeAlpha > 0.25 && !this.isMonsterCurrentlyVisible(m)) {
         m.vx = 0;
@@ -8735,12 +10938,13 @@ export class ChibiGameEngine {
         continue;
       }
 
-      const speedMult = (m.slowTimer > 0 ? 0.45 : m.chilledTimer > 0 ? 0.7 : 1) * auraSpeedBonus;
+      const speedMult = (m.slowTimer > 0 ? 0.5 : m.chilledTimer > 0 ? 0.7 : 1) * auraSpeedBonus;
+      const atkSpdSlowFactor = m.slowTimer > 0 ? 1.55 : m.chilledTimer > 0 ? 1.28 : 1.0;
       const effectiveAtk = Math.round(m.damage * auraDmgMult);
       const aggroRange = this.active && !this.playerDead ? FOG_VISION_RADIUS - 10 : 0;
 
-      // Sub-Boss (Boss Vàng) Skills: (1) Tụ Khí Hồi Phục, (2) Đại Kiếm Xoay (1.3s red line warning)
-      if (this.active && !this.playerDead && m.tier === 'sub_boss') {
+      // Sub-Boss (Boss Vàng) Skills: locked when silenced
+      if (this.active && !this.playerDead && m.tier === 'sub_boss' && (m.silenceTimer ?? 0) <= 0) {
         if (m.aiState !== 'channel_heal') {
           m.healCycleTimer -= dt;
           if (m.healCycleTimer <= 0) {
@@ -8782,13 +10986,14 @@ export class ChibiGameEngine {
             pierce: true,
             homing: false,
             isEnemy: true,
+            sourceMonsterId: m.id,
             kind: 'enemy_spin_sword',
           });
         }
       }
 
-      // Boss Đỏ Skills: (1) Ma xương vô hạn, (2) Aura xương, (3) Mưa Huyết Xương (instant strike, no red warnings)
-      if (this.active && !this.playerDead && m.tier === 'boss') {
+      // Boss Đỏ Skills: locked when silenced
+      if (this.active && !this.playerDead && m.tier === 'boss' && (m.silenceTimer ?? 0) <= 0) {
         const pdistBoss = Math.hypot(p.x - m.x, p.y - m.y);
         m.summonSwarmTimer -= dt;
         if (m.summonSwarmTimer <= 0 && pdistBoss <= 680) {
@@ -8874,12 +11079,45 @@ export class ChibiGameEngine {
         }
       }
 
-      // Pick best target among active clones (taunt priority), minions, and player
+      // Pick best target among active shelters (when player is hidden!), clones, minions, and player
       let targetX = p.x;
       let targetY = p.y;
       let targetRadius = p.radius;
-      let distToTarget = Math.hypot(p.x - m.x, p.y - m.y);
+      let distToTarget = this.playerHiddenInShelter ? Infinity : Math.hypot(p.x - m.x, p.y - m.y);
+      let targetStructure: ModularStructureEntity | null = null;
       if (this.active) {
+        if (this.playerHiddenInShelter) {
+          for (const st of this.modularStructures) {
+            if (!st.isShelter || st.hp <= 0) continue;
+            const ds = Math.hypot(st.x - m.x, st.y - m.y);
+            if (ds < distToTarget) {
+              distToTarget = ds;
+              targetX = st.x;
+              targetY = st.y;
+              targetRadius = st.radius;
+              targetStructure = st;
+            }
+          }
+        }
+        // Check if blocked by a barrier or trapped in a cage right nearby -> attack it
+        for (const st of this.modularStructures) {
+          if (!st.isBarrier || st.hp <= 0) continue;
+          const ds = Math.hypot(st.x - m.x, st.y - m.y);
+          if (st.isCage && ds <= st.radius + 14) {
+            targetX = st.x;
+            targetY = st.y;
+            targetRadius = 24;
+            distToTarget = Math.min(distToTarget, 28);
+            targetStructure = st;
+            break;
+          } else if (!st.isCage && ds <= st.radius + m.radius + 20 && ds < distToTarget) {
+            targetX = st.x;
+            targetY = st.y;
+            targetRadius = st.radius;
+            distToTarget = ds;
+            targetStructure = st;
+          }
+        }
         let bestCloneScore = Infinity;
         for (const c of this.clones) {
           if (c.hp <= 0) continue;
@@ -8890,11 +11128,12 @@ export class ChibiGameEngine {
             targetY = c.y;
             targetRadius = c.radius;
             distToTarget = dc;
+            targetStructure = null;
           }
         }
-        if (bestCloneScore === Infinity) {
+        if (bestCloneScore === Infinity && !targetStructure) {
           for (const mn of this.minions) {
-            if (mn.hp <= 0) continue;
+            if (mn.hp <= 0 || mn.isDead || mn.recalled) continue;
             const dm = Math.hypot(mn.x - m.x, mn.y - m.y);
             if (dm < distToTarget && dm <= 240) {
               targetX = mn.x;
@@ -8958,8 +11197,12 @@ export class ChibiGameEngine {
             const pdist = Math.hypot(pdx, pdy);
             const angDiff = Math.abs(this.normalizeAngle(Math.atan2(pdy, pdx) - m.attackAngle));
             if (pdist <= m.attackRange + p.radius * 0.65 && angDiff <= 0.92) {
-              const pushA = Math.atan2(pdy, pdx);
-              this.applyPlayerDamage(effectiveAtk, Math.cos(pushA) * 240, Math.sin(pushA) * 240);
+              if ((m.blindTimer ?? 0) > 0 && Math.random() * 100 < (m.blindMissPct ?? 45)) {
+                this.spawnFloatingText(m.x, m.y - 76 * m.scale, 'Trượt (Miss)!', '#94a3b8', 13);
+              } else {
+                const pushA = Math.atan2(pdy, pdx);
+                this.applyPlayerDamage(effectiveAtk, Math.cos(pushA) * 240, Math.sin(pushA) * 240, m);
+              }
             }
           }
 
@@ -8982,7 +11225,7 @@ export class ChibiGameEngine {
           }
 
           for (const mn of this.minions) {
-            if (mn.hp <= 0) continue;
+            if (mn.hp <= 0 || mn.isDead || mn.recalled) continue;
             const mdx = mn.x - m.x;
             const mdy = mn.y - m.y;
             const mdist = Math.hypot(mdx, mdy);
@@ -8997,10 +11240,22 @@ export class ChibiGameEngine {
             }
           }
 
+          if (targetStructure && targetStructure.hp > 0) {
+            targetStructure.hp = Math.max(0, targetStructure.hp - effectiveAtk);
+            targetStructure.hitFlash = 0.16;
+            this.spawnFloatingText(
+              targetStructure.x,
+              targetStructure.y - 58,
+              `-${effectiveAtk}`,
+              '#fca5a5',
+              13
+            );
+          }
+
           m.aiState = 'recover';
           m.stateTimer = 0.4;
           const baseCd = m.tier === 'boss' ? 2.0 : m.tier === 'sub_boss' ? 1.8 : 1.4;
-          m.attackCooldown = baseCd * auraAtkSpdFactor;
+          m.attackCooldown = baseCd * auraAtkSpdFactor * atkSpdSlowFactor;
         } else {
           const ang = Math.atan2(targetY - m.y, targetX - m.x);
           const tvx = Math.cos(ang) * m.speed * 1.15 * speedMult;
@@ -9053,6 +11308,28 @@ export class ChibiGameEngine {
       m.y += m.vy * dt;
       m.walkPhase += dt * (Math.hypot(m.vx, m.vy) > 12 ? 9.5 : 3.2);
       this.resolveCircleObstacles(m);
+      // Modular barriers & cages block ONLY monsters (player walks through freely!)
+      for (const st of this.modularStructures) {
+        if (!st.isBarrier || st.hp <= 0) continue;
+        const bdx = m.x - st.x;
+        const bdy = m.y - st.y;
+        const bd = Math.hypot(bdx, bdy);
+        if (st.isCage) {
+          const innerMax = Math.max(12, st.radius - m.radius * 0.4);
+          if (bd > innerMax && bd < st.radius + 36) {
+            m.x = st.x + (bdx / bd) * innerMax;
+            m.y = st.y + (bdy / bd) * innerMax;
+          }
+        } else {
+          const minR = st.radius + m.radius;
+          if (bd < minR) {
+            const nx = bd > 0.01 ? bdx / bd : 1;
+            const ny = bd > 0.01 ? bdy / bd : 0;
+            m.x = st.x + nx * minR;
+            m.y = st.y + ny * minR;
+          }
+        }
+      }
     }
   }
 
@@ -9099,7 +11376,7 @@ export class ChibiGameEngine {
       }
     }
     for (const mn of this.minions) {
-      if (mn.hp > 0 && Math.hypot(mn.x - tx, mn.y - ty) <= radius + mn.radius * 0.6) {
+      if (mn.hp > 0 && !mn.isDead && !mn.recalled && Math.hypot(mn.x - tx, mn.y - ty) <= radius + mn.radius * 0.6) {
         mn.hp = Math.max(0, mn.hp - damage);
         mn.hitFlash = 0.18;
       }
@@ -9224,7 +11501,15 @@ export class ChibiGameEngine {
           const dp = Math.hypot(p.x - pr.x, p.y - pr.y);
           if (dp <= pr.radius + p.radius) {
             pr.hitIds.add(-1);
-            this.applyPlayerDamage(pr.damage, Math.cos(pr.angle) * 190, Math.sin(pr.angle) * 190);
+            const attacker = pr.sourceMonsterId
+              ? this.monsters.find((mm) => mm.id === pr.sourceMonsterId) ?? null
+              : null;
+            this.applyPlayerDamage(
+              pr.damage,
+              Math.cos(pr.angle) * 190,
+              Math.sin(pr.angle) * 190,
+              attacker
+            );
             if (!pr.pierce) {
               this.releaseProjectileAt(i);
               removed = true;
@@ -9249,7 +11534,7 @@ export class ChibiGameEngine {
         }
         if (!removed) {
           for (const mn of this.minions) {
-            if (mn.hp <= 0 || pr.hitIds.has(mn.id)) continue;
+            if (mn.hp <= 0 || mn.isDead || mn.recalled || pr.hitIds.has(mn.id)) continue;
             if (Math.hypot(mn.x - pr.x, mn.y - pr.y) <= pr.radius + mn.radius) {
               pr.hitIds.add(mn.id);
               mn.hp = Math.max(0, mn.hp - pr.damage);
@@ -9285,14 +11570,11 @@ export class ChibiGameEngine {
               pr.angle,
               kb,
               !pr.isAlly,
-              pr.isAlly ? 'minion' : 'player'
+              pr.isAlly ? 'minion' : 'player',
+              Boolean(pr.appliesExecute || pr.vfxProfile?.appliesExecute)
             );
-            if (pr.vfxProfile?.appliesSlow) {
-              m.chilledTimer = Math.max(m.chilledTimer, 2.5);
-            }
-            if (pr.vfxProfile?.appliesPoison) {
-              m.necroCursedTimer = Math.max(m.necroCursedTimer, 3.0);
-              this.spawnPetals(m.x, m.y - 16, '#22c55e', 6, 95);
+            if (pr.vfxProfile) {
+              this.applySkillKeywordEffectsToMonster(m, pr.vfxProfile, pr.x, pr.y, pr.damage);
             }
             if (pr.kind === 'dagger') {
               this.spawnRingParticle(pr.x, pr.y, '#fb7185', 38);
@@ -9310,9 +11592,15 @@ export class ChibiGameEngine {
       }
 
       const pad = pr.kind === 'angel_wave' ? 220 : -10;
+      const worldWBound = this.getWorldW();
+      const worldHBound = this.getWorldH();
       if (
         !removed &&
-        (pr.life <= 0 || pr.x < -pad || pr.x > WORLD_W + pad || pr.y < -pad || pr.y > WORLD_H + pad)
+        (pr.life <= 0 ||
+          pr.x < -pad ||
+          pr.x > worldWBound + pad ||
+          pr.y < -pad ||
+          pr.y > worldHBound + pad)
       ) {
         if (pr.life <= 0 && pr.explodeRadius && !pr.isEnemy) {
           this.triggerHomingExplosion(pr);
@@ -9368,12 +11656,18 @@ export class ChibiGameEngine {
                   : a.vfxProfile?.appliesKnockback
                     ? 220
                     : 185;
-              this.damageMonster(m, a.damage, true, ang, kb, true);
-              if (a.vfxProfile?.appliesSlow) {
-                m.chilledTimer = Math.max(m.chilledTimer, 2.5);
-              }
-              if (a.vfxProfile?.appliesPoison) {
-                m.necroCursedTimer = Math.max(m.necroCursedTimer, 3.0);
+              this.damageMonster(
+                m,
+                a.damage,
+                true,
+                ang,
+                kb,
+                true,
+                'player',
+                Boolean(a.appliesExecute || a.vfxProfile?.appliesExecute)
+              );
+              if (a.vfxProfile) {
+                this.applySkillKeywordEffectsToMonster(m, a.vfxProfile, a.x, a.y, a.damage);
               }
             }
           }
@@ -9381,7 +11675,15 @@ export class ChibiGameEngine {
         continue;
       }
 
-      a.life -= dt;
+      if (a.followPlayer) {
+        a.x = this.player.x;
+        a.y = this.player.y;
+      }
+      if (a.persistent) {
+        a.life = a.maxLife;
+      } else {
+        a.life -= dt;
+      }
       if (a.kind === 'vortex') {
         a.tickTimer -= dt;
         for (const m of this.monsters) {
@@ -9392,6 +11694,7 @@ export class ChibiGameEngine {
           if (d < a.radius + 55 && d > 12) {
             m.x += (dx / d) * 130 * dt;
             m.y += (dy / d) * 130 * dt;
+            this.resolveCircleObstacles(m);
           }
         }
         if (a.tickTimer <= 0) {
@@ -9451,13 +11754,133 @@ export class ChibiGameEngine {
       }
 
       if (a.kind === 'keyword_vfx' && a.vfxProfile) {
-        if (a.vfxProfile.delivery === 'area_dot') {
+        // Continuous Pull ("hút" / "kéo" / "nam châm") toward area center (or player) for enemies AND items
+        if (a.appliesPull || a.vfxProfile.appliesPull || a.isMagnet) {
+          const isMag = Boolean(a.isMagnet || a.vfxProfile.isMagnet);
+          const pullR = a.radius + (isMag ? 190 : 145);
+          const pullSpd = a.pullStrength ?? a.vfxProfile.pullStrength ?? (isMag ? 310 : 260);
+          const pullX = a.followPlayer ? this.player.x : a.x;
+          const pullY = a.followPlayer ? this.player.y : a.y;
+          for (const m of this.monsters) {
+            if (!m.alive) continue;
+            const dx = pullX - m.x;
+            const dy = pullY - m.y;
+            const d = Math.hypot(dx, dy);
+            if (d <= pullR && d > 18) {
+              const step = Math.min(d - 16, pullSpd * dt);
+              m.x += (dx / d) * step;
+              m.y += (dy / d) * step;
+              this.resolveCircleObstacles(m);
+            }
+          }
+          if (a.appliesPullItems || a.vfxProfile.appliesPullItems || isMag) {
+            for (const dr of this.drops) {
+              const dx = pullX - dr.x;
+              const dy = pullY - dr.y;
+              const d = Math.hypot(dx, dy);
+              if (d <= pullR + 85 && d > 6) {
+                const step = Math.min(d - 2, pullSpd * 1.35 * dt);
+                dr.x += (dx / d) * step;
+                dr.y += (dy / d) * step;
+              }
+            }
+          }
+          // After finite pull ends, bind/lock pulled enemies for 2.5s
+          if (
+            !a.persistent &&
+            (a.bindAfterPull || a.vfxProfile.bindAfterPull) &&
+            !a.bindTriggered &&
+            a.life <= 0.35
+          ) {
+            a.bindTriggered = true;
+            const bindDur = Math.max(2.0, Math.min(4.0, a.vfxProfile.durationSec ?? 2.5));
+            for (const m of this.monsters) {
+              if (!m.alive) continue;
+              if (Math.hypot(m.x - pullX, m.y - pullY) <= a.radius + 25 + m.radius) {
+                m.stunKind = 'bind';
+                m.stunTimer = Math.max(m.stunTimer ?? 0, bindDur);
+                this.spawnFloatingText(m.x, m.y - 72 * m.scale, 'Bị trói!', '#c084fc', 13);
+              }
+            }
+          }
+          // Throttled lightweight inward swirl particles (mobile-safe)
+          if (Math.random() < (a.persistent ? 0.22 : 0.42)) {
+            const ang = Math.random() * Math.PI * 2;
+            const radP = a.radius * (0.68 + Math.random() * 0.36);
+            this.spawnParticlePooled({
+              x: pullX + Math.cos(ang) * radP,
+              y: pullY + Math.sin(ang) * radP,
+              vx: -Math.cos(ang) * 145,
+              vy: -Math.sin(ang) * 145,
+              size: 2.6,
+              color: a.color || '#38bdf8',
+              alpha: 0.72,
+              life: 0.3,
+              maxLife: 0.3,
+              shape: 'diamond',
+            });
+          }
+        }
+
+        // Rain of dragons (ONLY when skill has dragon shape/tag) or modular elemental sky-fall
+        if (a.appliesDragonRain || a.vfxProfile.appliesDragonRain) {
+          a.rainSpawnTimer = (a.rainSpawnTimer ?? 0) - dt;
+          if (a.rainSpawnTimer <= 0) {
+            a.rainSpawnTimer = 0.42;
+            const rAng = Math.random() * Math.PI * 2;
+            const rDist = Math.random() * a.radius * 0.7;
+            const sx = a.x + Math.cos(rAng) * rDist;
+            const sy = a.y + Math.sin(rAng) * rDist;
+            const flyAng = Math.random() * Math.PI * 2;
+            const isDragonRain = a.vfxProfile.shape === 'dragon' || a.vfxProfile.tags.includes('dragon');
+            if (isDragonRain) {
+              this.vfxPool.emitSweepDragon(
+                sx - Math.cos(flyAng) * 55,
+                sy - Math.sin(flyAng) * 40 - 18,
+                flyAng,
+                460,
+                0.68,
+                0.42,
+                a.vfxProfile.primaryColor || '#f59e0b',
+                a.vfxProfile.glowColor || '#fef08a',
+                Math.random() * 6
+              );
+              this.vfxPool.emitRing(sx, sy, 68, a.vfxProfile.primaryColor || '#f97316', a.vfxProfile.glowColor || '#fde047', 0.36, 3, true);
+              for (const m of this.monsters) {
+                if (!m.alive) continue;
+                if (Math.hypot(m.x - a.x, m.y - a.y) <= a.radius + m.radius * 0.6) {
+                  this.damageMonster(m, a.damage, false, flyAng, 40, false, 'player');
+                  this.applySkillKeywordEffectsToMonster(m, a.vfxProfile, a.x, a.y, a.damage, true);
+                }
+              }
+            } else {
+              this.vfxPool.emitSkyFall(
+                sx,
+                sy,
+                a.vfxProfile.shape ?? 'orb',
+                a.vfxProfile.element ?? 'arcane',
+                a.vfxProfile.primaryColor,
+                a.vfxProfile.secondaryColor,
+                a.vfxProfile.glowColor,
+                68,
+                a.damage,
+                0,
+                0.95,
+                a.vfxProfile.primaryColor
+              );
+            }
+          }
+        } else if (a.vfxProfile.delivery === 'area_dot') {
           a.tickTimer -= dt;
           if (a.vfxProfile.appliesSlow) {
             for (const m of this.monsters) {
               if (!m.alive) continue;
               if (Math.hypot(m.x - a.x, m.y - a.y) <= a.radius + m.radius * 0.5) {
-                m.chilledTimer = Math.max(m.chilledTimer, 0.9);
+                if ((a.vfxProfile.slowPct ?? 35) >= 50) {
+                  m.slowTimer = Math.max(m.slowTimer, 1.0);
+                } else {
+                  m.chilledTimer = Math.max(m.chilledTimer, 0.9);
+                }
               }
             }
           }
@@ -9473,18 +11896,17 @@ export class ChibiGameEngine {
                   Math.atan2(m.y - a.y, m.x - a.x),
                   25,
                   false,
-                  'player'
+                  'player',
+                  Boolean(a.appliesExecute || a.vfxProfile?.appliesExecute)
                 );
-                if (a.vfxProfile.appliesPoison) {
-                  this.spawnFloatingText(m.x, m.y - 44, `Độc -${a.damage}`, '#4ade80', 12);
-                }
+                this.applySkillKeywordEffectsToMonster(m, a.vfxProfile, a.x, a.y, a.damage, true);
               }
             }
           }
         }
       }
 
-      if (a.life <= 0) {
+      if (!a.persistent && a.life <= 0) {
         this.areas.splice(i, 1);
       }
     }
@@ -9508,7 +11930,161 @@ export class ChibiGameEngine {
     return along >= -14 && along <= length && Math.abs(across) <= halfWidth;
   }
 
+  private updateModularStructures(dt: number) {
+    const p = this.player;
+    const stats = this.getEffectiveStats();
+    let inShelter = false;
+    for (let i = this.modularStructures.length - 1; i >= 0; i--) {
+      const st = this.modularStructures[i];
+      st.life -= dt;
+      st.hitFlash = Math.max(0, st.hitFlash - dt);
+      if (st.hp <= 0 || st.life <= 0) {
+        const destroyed = st.hp <= 0;
+        this.vfxPool.emitRing(st.x, st.y, st.radius + 16, st.color, st.glowColor, 0.34, 2.5, false);
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2;
+          this.vfxPool.emitParticle(
+            st.x,
+            st.y - 16,
+            Math.cos(a) * 90,
+            Math.sin(a) * 60 - 40,
+            4.5,
+            st.secondaryColor,
+            0.42,
+            'spark'
+          );
+        }
+        if (destroyed) {
+          this.spawnFloatingText(st.x, st.y - 52, 'Đã bị phá hủy!', '#fca5a5', 13);
+        }
+        this.modularStructures.splice(i, 1);
+        continue;
+      }
+
+      if (st.isShelter && !this.playerDead) {
+        const dp = Math.hypot(p.x - st.x, p.y - st.y);
+        if (dp <= st.radius) {
+          inShelter = true;
+          if (st.regenHpPctPerSec > 0) {
+            p.hp = Math.min(stats.maxHp, p.hp + stats.maxHp * (st.regenHpPctPerSec / 100) * dt);
+          }
+          if (st.regenMpPctPerSec > 0) {
+            p.mp = Math.min(stats.maxMp, p.mp + stats.maxMp * (st.regenMpPctPerSec / 100) * dt);
+          }
+        }
+      }
+
+      if (st.isTrap) {
+        st.tickTimer -= dt;
+        if (st.tickTimer <= 0) {
+          st.tickTimer = 0.55;
+          for (const m of this.monsters) {
+            if (!m.alive) continue;
+            if (Math.hypot(m.x - st.x, m.y - st.y) <= st.radius + m.radius) {
+              this.damageMonster(m, st.damage, false, Math.atan2(m.y - st.y, m.x - st.x), 20, false, 'player');
+              m.slowTimer = Math.max(m.slowTimer, 1.1);
+            }
+          }
+        }
+      }
+    }
+    this.playerHiddenInShelter = inShelter;
+  }
+
+  private drawModularStructure(ctx: CanvasRenderingContext2D, st: ModularStructureEntity) {
+    const playerInside = st.isShelter && Math.hypot(this.player.x - st.x, this.player.y - st.y) <= st.radius;
+    const hpRatio = Math.max(0, Math.min(1, st.hp / Math.max(1, st.maxHp)));
+    ctx.save();
+    ctx.translate(st.x, st.y);
+    drawModularShape2D(
+      ctx,
+      st.shape,
+      st.element,
+      st.hitFlash > 0 ? '#ffffff' : st.color,
+      st.secondaryColor,
+      st.glowColor,
+      st.isCage ? 1.15 : 1.0,
+      this.elapsed,
+      0,
+      { isShelter: st.isShelter, playerInside, hpRatio, seed: st.seed }
+    );
+
+    // Compact HP bar above destructible structures & barriers
+    if (st.isShelter || st.isBarrier || st.isCage || st.isTrap) {
+      const barY = st.shape === 'tower' || st.shape === 'pillar' ? -104 : st.shape === 'trap' ? -30 : -74;
+      const bw = 54;
+      const bh = 6;
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+      ctx.fillRect(-bw / 2 - 1, barY - 1, bw + 2, bh + 2);
+      ctx.fillStyle = hpRatio > 0.45 ? (st.isShelter ? '#34d399' : '#38bdf8') : '#ef4444';
+      ctx.fillRect(-bw / 2, barY, bw * hpRatio, bh);
+      if (playerInside) {
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#6ee7b7';
+        ctx.fillText('Ẩn nấp · Hồi phục', 0, barY - 6);
+      }
+    }
+    ctx.restore();
+  }
+
   private updateEffects(dt: number) {
+    this.vfxPool.update(dt, this.player.x, this.player.y - 24, (ev) => {
+      for (const m of this.monsters) {
+        if (!m.alive) continue;
+        if (Math.hypot(m.x - ev.x, m.y - ev.y) <= ev.radius + m.radius) {
+          this.damageMonster(m, ev.damage, false, Math.atan2(m.y - ev.y, m.x - ev.x), 55, true, 'player');
+          if (ev.element === 'ice') m.chilledTimer = Math.max(m.chilledTimer, 1.4);
+          else if (ev.element === 'poison') m.poisonTimer = Math.max(m.poisonTimer ?? 0, 2.2);
+          else if (ev.element === 'fire') m.burnTimer = Math.max(m.burnTimer ?? 0, 2.2);
+        }
+      }
+    });
+    // Orbiting objects damage nearby monsters & intercept enemy projectiles
+    this.vfxPool.forEachOrbitObject((ox, oy, dmg, color, glow, canHit, markHit) => {
+      for (let pi = this.projectiles.length - 1; pi >= 0; pi--) {
+        const pr = this.projectiles[pi];
+        if (pr.isEnemy && Math.hypot(pr.x - ox, pr.y - oy) <= 28 + pr.radius) {
+          this.vfxPool.emitRing(pr.x, pr.y, 26, color, glow, 0.22, 2, false);
+          this.releaseProjectileAt(pi);
+        }
+      }
+      if (!canHit) return;
+      for (const m of this.monsters) {
+        if (!m.alive) continue;
+        if (Math.hypot(m.x - ox, m.y - oy) <= 30 + m.radius) {
+          markHit();
+          this.damageMonster(m, dmg, false, Math.atan2(m.y - oy, m.x - ox), 65, true, 'player');
+          this.vfxPool.emitRing(ox, oy, 32, color, glow, 0.22, 2, false);
+          break;
+        }
+      }
+    });
+    // Update colossal golden dragon sweeps (Giáng Long Thập Bát Chưởng)
+    for (let i = this.giantDragonSweeps.length - 1; i >= 0; i--) {
+      const g = this.giantDragonSweeps[i];
+      const step = g.speed * dt;
+      g.x += Math.cos(g.angle) * step;
+      g.y += Math.sin(g.angle) * step;
+      g.traveled += step;
+      for (const m of this.monsters) {
+        if (!m.alive || g.hitIds.has(m.id)) continue;
+        if (this.isPointInWindRect(m.x, m.y, g.x - Math.cos(g.angle) * 260, g.y - Math.sin(g.angle) * 260, g.angle, 380, g.halfWidth + m.radius)) {
+          g.hitIds.add(m.id);
+          this.damageMonster(m, g.damage, true, g.angle, 310, true, 'player', true);
+          this.applySkillKeywordEffectsToMonster(m, g.vfx, g.x, g.y, g.damage);
+        }
+      }
+      if (g.traveled >= g.maxDist) {
+        this.giantDragonSweeps.splice(i, 1);
+      }
+    }
+    for (let i = this.speedTrails.length - 1; i >= 0; i--) {
+      this.speedTrails[i].life -= dt;
+      if (this.speedTrails[i].life <= 0) {
+        this.speedTrails.splice(i, 1);
+      }
+    }
     for (let i = this.afterimages.length - 1; i >= 0; i--) {
       this.afterimages[i].alpha -= dt * 3.0;
       if (this.afterimages[i].alpha <= 0) this.afterimages.splice(i, 1);
@@ -9614,6 +12190,9 @@ export class ChibiGameEngine {
       slots: this.slots.map((s) => (s ? { ...s, skill: { ...s.skill } } : null)),
       bookSlots,
       heavyShieldActive: this.isHeavyShieldEquipped(),
+      activeToggleSkillIds: this.areas
+        .filter((a) => a.persistent && a.toggleKey)
+        .map((a) => a.toggleKey as string),
       maxSlots: MAX_SKILL_SLOTS,
       bag: this.bag.map((b) => ({ ...b })),
       equipment: eqList,
@@ -9638,6 +12217,21 @@ export class ChibiGameEngine {
       boneAuraActive: this.boneAuraActiveTimer > 0,
       soulUsed: this.minions.reduce((sum, m) => sum + (m.isTemporary ? 0 : m.soulCost), 0),
       soulMax: 20,
+      deadMinionsCount: this.minions.filter((m) => m.isDead).length,
+      recalledMinionsCount: this.minions.filter((m) => m.recalled).length,
+      activeMinionsCount: this.minions.filter((m) => !m.isDead && !m.recalled).length,
+      resurrectMpCost: (() => {
+        const dead = this.minions.filter((m) => m.isDead);
+        if (dead.length === 0) return 0;
+        let high: MonsterTier = 'normal';
+        for (const m of dead) {
+          if (m.tier === 'boss') high = 'boss';
+          else if (m.tier === 'sub_boss' && high !== 'boss') high = 'sub_boss';
+          else if (m.tier === 'elite' && high !== 'boss' && high !== 'sub_boss') high = 'elite';
+        }
+        const ratio = high === 'boss' ? 1.0 : high === 'sub_boss' ? 0.5 : high === 'elite' ? 0.35 : 0.20;
+        return Math.round(stats.maxMp * ratio);
+      })(),
       minions: this.minions.map((m) => ({ ...m })),
       zone: this.zone,
       isSafeZone: this.isZoneSafeForCombat(),
@@ -9693,8 +12287,152 @@ export class ChibiGameEngine {
       subSkillAutoCombo: { ...this.subSkillAutoCombo },
       subSkills: this.getAllOwnedSubSkillEntries(),
       activeBuffs: this.activeBuffs.map((b) => ({ ...b })),
+      ...this.getActiveShieldTotals(),
       isFlying: this.heroFlightTimer > 0,
+      nearBookshelf: this.nearBookshelf,
+      bookshelfOpenSeq: this.bookshelfOpenSeq,
+      giangLongOwned: this.hasGiangLongOwned(),
+      giangLongUltimateChargedSubs: Array.from(this.giangLongUsedSubIds),
+      giangLongUltimateReady: this.giangLongUsedSubIds.size >= 8,
+      bookshelfSkills: this.getBookshelfSkillsCatalog(),
     });
+  }
+
+  public hasGiangLongOwned(): boolean {
+    if (this.slots.some((s) => s?.skill.skillId === 'giang_long_thap_bat_chuong')) return true;
+    if (this.bag.some((b) => b.skillId === 'giang_long_thap_bat_chuong')) return true;
+    const book = this.getEquippedSpellbook();
+    if (book?.inscribedSkills?.some((s) => s?.skillId === 'giang_long_thap_bat_chuong')) return true;
+    return false;
+  }
+
+  public openBookshelfManually() {
+    this.bookshelfOpenSeq += 1;
+    this.clearKeys();
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.emitHud();
+  }
+
+  public getBookshelfSkillsCatalog(): NonNullable<HudSnapshot['bookshelfSkills']> {
+    const allTemplates = getAllSkillTemplates();
+    const catalogBySkillId = new Map<string, { rarity: SkillRarity; isManual: boolean }>();
+    for (const def of getAllCatalogItems()) {
+      if (isSkillBookId(def.id) || def.type === 'skill_book') {
+        catalogBySkillId.set(getSkillIdForBook(def.id), {
+          rarity: def.rarity,
+          isManual: true,
+        });
+      }
+    }
+    const ownedBook = this.getEquippedSpellbook();
+    const learnedIds = new Set<string>();
+    const slotMap = new Map<string, number>();
+    this.slots.forEach((s, idx) => {
+      if (s) {
+        learnedIds.add(s.skill.skillId);
+        slotMap.set(s.skill.skillId, idx);
+      }
+    });
+    for (const b of this.bag) {
+      learnedIds.add(b.skillId);
+    }
+    for (const sk of ownedBook?.inscribedSkills ?? []) {
+      if (sk) learnedIds.add(sk.skillId);
+    }
+
+    return allTemplates.map((tpl) => {
+      const meta = catalogBySkillId.get(tpl.id);
+      const isCore = CORE_SKILL_IDS.includes(tpl.id);
+      const rarity: SkillRarity = meta?.rarity ?? (isCore ? 'rare' : 'epic');
+      return {
+        skillId: tpl.id,
+        name: tpl.name,
+        shortDesc: tpl.shortDesc,
+        color: tpl.color,
+        rarity,
+        icon: tpl.icon,
+        image: tpl.image,
+        learned: learnedIds.has(tpl.id),
+        equippedSlotIndex: slotMap.has(tpl.id) ? slotMap.get(tpl.id)! : null,
+        isManual: Boolean(meta?.isManual || tpl.fromItemId?.startsWith('mat_tich_')),
+        subSkillCount: tpl.subSkills?.length ?? 0,
+      };
+    });
+  }
+
+  private addSkillIntoEmptySlotOrBag(skillId: SkillId, rarity: SkillRarity): 'slot' | 'bag' | 'exists' {
+    const inSlot = this.slots.find((s) => s?.skill.skillId === skillId);
+    if (inSlot) {
+      inSlot.cooldownLeft = 0;
+      return 'exists';
+    }
+    const inBag = this.bag.find((b) => b.skillId === skillId);
+    if (inBag) {
+      return 'exists';
+    }
+    const owned: OwnedSkill = {
+      uid: `sk_shelf_${skillId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      skillId,
+      rarity,
+      level: 1,
+      bonusDmgPct: 12,
+    };
+    const emptyIdx = this.slots.findIndex((s, idx) => idx < MAX_SKILL_SLOTS && s === null);
+    if (emptyIdx !== -1) {
+      const maxCd = Math.max(0.75, Number((computeSkillCooldown(owned) * 0.92).toFixed(2)));
+      this.slots[emptyIdx] = { skill: owned, cooldownLeft: 0, maxCooldown: maxCd };
+      return 'slot';
+    }
+    this.bag.unshift(owned);
+    return 'bag';
+  }
+
+  public learnSkillFromBookshelf(skillId: SkillId) {
+    const tpl = getSkillTemplate(skillId);
+    const catalogEntry = this.getBookshelfSkillsCatalog().find((e) => e.skillId === skillId);
+    const rarity: SkillRarity = catalogEntry?.rarity ?? 'epic';
+    this.unlockedSkillIds.add(skillId);
+    const placement = this.addSkillIntoEmptySlotOrBag(skillId, rarity);
+    if (placement === 'exists') {
+      const emptyIdx = this.slots.findIndex((s, idx) => idx < MAX_SKILL_SLOTS && s === null);
+      if (emptyIdx !== -1) {
+        const bagIdx = this.bag.findIndex((b) => b.skillId === skillId);
+        if (bagIdx !== -1) {
+          const [moved] = this.bag.splice(bagIdx, 1);
+          const maxCd = Math.max(0.75, Number((computeSkillCooldown(moved) * 0.92).toFixed(2)));
+          this.slots[emptyIdx] = { skill: moved, cooldownLeft: 0, maxCooldown: maxCd };
+        }
+      }
+      this.spawnFloatingText(this.player.x, this.player.y - 78, `Đã trang bị / làm mới: ${tpl.name}`, '#34d399', 14);
+    } else if (placement === 'slot') {
+      this.spawnFloatingText(this.player.x, this.player.y - 78, `Đã học: ${tpl.name}`, '#fde047', 15);
+    } else {
+      this.spawnFloatingText(this.player.x, this.player.y - 78, `Đã cất vào Túi Kỹ Năng: ${tpl.name}`, '#38bdf8', 14);
+    }
+    chibiAudio.skillPickup(rarity === 'epic' || rarity === 'mythic');
+    this.persistManualPlayerState();
+    this.emitHud();
+  }
+
+  public learnAllSkillsFromBookshelf() {
+    const list = this.getBookshelfSkillsCatalog();
+    let added = 0;
+    for (const entry of list) {
+      this.unlockedSkillIds.add(entry.skillId);
+      const res = this.addSkillIntoEmptySlotOrBag(entry.skillId, entry.rarity);
+      if (res === 'slot' || res === 'bag') added += 1;
+    }
+    chibiAudio.skillPickup(true);
+    this.spawnFloatingText(
+      this.player.x,
+      this.player.y - 84,
+      added > 0 ? `Đã học thêm ${added} bí kíp mới!` : 'Bạn đã học toàn bộ võ công!',
+      '#fde047',
+      15
+    );
+    this.persistManualPlayerState();
+    this.emitHud();
   }
 
   private getMonsterSprite(
@@ -9740,13 +12478,20 @@ export class ChibiGameEngine {
       const inCitadel = this.zone === 'citadel';
       const inFarm = this.zone === 'farm';
       const inSmithy = this.zone === 'smithy';
+      const inTraining = this.zone === 'training';
       const inCustom = this.zone === 'custom';
       const isSafe = this.isZoneSafeForCombat();
       const customProps = this.getCustomPropsForZone(this.zone);
       const customNpcs = this.customNpcsByZone[this.zone] ?? [];
       renderFirstPersonScene(ctx, {
         zone: this.zone,
-        gateOpen: inFarm ? this.farmGateOpen : inSmithy ? this.smithyGateOpen : this.gateOpen,
+        gateOpen: inFarm
+          ? this.farmGateOpen
+          : inSmithy
+            ? this.smithyGateOpen
+            : inTraining
+              ? this.trainingGateOpen
+              : this.gateOpen,
         viewW: this.viewW,
         viewH: this.viewH,
         worldW: this.getWorldW(),
@@ -9777,9 +12522,11 @@ export class ChibiGameEngine {
             ? [...FARM_PROPS, ...customProps]
             : inSmithy
               ? [...SMITHY_PROPS, ...customProps]
-              : inCustom
-                ? customProps
-                : [...this.getCurrentGraveProps(), ...customProps],
+              : inTraining
+                ? [...TRAINING_PROPS, ...customProps]
+                : inCustom
+                  ? customProps
+                  : [...this.getCurrentGraveProps(), ...customProps],
         customPropItems: this.customPropsByZone[this.zone],
         dynamicTiles: this.customTilesByZone[this.zone],
         customCellSize: this.zone === 'custom' ? this.customCellSize : EDITOR_CELL_SIZE,
@@ -9794,18 +12541,24 @@ export class ChibiGameEngine {
             ? [...FARM_PROPS, ...customProps].map((g) => ({ x: g.x, y: g.y, radius: g.radius }))
             : inSmithy
               ? [...SMITHY_PROPS, ...customProps].map((g) => ({ x: g.x, y: g.y, radius: g.radius }))
-              : inCustom
-                ? customProps.map((g) => ({ x: g.x, y: g.y, radius: g.radius }))
-                : [...this.getCurrentGraveProps(), ...customProps].map((g) => ({
+              : inTraining
+                ? [...TRAINING_PROPS, ...customProps].map((g) => ({
                     x: g.x,
                     y: g.y,
                     radius: g.radius,
-                  })),
+                  }))
+                : inCustom
+                  ? customProps.map((g) => ({ x: g.x, y: g.y, radius: g.radius }))
+                  : [...this.getCurrentGraveProps(), ...customProps].map((g) => ({
+                      x: g.x,
+                      y: g.y,
+                      radius: g.radius,
+                    })),
         braziers: [],
         monsters: isSafe ? [] : this.monsters,
         npcs: inCitadel
           ? [...this.citadelResidents, this.farmGatekeeper, this.smithyGatekeeper, ...customNpcs]
-          : inFarm
+          : inFarm || inTraining
             ? customNpcs
             : inSmithy
               ? [...this.smithyWorkers, ...customNpcs]
@@ -9896,6 +12649,17 @@ export class ChibiGameEngine {
 
     if (this.zone === 'citadel') {
       drawCitadelFloor2D(ctx, CITADEL_W, CITADEL_H, this.elapsed);
+      if (this.isInCullRect(24, TRAINING_GATE_CITADEL_Y, 200)) {
+        drawWoodenCitadelGate(
+          ctx,
+          24,
+          TRAINING_GATE_CITADEL_Y,
+          'left',
+          this.trainingGateOpen,
+          this.elapsed,
+          'Phòng Tập Luyện'
+        );
+      }
       if (this.isInCullRect(CITADEL_W - 24, CITADEL_GATE_Y, 200)) {
         drawWoodenCitadelGate(
           ctx,
@@ -9916,6 +12680,19 @@ export class ChibiGameEngine {
           this.elapsed,
           'Farm',
           -1
+        );
+      }
+    } else if (this.zone === 'training') {
+      drawTrainingFloor2D(ctx, TRAINING_W, TRAINING_H, this.elapsed);
+      if (this.isInCullRect(TRAINING_EXIT_GATE_X, TRAINING_EXIT_GATE_Y, 200)) {
+        drawWoodenCitadelGate(
+          ctx,
+          TRAINING_EXIT_GATE_X,
+          TRAINING_EXIT_GATE_Y,
+          'right',
+          this.trainingGateOpen,
+          this.elapsed,
+          'Về Tòa Thành'
         );
       }
     } else if (this.zone === 'farm') {
@@ -10223,6 +13000,35 @@ export class ChibiGameEngine {
         if (!this.isInCullRect(mn.x, mn.y, 110)) continue;
         drawList.push({ y: mn.y, draw: () => this.drawSummonedMinion(ctx, mn) });
       }
+    } else if (this.zone === 'training') {
+      for (const prop of TRAINING_PROPS) {
+        if (!this.isInCullRect(prop.x, prop.y, 140)) continue;
+        drawList.push({
+          y: prop.y + 8,
+          draw: () => drawGraveProp2D(ctx, prop, this.elapsed, 0),
+        });
+      }
+      if (this.isInCullRect(TRAINING_BOOKSHELF_X, TRAINING_BOOKSHELF_Y, 150)) {
+        drawList.push({
+          y: TRAINING_BOOKSHELF_Y + 6,
+          draw: () =>
+            drawBookshelf2D(
+              ctx,
+              TRAINING_BOOKSHELF_X,
+              TRAINING_BOOKSHELF_Y,
+              this.elapsed,
+              this.nearBookshelf
+            ),
+        });
+      }
+      for (const c of this.clones) {
+        if (!this.isInCullRect(c.x, c.y, 110)) continue;
+        drawList.push({ y: c.y, draw: () => this.drawPlayerClone(ctx, c) });
+      }
+      for (const mn of this.minions) {
+        if (!this.isInCullRect(mn.x, mn.y, 110)) continue;
+        drawList.push({ y: mn.y, draw: () => this.drawSummonedMinion(ctx, mn) });
+      }
     } else if (this.zone === 'custom') {
       for (const mn of this.minions) {
         if (!this.isInCullRect(mn.x, mn.y, 110)) continue;
@@ -10302,6 +13108,10 @@ export class ChibiGameEngine {
         }
       }
     }
+    for (const st of this.modularStructures) {
+      if (!this.isInCullRect(st.x, st.y, 120)) continue;
+      drawList.push({ y: st.y, draw: () => this.drawModularStructure(ctx, st) });
+    }
     drawList.push({ y: this.player.y, draw: () => this.drawPlayer(ctx) });
 
     drawList.sort((a, b) => a.y - b.y);
@@ -10313,7 +13123,7 @@ export class ChibiGameEngine {
         ? this.cutsceneNpcs
         : this.zone === 'citadel'
           ? [...this.citadelResidents, this.farmGatekeeper, this.smithyGatekeeper, ...customActiveNpcs]
-          : this.zone === 'farm' || this.zone === 'custom'
+          : this.zone === 'farm' || this.zone === 'custom' || this.zone === 'training'
             ? customActiveNpcs
             : this.zone === 'smithy'
               ? [...this.smithyWorkers, ...customActiveNpcs]
@@ -10383,6 +13193,8 @@ export class ChibiGameEngine {
       this.drawAreaBursts(ctx);
     }
     this.drawParticles(ctx);
+    this.vfxPool.render(ctx, this.elapsed);
+    this.drawGiantDragonSweeps(ctx);
     this.drawFloatingTexts(ctx);
 
     if (this.zone === 'graveyard') {
@@ -10487,7 +13299,9 @@ export class ChibiGameEngine {
           ? 'rgba(14, 24, 14, 0.18)'
           : this.zone === 'smithy'
             ? 'rgba(6, 5, 10, 0.45)'
-            : 'rgba(10,14,20,0.42)'
+            : this.zone === 'training'
+              ? 'rgba(26, 18, 8, 0.22)'
+              : 'rgba(10,14,20,0.42)'
     );
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
@@ -10500,7 +13314,74 @@ export class ChibiGameEngine {
   }
 
 
+  private drawGiantDragonSweeps(ctx: CanvasRenderingContext2D) {
+    if (this.giantDragonSweeps.length === 0) return;
+    for (const g of this.giantDragonSweeps) {
+      const tNorm = Math.max(0, Math.min(1, g.traveled / Math.max(1, g.maxDist)));
+      const fadeIn = Math.min(1, tNorm * 7 + 0.25);
+      const fadeOut = Math.min(1, (1 - tNorm) * 4.5);
+      const alpha = fadeIn * fadeOut;
+      const scale = Math.max(1.85, Math.min(2.75, g.halfWidth / 120));
+      drawSegmentedFireDragon2D(
+        ctx,
+        g.x,
+        g.y,
+        g.angle,
+        scale,
+        this.elapsed,
+        alpha,
+        g.phase,
+        18,
+        0.95,
+        0.72
+      );
+    }
+  }
+
+  private drawSpeedTrails(ctx: CanvasRenderingContext2D) {
+    if (this.speedTrails.length === 0) return;
+    for (const tr of this.speedTrails) {
+      const alpha = Math.min(1, (tr.life / tr.maxLife) * 1.6);
+      ctx.save();
+      ctx.translate(tr.x, tr.y);
+      ctx.rotate(tr.angle);
+      ctx.globalAlpha = alpha * 0.48;
+      const grad = ctx.createLinearGradient(0, 0, tr.length, 0);
+      grad.addColorStop(0, 'rgba(250, 204, 21, 0.0)');
+      grad.addColorStop(0.15, 'rgba(250, 204, 21, 0.55)');
+      grad.addColorStop(0.85, 'rgba(245, 158, 11, 0.45)');
+      grad.addColorStop(1, 'rgba(250, 204, 21, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, -tr.halfWidth, tr.length, tr.halfWidth * 2);
+
+      // Subtle glowing golden borders & flowing speed chevrons
+      ctx.globalAlpha = alpha * 0.65;
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -tr.halfWidth);
+      ctx.lineTo(tr.length, -tr.halfWidth);
+      ctx.moveTo(0, tr.halfWidth);
+      ctx.lineTo(tr.length, tr.halfWidth);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.72)';
+      ctx.lineWidth = 3;
+      const stride = 120;
+      const flow = (this.elapsed * 240) % stride;
+      for (let x = flow; x < tr.length - 40; x += stride) {
+        ctx.beginPath();
+        ctx.moveTo(x - 18, -tr.halfWidth * 0.45);
+        ctx.lineTo(x + 12, 0);
+        ctx.lineTo(x - 18, tr.halfWidth * 0.45);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
   private drawGroundDecals(ctx: CanvasRenderingContext2D) {
+    this.drawSpeedTrails(ctx);
     const isUnconqueredGrave = this.zone === 'graveyard' && !this.conqueredMaps.graveyard;
     for (const d of this.decals) {
       if (!this.isInCullRect(d.x, d.y, d.radius + 40)) continue;
@@ -10658,15 +13539,38 @@ export class ChibiGameEngine {
     }
 
     if (this.heroFlightZ > 2) {
-      drawFlightDashAura(
-        ctx,
-        p.x,
-        p.y,
-        this.heroFlightZ,
-        this.elapsed,
-        this.heroFlightColor || '#38bdf8',
-        this.heroFlightGlow || '#bae6fd'
-      );
+      if (this.heroDragonRideActive) {
+        // Render the original multi-segment fire dragon undulating right beneath the hero's feet
+        const fadeIn = Math.min(1, Math.max(0.25, (this.heroFlightDuration - this.heroFlightTimer) * 4.5 + 0.25));
+        const fadeOut = Math.min(1, Math.max(0, this.heroFlightTimer * 2.5));
+        const rideAlpha = fadeIn * fadeOut;
+        const headOffsetX = Math.cos(this.heroDragonRideAngle) * 52;
+        const headOffsetY = Math.sin(this.heroDragonRideAngle) * 32;
+        const hoverBob = Math.sin(this.elapsed * 7.5) * 4;
+        drawSegmentedFireDragon2D(
+          ctx,
+          p.x + headOffsetX,
+          p.y - this.heroFlightZ + 14 + headOffsetY + hoverBob,
+          this.heroDragonRideAngle,
+          0.96,
+          this.elapsed,
+          rideAlpha,
+          this.heroDragonRidePhase,
+          18,
+          0.94,
+          0.92
+        );
+      } else {
+        drawFlightDashAura(
+          ctx,
+          p.x,
+          p.y,
+          this.heroFlightZ,
+          this.elapsed,
+          this.heroFlightColor || '#38bdf8',
+          this.heroFlightGlow || '#bae6fd'
+        );
+      }
     }
 
     // Subtle casting sigil under hero
@@ -10719,21 +13623,30 @@ export class ChibiGameEngine {
     }
 
     const speed = Math.hypot(p.vx, p.vy);
-    const moving = speed > 6;
-    const bobY = (speed > 26 ? 0 : Math.sin(this.elapsed * 3.2) * 1.5) - totalLift;
-    const scaleIdleY = speed > 26 ? 1 : 1 + Math.sin(this.elapsed * 3.2) * 0.022;
+    const moving = speed > 10;
+    const strideSin = Math.abs(Math.sin(p.walkPhase));
+    const moveBobY = moving ? -strideSin * 5.8 : Math.sin(this.elapsed * 3.2) * 1.5;
+    const bobY = moveBobY - totalLift;
+    const moveSquashX = moving ? 1 + (0.5 - strideSin) * 0.1 : 1;
+    const moveSquashY = moving
+      ? 1 - (0.5 - strideSin) * 0.1
+      : 1 + Math.sin(this.elapsed * 3.2) * 0.022;
 
+    const activeWeapon = this.getActiveMainWeapon();
     const heroSprite = getPlayerSvgCanvasSprite(
       this.playerAppearance,
       this.playerGender,
       moving,
       p.walkPhase,
       this.equippedGear,
-      this.playerName
+      this.playerName,
+      Boolean(activeWeapon)
     );
 
     ctx.save();
-    if (p.invulnTimer > 0 && Math.floor(this.elapsed * 20) % 2 === 0 && p.dashTimer <= 0) {
+    if (this.playerHiddenInShelter) {
+      ctx.globalAlpha = 0.42;
+    } else if (p.invulnTimer > 0 && Math.floor(this.elapsed * 20) % 2 === 0 && p.dashTimer <= 0) {
       ctx.globalAlpha = 0.65;
     }
 
@@ -10741,24 +13654,127 @@ export class ChibiGameEngine {
       const drawW = 94;
       const drawH = drawW * 1.28;
       ctx.translate(p.x, p.y + 4 + bobY);
-      if (!moving && Math.abs(p.tilt) > 0.005) {
-        ctx.rotate(p.tilt * 0.5);
-      }
       if (Math.abs(this.heroShear) > 0.001) {
         ctx.transform(1, 0, this.heroShear * 0.25, 1, 0, 0);
       }
-      ctx.scale(p.facing * p.squashX, p.squashY * scaleIdleY);
+      ctx.scale(p.facing * moveSquashX * p.squashX, moveSquashY * p.squashY);
+      if (moving) {
+        ctx.rotate(0.075);
+      } else if (Math.abs(p.tilt) > 0.005) {
+        ctx.rotate(p.tilt * 0.45);
+      }
       ctx.drawImage(heroSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
       if (p.hitFlash > 0) {
+        ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = Math.min(0.45, p.hitFlash * 2.5);
         ctx.drawImage(heroSprite.img, -drawW / 2, -drawH * (116 / 128), drawW, drawH);
+        ctx.restore();
+      }
+
+      // Live animated weapon in hand (supports 140-degree sword swing & golden slash trail)
+      if (activeWeapon) {
+        const bodyShape = this.playerAppearance?.bodyShape ?? 'balanced';
+        const shoulderMap: Record<string, number> = {
+          slim: 13.5,
+          balanced: 16.5,
+          muscular: 22.5,
+          potbelly: 16,
+          heavy: 21.5,
+        };
+        const armMap: Record<string, number> = {
+          slim: 6,
+          balanced: 7.2,
+          muscular: 9.2,
+          potbelly: 7.2,
+          heavy: 9.8,
+        };
+        const shoulderW = shoulderMap[bodyShape] ?? 16.5;
+        const armW = armMap[bodyShape] ?? 7.2;
+        const widthScale = bodyShape === 'heavy' ? 1.04 : bodyShape === 'slim' ? 0.95 : 1;
+        const heightScale = Math.max(
+          0.75,
+          Math.min(1.25, (this.playerAppearance?.heightPercent ?? 100) / 100)
+        );
+        const svgHx = 50 + (shoulderW + armW * 0.16 + 3) * widthScale;
+        const svgHy = 116 - (116 - 95.5) * heightScale + (moving ? strideSin * 1.4 : 0);
+        const handLx = (svgHx - 50) * 0.94;
+        const handLy = (svgHy - 116) * 0.94;
+
+        const isBow = activeWeapon.weaponKind === 'bow' || activeWeapon.visualId === 'bone_bow';
+        const restRot = isBow
+          ? 0.06
+          : 0.38 + (moving ? -Math.sin(p.walkPhase) * 0.14 : Math.sin(this.elapsed * 3.2) * 0.04);
+        let weaponRot = restRot;
+        let swingProg = -1;
+        const swingDur = Math.max(0.08, this.swordSwingDuration);
+        if (this.swordSwingTimer > 0 && !isBow) {
+          swingProg = 1 - Math.max(0, Math.min(1, this.swordSwingTimer / swingDur));
+          const startAng = this.swordSwingDir >= 0 ? -0.74 : 1.68;
+          const endAng = this.swordSwingDir >= 0 ? 1.76 : -0.76; // 143 deg wide slash arc
+          if (swingProg < 0.15) {
+            const k = swingProg / 0.15;
+            weaponRot = restRot + (startAng - restRot) * (1 - (1 - k) * (1 - k));
+          } else if (swingProg < 0.6) {
+            const k = (swingProg - 0.15) / 0.45;
+            const easeOut = 1 - Math.pow(1 - k, 3);
+            weaponRot = startAng + (endAng - startAng) * easeOut;
+          } else {
+            const k = (swingProg - 0.6) / 0.4;
+            const smooth = k * k * (3 - 2 * k);
+            weaponRot = endAng + (restRot - endAng) * smooth;
+          }
+        } else if (this.swordSwingTimer > 0 && isBow) {
+          const bowProg = 1 - Math.max(0, Math.min(1, this.swordSwingTimer / swingDur));
+          weaponRot = restRot - Math.sin(bowProg * Math.PI) * 0.18;
+        }
+
+        // Dynamic local golden blade motion-blur arc attached to the swinging sword
+        if (!isBow && swingProg >= 0.12 && swingProg <= 0.72) {
+          const arcAlpha = swingProg < 0.55 ? 0.9 : Math.max(0, 1 - (swingProg - 0.55) / 0.17);
+          const arcR = activeWeapon.visualId === ANGEL_SWORD_VISUAL_ID ? 98 : 54;
+          const baseStart = this.swordSwingDir >= 0 ? -0.74 : 1.68;
+          // Draw in sword-tip coordinates (angle 0 in drawWeaponInHand is -PI/2 in canvas arc space)
+          const tipHead = weaponRot - Math.PI / 2;
+          const tipTail = baseStart - Math.PI / 2;
+          const a0 = Math.min(tipHead, tipTail);
+          const a1 = Math.max(tipHead, tipTail);
+          ctx.save();
+          ctx.translate(handLx, handLy);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = arcAlpha * 0.85;
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = activeWeapon.visualId === ANGEL_SWORD_VISUAL_ID ? 22 : 13;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(0, 0, arcR, a0, a1);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = activeWeapon.visualId === ANGEL_SWORD_VISUAL_ID ? 11 : 7;
+          ctx.beginPath();
+          ctx.arc(0, 0, arcR + 4, a0, a1);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, arcR + 7, a0, a1);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.translate(handLx, handLy);
+        ctx.rotate(weaponRot);
+        drawWeaponInHand(ctx, activeWeapon, false, this.elapsed);
+        ctx.restore();
       }
     } else {
       ctx.translate(p.x, p.y + bobY);
       ctx.rotate(p.tilt);
       ctx.transform(1, 0, this.heroShear * 0.45, 1, 0, 0);
-      ctx.scale(p.facing * p.squashX * 1.06, p.squashY * scaleIdleY * 1.06);
+      ctx.scale(p.facing * moveSquashX * p.squashX * 1.06, moveSquashY * p.squashY * 1.06);
       drawLayeredHero({
         ctx,
         equipped: this.equippedGear,
@@ -11386,8 +14402,7 @@ export class ChibiGameEngine {
     ctx.ellipse(m.x, m.y + 4, 22 * m.scale, 9 * m.scale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const frozen = m.slowTimer > 0 || m.chilledTimer > 0;
-    ctx.strokeStyle = frozen ? 'rgba(56, 189, 248, 0.95)' : m.tint;
+    ctx.strokeStyle = m.tint;
     ctx.lineWidth = m.tier === 'boss' || m.tier === 'sub_boss' ? 3 : 2;
     ctx.beginPath();
     ctx.ellipse(m.x, m.y + 3, 25 * m.scale, 10.5 * m.scale, 0, 0, Math.PI * 2);
@@ -11422,73 +14437,156 @@ export class ChibiGameEngine {
     }
 
     const moving = Math.hypot(m.vx, m.vy) > 12;
-    const bob = moving ? Math.abs(Math.sin(m.walkPhase)) * -4.5 : Math.sin(this.elapsed * 3 + m.id) * 1.5;
+    const bob = m.isTrainingDummy
+      ? 0
+      : moving
+        ? Math.abs(Math.sin(m.walkPhase)) * -4.5
+        : Math.sin(this.elapsed * 3 + m.id) * 1.5;
 
-    const drawnDynamic = m.visual
-      ? drawDynamicMonster2D(
-          ctx,
-          m.visual,
-          m.name,
-          m.x,
-          m.y,
-          m.facing,
-          m.scale,
-          this.elapsed,
-          m.walkPhase,
-          m.hitFlash
-        )
-      : false;
-
-    if (!drawnDynamic) {
+    if (m.isTrainingDummy) {
       ctx.save();
-      ctx.translate(m.x, m.y + bob);
-      drawSkeleton2D({
-        ctx,
-        tier: m.tier,
-        facing: m.facing,
-        walkPhase: m.walkPhase,
-        elapsed: this.elapsed,
-        aiState: m.aiState,
-        attackAnimTimer: m.attackAnimTimer,
-        hitFlash: m.hitFlash,
-        frozen,
-        boneAuraActive: this.boneAuraActiveTimer > 0,
-        scale: m.scale * 1.15,
-      });
+      ctx.translate(m.x, m.y);
+      drawStrawDummy2D(ctx, m, this.elapsed, m.scale * 1.05);
       ctx.restore();
+    } else {
+      const drawnDynamic = m.visual
+        ? drawDynamicMonster2D(
+            ctx,
+            m.visual,
+            m.name,
+            m.x,
+            m.y,
+            m.facing,
+            m.scale,
+            this.elapsed,
+            m.walkPhase,
+            m.hitFlash
+          )
+        : false;
+
+      if (!drawnDynamic) {
+        ctx.save();
+        ctx.translate(m.x, m.y + bob);
+        drawSkeleton2D({
+          ctx,
+          tier: m.tier,
+          facing: m.facing,
+          walkPhase: m.walkPhase,
+          elapsed: this.elapsed,
+          aiState: m.aiState,
+          attackAnimTimer: m.attackAnimTimer,
+          hitFlash: m.hitFlash,
+          frozen: false,
+          boneAuraActive: this.boneAuraActiveTimer > 0,
+          scale: m.scale * 1.15,
+        });
+        ctx.restore();
+      }
     }
 
-    // Ice-coating glaze & frost crystals covering chilled/frozen monsters
-    if (frozen) {
-      ctx.save();
-      ctx.translate(m.x, m.y + bob - 26 * m.scale);
-      ctx.globalCompositeOperation = 'lighter';
-      const iceCoat = ctx.createRadialGradient(0, -4, 4, 0, 0, 34 * m.scale);
-      iceCoat.addColorStop(0, 'rgba(224, 242, 254, 0.52)');
-      iceCoat.addColorStop(0.55, 'rgba(56, 189, 248, 0.34)');
-      iceCoat.addColorStop(1, 'rgba(34, 211, 238, 0)');
-      ctx.fillStyle = iceCoat;
+    // Status logic runs silently underneath; no blocking shapes, icons, frost glazes,
+    // glowing blobs, stars, or rings are rendered over the target silhouette.
+
+    if (m.isTrainingDummy) {
+      const barW = 112;
+      const barH = 11;
+      const barX = m.x - barW / 2;
+      const barY = m.y - 110 * m.scale;
+
+      // Immortal Health Bar (Gold-Emerald)
+      ctx.fillStyle = 'rgba(12, 16, 24, 0.92)';
       ctx.beginPath();
-      ctx.ellipse(0, 0, 26 * m.scale, 34 * m.scale, 0, 0, Math.PI * 2);
+      ctx.roundRect(barX - 1.5, barY - 1.5, barW + 3, barH + 3, 4);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
-      ctx.strokeStyle = 'rgba(224, 242, 254, 0.9)';
-      ctx.lineWidth = 1.2;
-      for (let s = 0; s < 5; s++) {
-        const ang = (s / 5) * Math.PI * 2 + this.elapsed * 0.45;
-        const rx = Math.cos(ang) * 19 * m.scale;
-        const ry = Math.sin(ang) * 15 * m.scale + 10 * m.scale;
-        ctx.beginPath();
-        ctx.moveTo(rx, ry - 11 * m.scale);
-        ctx.lineTo(rx + 5 * m.scale, ry);
-        ctx.lineTo(rx, ry + 7 * m.scale);
-        ctx.lineTo(rx - 5 * m.scale, ry);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+      const pct = Math.max(0.08, m.hp / Math.max(1, m.maxHp));
+      const hpGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+      hpGrad.addColorStop(0, '#10b981');
+      hpGrad.addColorStop(0.55, '#34d399');
+      hpGrad.addColorStop(1, '#facc15');
+      ctx.fillStyle = hpGrad;
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW * pct, barH, 3);
+      ctx.fill();
+
+      ctx.font = '700 8.5px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#090d14';
+      ctx.fillText('BẤT TỬ · ∞', m.x, barY + barH / 2 + 0.5);
+
+      // Dummy Name
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '700 11px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.strokeStyle = 'rgba(9, 13, 20, 0.95)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(m.name, m.x, barY - 6);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(m.name, m.x, barY - 6);
+
+      // Active Status Chips row above name
+      const badges: { text: string; bg: string; fg: string }[] = [];
+      if (m.isStunned && (m.stunTimer ?? 0) > 0) {
+        const lbl =
+          m.stunKind === 'freeze'
+            ? `Đóng băng ${(m.stunTimer ?? 0).toFixed(1)}s`
+            : m.stunKind === 'bind'
+              ? `Trói ${(m.stunTimer ?? 0).toFixed(1)}s`
+              : `Choáng ${(m.stunTimer ?? 0).toFixed(1)}s`;
+        badges.push({ text: lbl, bg: 'rgba(250, 204, 21, 0.24)', fg: '#fde047' });
       }
-      ctx.restore();
+      if (m.slowTimer > 0) {
+        badges.push({ text: `Chậm -50% ${m.slowTimer.toFixed(1)}s`, bg: 'rgba(56, 189, 248, 0.24)', fg: '#7dd3fc' });
+      } else if (m.chilledTimer > 0) {
+        badges.push({ text: `Lạnh -30% ${m.chilledTimer.toFixed(1)}s`, bg: 'rgba(34, 211, 238, 0.2)', fg: '#67e8f9' });
+      }
+      if ((m.burnTimer ?? 0) > 0) {
+        badges.push({ text: `Thiêu đốt ${(m.burnTimer ?? 0).toFixed(1)}s`, bg: 'rgba(249, 115, 22, 0.24)', fg: '#fdba74' });
+      }
+      if ((m.poisonTimer ?? 0) > 0) {
+        badges.push({ text: `Độc ${(m.poisonTimer ?? 0).toFixed(1)}s`, bg: 'rgba(74, 222, 128, 0.22)', fg: '#86efac' });
+      }
+      if ((m.bleedTimer ?? 0) > 0) {
+        badges.push({ text: `Chảy máu ${(m.bleedTimer ?? 0).toFixed(1)}s`, bg: 'rgba(239, 68, 68, 0.24)', fg: '#fca5a5' });
+      }
+      if ((m.internalInjuryTimer ?? 0) > 0) {
+        badges.push({ text: `Nội thương ${(m.internalInjuryTimer ?? 0).toFixed(1)}s`, bg: 'rgba(244, 63, 94, 0.24)', fg: '#fda4af' });
+      }
+      if ((m.silenceTimer ?? 0) > 0) {
+        badges.push({ text: `Câm lặng ${(m.silenceTimer ?? 0).toFixed(1)}s`, bg: 'rgba(232, 121, 249, 0.24)', fg: '#f0abfc' });
+      }
+      if ((m.blindTimer ?? 0) > 0) {
+        badges.push({ text: `Mù ${(m.blindTimer ?? 0).toFixed(1)}s`, bg: 'rgba(148, 163, 184, 0.24)', fg: '#cbd5e1' });
+      }
+      if ((m.armorBreakTimer ?? 0) > 0) {
+        badges.push({ text: `Phá giáp ${(m.armorBreakTimer ?? 0).toFixed(1)}s`, bg: 'rgba(251, 146, 60, 0.24)', fg: '#fdba74' });
+      }
+      if (badges.length > 0) {
+        ctx.font = '700 9px "Be Vietnam Pro", system-ui, sans-serif';
+        const line = badges.map((b) => b.text).join(' · ');
+        ctx.strokeStyle = 'rgba(9, 13, 20, 0.96)';
+        ctx.lineWidth = 3;
+        ctx.strokeText(line, m.x, barY - 21);
+        ctx.fillStyle = badges[0].fg;
+        ctx.fillText(line, m.x, barY - 21);
+      }
+
+      // Live Total DPS + Total Damage readout below feet
+      const dpsVal = Math.round(m.dummyDps ?? 0).toLocaleString('vi-VN');
+      const totVal = Math.round(m.dummyTotalDamage ?? 0).toLocaleString('vi-VN');
+      const dpsText = `DPS: ${dpsVal} · Tổng: ${totVal}`;
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx.measureText(dpsText).width + 12;
+      ctx.fillStyle = 'rgba(9, 13, 20, 0.84)';
+      ctx.beginPath();
+      ctx.roundRect(m.x - tw / 2, m.y + 15, tw, 17, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = (m.dummyDps ?? 0) > 0 ? '#fde047' : '#cbd5e1';
+      ctx.fillText(dpsText, m.x, m.y + 27);
+      return;
     }
 
     const tierColor =
@@ -11524,6 +14622,32 @@ export class ChibiGameEngine {
     ctx.strokeText(m.name, m.x, barY - 6);
     ctx.fillStyle = tierColor;
     ctx.fillText(m.name, m.x, barY - 6);
+
+    // Compact text-only status line above normal/elite/boss monsters
+    const statusLabels: string[] = [];
+    if (m.isStunned && (m.stunTimer ?? 0) > 0) {
+      statusLabels.push(
+        m.stunKind === 'freeze' ? 'Đóng băng' : m.stunKind === 'bind' ? 'Trói' : 'Choáng'
+      );
+    }
+    if (m.slowTimer > 0 || m.chilledTimer > 0) statusLabels.push('Làm chậm');
+    if ((m.silenceTimer ?? 0) > 0) statusLabels.push('Câm lặng');
+    if ((m.blindTimer ?? 0) > 0) statusLabels.push('Mù');
+    if ((m.armorBreakTimer ?? 0) > 0) statusLabels.push('Phá giáp');
+    if ((m.burnTimer ?? 0) > 0) statusLabels.push('Thiêu đốt');
+    if ((m.poisonTimer ?? 0) > 0) statusLabels.push('Độc');
+    if ((m.bleedTimer ?? 0) > 0) statusLabels.push('Chảy máu');
+    if ((m.internalInjuryTimer ?? 0) > 0) statusLabels.push('Nội thương');
+    if (statusLabels.length > 0) {
+      const statusText = statusLabels.join(' · ');
+      ctx.font = '700 9px "Be Vietnam Pro", system-ui, sans-serif';
+      const ty = barY - (m.tier === 'boss' || m.tier === 'sub_boss' ? 23 : 18);
+      ctx.strokeStyle = 'rgba(9, 13, 20, 0.94)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(statusText, m.x, ty);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(statusText, m.x, ty);
+    }
   }
 
   private drawCorpses(ctx: CanvasRenderingContext2D) {
@@ -11626,6 +14750,55 @@ export class ChibiGameEngine {
   }
 
   private drawSummonedMinion(ctx: CanvasRenderingContext2D, mn: SummonedMinion) {
+    if (mn.recalled) return;
+
+    if (mn.isDead) {
+      ctx.save();
+      ctx.globalAlpha = 0.65;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.6)';
+      ctx.beginPath();
+      ctx.ellipse(mn.x, mn.y + 4, 20 * mn.scale, 8 * mn.scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(mn.x, mn.y + 6);
+      ctx.rotate(Math.PI * 0.5);
+      drawSkeleton2D({
+        ctx,
+        tier: mn.tier,
+        facing: mn.facing,
+        walkPhase: 0,
+        elapsed: this.elapsed,
+        aiState: 'recover',
+        attackAnimTimer: 0,
+        hitFlash: 0,
+        frozen: false,
+        boneAuraActive: false,
+        isMinion: true,
+        scale: mn.scale * 1.05,
+      });
+      ctx.restore();
+
+      const barW = 48;
+      const barH = 5;
+      const barX = mn.x - barW / 2;
+      const barY = mn.y - 46 * mn.scale;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+      ctx.fillStyle = 'rgba(127, 29, 29, 0.9)';
+      ctx.fillRect(barX, barY, barW, barH);
+
+      ctx.font = '700 9px "Be Vietnam Pro", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(9, 13, 20, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(`${mn.name} · TỬ TRẬN`, mn.x, barY - 4);
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillText(`${mn.name} · TỬ TRẬN`, mn.x, barY - 4);
+      ctx.restore();
+      return;
+    }
+
     if (this.zone === 'citadel' || this.zone === 'farm' || this.zone === 'smithy') {
       // In safe Citadel: shrink into floating colored spirit flame wisps matching monster tier
       const wispColors =
@@ -12053,22 +15226,57 @@ export class ChibiGameEngine {
   private drawSlashes(ctx: CanvasRenderingContext2D) {
     if (this.slashes.length === 0) return;
     for (const s of this.slashes) {
-      if (!this.isInCullRect(s.x, s.y, s.radius + 80)) continue;
-      // Skip Angel Sword 2D slash arc (angel_wave already draws the divine light beam cleanly)
-      if (s.color === '#fef08a') continue;
+      if (!this.isInCullRect(s.x, s.y, s.radius + 95)) continue;
       const t = 1 - s.life / Math.max(0.01, s.maxLife);
       const { scale, alpha } = popHoldFade(t);
+      const halfSpread = Math.max(0.65, Math.min(Math.PI * 0.72, (s.spread || 2.15) * 0.5));
+      const sweepLead = Math.min(1, t * 2.2);
+      const sweepTail = Math.max(0, (t - 0.16) * 1.15);
+      const startAng = -halfSpread + sweepTail * halfSpread * 1.35;
+      const endAng = -halfSpread + Math.max(0.25, sweepLead) * halfSpread * 2;
+      const r = s.radius * (0.9 + 0.16 * scale);
+
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(s.angle);
       if (s.flip) ctx.scale(1, -1);
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = s.heavy ? 10 : 7;
+
+      ctx.globalCompositeOperation = 'lighter';
+      // Outer radiant golden aura
+      ctx.globalAlpha = alpha * 0.6;
+      ctx.strokeStyle = s.color === '#fde047' || s.color === '#fef08a' ? '#f59e0b' : s.color;
+      ctx.lineWidth = s.heavy ? 24 : 16;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(0, 0, s.radius * scale, -0.75, 0.75);
+      ctx.arc(0, 0, r, startAng, endAng);
       ctx.stroke();
+
+      // Main vivid golden slash crescent
+      ctx.globalAlpha = alpha * 0.95;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.heavy ? 12 : 8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 3, startAng, endAng);
+      ctx.stroke();
+
+      // Secondary accent streak (e.g. blue energy core flash)
+      if (s.secondary) {
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.strokeStyle = s.secondary;
+        ctx.lineWidth = s.heavy ? 5.5 : 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, r - 6, startAng + 0.08, endAng);
+        ctx.stroke();
+      }
+
+      // Razor-sharp white-gold leading edge
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = s.heavy ? 3.5 : 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 6, Math.max(startAng, endAng - halfSpread * 0.95), endAng);
+      ctx.stroke();
+
       ctx.restore();
     }
   }
@@ -12717,16 +15925,85 @@ export class ChibiGameEngine {
         }
         ctx.restore();
       } else if (a.kind === 'keyword_vfx' && a.vfxProfile) {
-        drawKeywordAreaVfx(
-          ctx,
-          a.vfxProfile,
-          a.x,
-          a.y,
-          a.radius,
-          prog,
-          this.elapsed,
-          a.seed ?? 1
-        );
+        if (a.isFanBurst) {
+          const fanAngle = a.angle ?? 0;
+          const fanLen = a.length ?? 350;
+          const halfSpread = (58 * Math.PI) / 180;
+          ctx.save();
+          ctx.translate(a.x, a.y);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = alpha * 0.62;
+          const g = ctx.createRadialGradient(0, 0, 16, 0, 0, fanLen);
+          g.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+          g.addColorStop(0.55, 'rgba(245, 158, 11, 0.42)');
+          g.addColorStop(1, 'rgba(245, 158, 11, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, fanLen * (0.45 + prog * 0.6), fanAngle - halfSpread, fanAngle + halfSpread);
+          ctx.closePath();
+          ctx.fill();
+          // Lattice energy grid ribs
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 2.6;
+          for (let ri = 0; ri < 5; ri++) {
+            const ang = fanAngle - halfSpread + (ri / 4) * (halfSpread * 2);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(Math.cos(ang) * fanLen * (0.55 + prog * 0.5), Math.sin(ang) * fanLen * (0.55 + prog * 0.5));
+            ctx.stroke();
+          }
+          for (let arcI = 1; arcI <= 3; arcI++) {
+            const rr = fanLen * (arcI / 3) * (0.45 + prog * 0.55);
+            ctx.beginPath();
+            ctx.arc(0, 0, rr, fanAngle - halfSpread, fanAngle + halfSpread);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (a.isMagnet || a.persistent) {
+          ctx.save();
+          ctx.translate(a.x, a.y);
+          const pulse = 0.88 + Math.sin(this.elapsed * 4.2) * 0.12;
+          const ringR = a.radius * pulse;
+          const g = ctx.createRadialGradient(0, 0, 12, 0, 0, a.radius);
+          g.addColorStop(0, 'rgba(56, 189, 248, 0.04)');
+          g.addColorStop(0.75, 'rgba(56, 189, 248, 0.14)');
+          g.addColorStop(1, 'rgba(192, 132, 252, 0.0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.rotate(this.elapsed * 1.4);
+          ctx.strokeStyle = a.color || '#38bdf8';
+          ctx.globalAlpha = 0.68;
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([18, 12]);
+          ctx.beginPath();
+          ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.rotate(-this.elapsed * 2.8);
+          ctx.strokeStyle = a.vfxProfile.secondaryColor || '#c084fc';
+          ctx.globalAlpha = 0.52;
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([10, 14]);
+          ctx.beginPath();
+          ctx.arc(0, 0, ringR * 0.68, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          drawKeywordAreaVfx(
+            ctx,
+            a.vfxProfile,
+            a.x,
+            a.y,
+            a.radius,
+            prog,
+            this.elapsed,
+            a.seed ?? 1
+          );
+        }
       } else if (a.kind === 'bone_aura_pulse') {
         ctx.translate(a.x, a.y);
         ctx.globalCompositeOperation = 'lighter';
@@ -13309,6 +16586,9 @@ export class ChibiGameEngine {
     } else if (targetZone === 'smithy') {
       this.player.x = SMITHY_EXIT_GATE_X;
       this.player.y = SMITHY_EXIT_GATE_Y - 76;
+    } else if (targetZone === 'training') {
+      this.player.x = TRAINING_EXIT_GATE_X - 115;
+      this.player.y = TRAINING_EXIT_GATE_Y;
     } else {
       this.player.x = 148;
       this.player.y = GRAVEYARD_GATE_Y;
@@ -13336,6 +16616,8 @@ export class ChibiGameEngine {
       this.slashes = [];
       this.clearProjectilesPooled();
       this.areas = [];
+      this.modularStructures = [];
+      this.playerHiddenInShelter = false;
       this.corpses = [];
       this.drops = [];
       this.dropConvergeEffects = [];
@@ -13350,6 +16632,8 @@ export class ChibiGameEngine {
         this.slashes = [];
         this.clearProjectilesPooled();
         this.areas = [];
+        this.modularStructures = [];
+        this.playerHiddenInShelter = false;
         this.corpses = [];
         this.drops = [];
         this.dropConvergeEffects = [];
@@ -13430,6 +16714,8 @@ export class ChibiGameEngine {
     this.slashes = [];
     this.clearProjectilesPooled();
     this.areas = [];
+    this.modularStructures = [];
+    this.playerHiddenInShelter = false;
     this.corpses = [];
     this.drops = [];
     this.dropConvergeEffects = [];

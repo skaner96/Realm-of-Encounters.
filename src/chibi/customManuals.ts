@@ -49,6 +49,7 @@ export interface CustomManualPlayerState {
   subSkillBindings: Partial<Record<SubSkillHotkey, string>>;
   subSkillAutoCombo: Record<string, boolean>;
   skillProgress: Record<string, CustomManualSkillProgress>;
+  giangLongUsedSubIds?: string[];
 }
 
 export interface CustomManualBackupPayload {
@@ -251,7 +252,6 @@ export function createDefaultSubSkill(parentId: string, index: number): CustomMa
 }
 
 export function createEmptyManualDraft(): CustomManualJson {
-  const tmpId = `mat_tich_moi_${Date.now().toString(36)}`;
   return {
     id: '',
     name: '',
@@ -265,7 +265,7 @@ export function createEmptyManualDraft(): CustomManualJson {
     },
     description: MAIN_VFX_PRESETS[0].text,
     drop_vfx_description: DROP_VFX_PRESETS[0].text,
-    sub_skills: [createDefaultSubSkill(tmpId, 0)],
+    sub_skills: [],
   };
 }
 
@@ -307,44 +307,159 @@ export function catalogDefToCustomManualJson(def: CatalogItemDef): CustomManualJ
   };
 }
 
-const TAG_LABEL_VI: Record<string, string> = {
+const SHAPE_LABEL_VI: Record<string, string> = {
+  orb: 'Vòng sáng cơ bản',
+  house: 'Ngôi nhà',
+  tent: 'Lều trú ẩn',
+  tower: 'Tháp',
+  pillar: 'Trụ đá',
+  wall: 'Bức tường',
+  fence: 'Hàng rào',
+  cage: 'Lồng giam',
+  trap: 'Bẫy',
+  sword: 'Kiếm',
+  blade: 'Đao',
+  spear: 'Thương',
+  hammer: 'Búa',
+  bow: 'Cung',
+  arrow: 'Tên',
+  tree: 'Cây/Rừng',
+  thorn: 'Gai',
+  rock: 'Tảng đá',
+  flower: 'Hoa',
   dragon: 'Rồng',
+  phoenix: 'Phượng hoàng',
+  tiger: 'Hổ',
+  wolf: 'Sói',
+  snake: 'Rắn',
+  spirit: 'Linh hồn',
+};
+
+const ELEMENT_LABEL_VI: Record<string, string> = {
   fire: 'Lửa',
-  ice: 'Băng tuyết',
-  thunder: 'Sấm sét',
-  sword_qi: 'Kiếm khí',
-  palm: 'Chưởng lực',
+  ice: 'Băng',
+  thunder: 'Sét',
+  poison: 'Độc',
+  earth: 'Đá/Đất',
+  water: 'Nước',
+  wind: 'Gió',
   heal: 'Hồi phục',
-  poison: 'Độc tố',
-  wind: 'Phong bão',
+  arcane: 'Năng lượng',
+};
+
+const TRAJECTORY_LABEL_VI: Record<string, string> = {
+  shoot: 'Bắn/Phóng',
+  sky_fall: 'Rơi từ trên cao (6–8)',
+  orbit: 'Xoay quanh (3–5)',
+  erupt: 'Mọc từ đất',
+  place: 'Đặt tại chỗ',
 };
 
 const DELIVERY_LABEL_VI: Record<string, string> = {
-  dragon_wave: 'Sóng rồng bay',
-  missile_volley: 'Loạt tia phóng',
-  thunder_strike: 'Thiên lôi giáng',
-  aoe_blizzard: 'Bão diện rộng',
   heal_nova: 'Vòng sáng hồi máu',
-  shockwave: 'Sóng xung kích',
+  projectile: 'Phóng tia / Đạn bay',
+  strike: 'Giáng đòn điểm',
+  area_dot: 'Vùng tác động liên tục',
+  area_burst: 'Bùng nổ diện rộng',
 };
 
-export function summarizeVfxProfile(description: string, title = ''): string {
+const DOT_LABEL_VI: Record<string, string> = {
+  burn: 'thiêu đốt',
+  internal_injury: 'nội thương',
+  poison: 'nhiễm độc',
+  bleed: 'chảy máu',
+};
+
+const STUN_LABEL_VI: Record<string, string> = {
+  stun: 'choáng',
+  freeze: 'đóng băng',
+  bind: 'trói chân',
+};
+
+export function summarizeVfxProfile(description: string, _title = ''): string {
   const clean = description.trim();
   if (!clean) return 'Chưa có mô tả hiệu ứng';
-  const vfx = parseVfxFromVietnameseDesc(clean, title);
-  const tagText = vfx.tags.map((t) => TAG_LABEL_VI[t] ?? t).join(' · ') || 'Cơ bản';
-  const deliveryText = DELIVERY_LABEL_VI[vfx.delivery] ?? vfx.delivery;
+  const vfx = parseVfxFromVietnameseDesc(clean);
+  const norm = normalizeVietnamese(clean);
+  const shapeText = SHAPE_LABEL_VI[vfx.shape ?? 'orb'] ?? 'Vòng sáng cơ bản';
+  const elemText = ELEMENT_LABEL_VI[vfx.element ?? 'arcane'] ?? 'Năng lượng';
+  const trajText = TRAJECTORY_LABEL_VI[vfx.trajectory ?? 'place'] ?? (DELIVERY_LABEL_VI[vfx.delivery] ?? vfx.delivery);
   const extras: string[] = [];
+
+  if (vfx.isShelter) {
+    extras.push(`Trú ẩn (ẩn nấp, hồi ${vfx.regenHpPctPerSec ?? 6}% HP / ${vfx.regenMpPctPerSec ?? 8}% MP mỗi giây)`);
+  }
+  if (vfx.isCage) {
+    extras.push(`Lồng giam nhốt quái (HP = ${vfx.structureHpPct ?? 100}% máu nhân vật)`);
+  } else if (vfx.isTrap) {
+    extras.push(`Bẫy sát thương/làm chậm (HP = ${vfx.structureHpPct ?? 100}% máu nhân vật)`);
+  } else if (vfx.isBarrier) {
+    extras.push(`Chặn quái vật (nhân vật đi xuyên, HP = ${vfx.structureHpPct ?? 100}% máu nhân vật)`);
+  } else if (vfx.isShelter && vfx.structureHpPct) {
+    extras.push(`HP công trình = ${vfx.structureHpPct}% máu nhân vật`);
+  }
+
+  if (vfx.isToggleAura) {
+    extras.push('Bật/tắt vĩnh viễn');
+  } else if (vfx.durationSec && vfx.durationSec > 0) {
+    extras.push(`kéo dài ${vfx.durationSec}s`);
+  }
+  if (vfx.followPlayer) extras.push('bám nhân vật');
+  if (vfx.isMagnet) extras.push('từ trường nam châm');
+  if (vfx.appliesPull) extras.push('hút quái');
+  if (vfx.appliesPullItems) extras.push('hút vật phẩm');
+  if (vfx.pullToFront) extras.push('kéo trước mặt');
+  if (vfx.bindAfterPull) extras.push('trói sau kéo');
+  if (vfx.appliesGiantDragonTrail) extras.push('rồng vàng khổng lồ + vệt tốc độ');
+  if (vfx.appliesDragonRide) extras.push(`cưỡi rồng ${vfx.dragonRideDuration ?? 3}s`);
+  if (vfx.appliesProtectVortex) extras.push('vòng xoáy bảo vệ + phản đòn');
+  if (vfx.appliesFanBurst) extras.push('quạt năng lượng');
+  if (vfx.appliesDragonRain) extras.push('mưa công kích liên tục');
+  if (vfx.appliesBackSweep) extras.push('quét ngược sau lưng');
   if (vfx.projectileCount && vfx.projectileCount > 1) extras.push(`${vfx.projectileCount} tia`);
-  if (vfx.durationSec && vfx.durationSec > 0) extras.push(`${vfx.durationSec}s`);
-  if (vfx.summonKind === 'clone') extras.push('triệu hồi phân thân');
-  if (vfx.summonKind === 'spirit') extras.push('triệu hồi linh thú');
-  if (vfx.buffStats) extras.push(`buff +${vfx.buffStats.atkPct}% DMG`);
-  if (vfx.appliesSlow) extras.push('làm chậm');
-  if (vfx.appliesPoison) extras.push('nhiễm độc');
+  if (vfx.hasSummon) {
+    extras.push(vfx.summonKind === 'clone' ? 'triệu hồi phân thân' : 'triệu hồi linh thú');
+  }
+  if (vfx.appliesStun && vfx.stunKind) extras.push(STUN_LABEL_VI[vfx.stunKind] ?? 'khống chế');
+  if (vfx.appliesSlow) extras.push(`làm chậm ${vfx.slowPct ?? 35}%`);
+  if (vfx.appliesSilence) extras.push('câm lặng');
+  if (vfx.appliesBlind) extras.push('gây mù');
+  if (vfx.appliesArmorBreak) extras.push(`phá giáp ${vfx.armorBreakPct ?? 35}%`);
+  if (vfx.dotKinds && vfx.dotKinds.length > 0) {
+    extras.push(vfx.dotKinds.map((d) => DOT_LABEL_VI[d] ?? d).join('/'));
+  } else if (vfx.appliesPoison) {
+    extras.push('nhiễm độc');
+  }
+  if (vfx.appliesPierce) extras.push('xuyên thấu');
+  if (vfx.appliesExecute) extras.push('kết liễu');
   if (vfx.healsPlayer) extras.push('hồi HP');
-  if (vfx.appliesKnockback) extras.push('đẩy lùi');
-  return [tagText, deliveryText, ...extras].join(' · ');
+  if (vfx.appliesShield) extras.push('giáp ảo');
+  if (vfx.appliesReflect) extras.push('phản đòn');
+  if (vfx.appliesBlock) extras.push('chặn đòn');
+  if (vfx.appliesCounterStance) extras.push('phản kích đặc biệt');
+  if (vfx.appliesHaste) extras.push(`tăng tốc ${vfx.hastePct ?? 45}%`);
+  if (vfx.appliesUnstoppable) extras.push('miễn khống chế');
+  if (vfx.appliesDash && !vfx.appliesDragonRide) extras.push('lướt tới');
+  if (vfx.appliesKnockback && !vfx.appliesPull && vfx.hasExplicitVisual) extras.push('đẩy lùi');
+
+  const hasExplicitBuff =
+    norm.includes('tang sat thuong') ||
+    norm.includes('cong kich') ||
+    norm.includes('toc danh') ||
+    norm.includes('hut mau') ||
+    norm.includes('hoi noi luc') ||
+    norm.includes('cuong hoa');
+  if (hasExplicitBuff && vfx.buffStats) {
+    if (vfx.buffStats.atkPct > 0) extras.push(`+${vfx.buffStats.atkPct}% DMG`);
+    if (vfx.buffStats.atkSpdPct > 0) extras.push(`+${vfx.buffStats.atkSpdPct}% tốc đánh`);
+    if (vfx.buffStats.lifestealPct > 0) extras.push(`hút máu ${vfx.buffStats.lifestealPct}%`);
+  }
+
+  if (!vfx.hasExplicitVisual && extras.length === 0) {
+    extras.push('Mặc định: Vòng sáng năng lượng cơ bản (không triệu hồi rồng)');
+  }
+
+  return [shapeText, elemText, trajText, ...extras].join(' · ');
 }
 
 export function summarizeDropVfx(description: string): string {
@@ -525,6 +640,14 @@ function sanitizePlayerState(raw: unknown): CustomManualPlayerState {
         castCount: Number.isFinite(castCount) && castCount >= 0 ? Math.floor(castCount) : 0,
       };
     }
+  }
+
+  if (Array.isArray(obj.giangLongUsedSubIds)) {
+    const uniq = new Set<string>();
+    for (const id of obj.giangLongUsedSubIds) {
+      if (typeof id === 'string' && id.trim()) uniq.add(id.trim());
+    }
+    out.giangLongUsedSubIds = Array.from(uniq).slice(0, 8);
   }
 
   return out;

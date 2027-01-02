@@ -92,6 +92,7 @@ export interface PlayerSaveData {
   skillCastCounts?: Record<string, number>;
   subSkillBindings?: Partial<Record<SubSkillHotkey, string>>;
   subSkillAutoCombo?: Record<string, boolean>;
+  giangLongUsedSubIds?: string[];
   conqueredMaps?: {
     graveyard: boolean;
   };
@@ -387,7 +388,9 @@ export function sanitizePlayerSave(rawInput: PlayerSaveData | unknown): PlayerSa
             ? 'farm'
             : raw.progress?.zone === 'smithy'
               ? 'smithy'
-              : 'citadel',
+              : raw.progress?.zone === 'training'
+                ? 'training'
+                : 'citadel',
       matchElapsed: clampNum(raw.progress?.matchElapsed, 0, 100000000, 0),
     },
     boneMaterials: {
@@ -442,6 +445,16 @@ export function sanitizePlayerSave(rawInput: PlayerSaveData | unknown): PlayerSa
         }
       }
       return out;
+    })(),
+    giangLongUsedSubIds: (() => {
+      if (!Array.isArray(raw.giangLongUsedSubIds)) return [];
+      const uniq = new Set<string>();
+      for (const entry of raw.giangLongUsedSubIds) {
+        if (typeof entry === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(entry)) {
+          uniq.add(entry);
+        }
+      }
+      return Array.from(uniq).slice(0, 8);
     })(),
     conqueredMaps: raw.conqueredMaps
       ? { graveyard: Boolean(raw.conqueredMaps.graveyard) }
@@ -498,6 +511,7 @@ export function computeSaveSignature(save: PlayerSaveData): string {
     scc: clean.skillCastCounts ?? {},
     ssb: clean.subSkillBindings ?? {},
     ssac: clean.subSkillAutoCombo ?? {},
+    glus: clean.giangLongUsedSubIds ?? [],
     cm: clean.conqueredMaps,
     gq: clean.graveyardQuest
       ? {
@@ -963,6 +977,7 @@ async function saveCloudDataInner(uid: string, rawSave: PlayerSaveData): Promise
     skillCastCounts: clean.skillCastCounts ?? {},
     subSkillBindings: clean.subSkillBindings ?? {},
     subSkillAutoCombo: clean.subSkillAutoCombo ?? {},
+    giangLongUsedSubIds: clean.giangLongUsedSubIds ?? [],
     conqueredMaps: clean.conqueredMaps,
     graveyardQuest: clean.graveyardQuest,
     updatedAt: serverTimestamp(),

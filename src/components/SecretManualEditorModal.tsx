@@ -17,6 +17,7 @@ import {
   type CustomManualSubSkillJson,
 } from '../chibi/customManuals.ts';
 import type { SkillRarity, SubSkillBehaviorType } from '../chibi/types.ts';
+import { analyzeDescriptionTokens } from '../chibi/itemsCatalog.ts';
 
 interface SecretManualEditorModalProps {
   mode: 'create' | 'edit';
@@ -173,7 +174,7 @@ export const SecretManualEditorModal: React.FC<SecretManualEditorModalProps> = (
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4 backdrop-blur-sm">
-      <div className="w-full max-w-xl max-h-[94dvh] flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#141b24] shadow-2xl">
+      <div className="w-full max-w-3xl max-h-[94dvh] flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#141b24] shadow-2xl">
         {/* Header */}
         <div className="shrink-0 flex items-center justify-between gap-2 border-b border-white/10 bg-[#10161f] px-3.5 py-2.5 sm:px-4">
           <div className="min-w-0 flex items-center gap-2.5">
@@ -245,7 +246,7 @@ export const SecretManualEditorModal: React.FC<SecretManualEditorModalProps> = (
                     Mô tả hiệu ứng rơi (tiếng Việt)
                   </span>
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={draft.drop_vfx_description}
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, drop_vfx_description: e.target.value }))
@@ -286,7 +287,7 @@ export const SecretManualEditorModal: React.FC<SecretManualEditorModalProps> = (
                     Mô tả chiêu thức chính (tiếng Việt)
                   </span>
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={draft.description}
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, description: e.target.value }))
@@ -307,9 +308,10 @@ export const SecretManualEditorModal: React.FC<SecretManualEditorModalProps> = (
                     </button>
                   ))}
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  Nhận diện: <span className="text-cyan-300">{mainSummary}</span>
-                </p>
+                <DescriptionParserPreview
+                  description={draft.description}
+                  summary={mainSummary}
+                />
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -356,7 +358,7 @@ export const SecretManualEditorModal: React.FC<SecretManualEditorModalProps> = (
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
                 <h4 className="text-xs font-bold text-amber-300">
-                  3. Chiêu phụ đa tầng ({draft.sub_skills.length})
+                  3. Kỹ năng phụ đa tầng ({draft.sub_skills.length})
                 </h4>
                 <button
                   type="button"
@@ -364,13 +366,13 @@ export const SecretManualEditorModal: React.FC<SecretManualEditorModalProps> = (
                   className="min-h-[34px] inline-flex items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-950/50 px-2.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/60 cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Thêm chiêu phụ
+                  Thêm kỹ năng phụ
                 </button>
               </div>
 
               {draft.sub_skills.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center py-4 border border-dashed border-white/12 rounded-xl">
-                  Chưa có chiêu phụ. Bấm “Thêm chiêu phụ” để mở rộng tầng võ công.
+                  Chỉ có 1 kỹ năng chính. Bấm “Thêm kỹ năng phụ” nếu muốn bổ sung tầng chiêu thức.
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -488,7 +490,7 @@ export const SecretManualEditorModal: React.FC<SecretManualEditorModalProps> = (
                               Mô tả hiệu ứng tiếng Việt
                             </span>
                             <textarea
-                              rows={2}
+                              rows={3}
                               value={sub.vfx_description}
                               onChange={(e) =>
                                 updateSubSkill(idx, { vfx_description: e.target.value })
@@ -511,9 +513,10 @@ export const SecretManualEditorModal: React.FC<SecretManualEditorModalProps> = (
                               </button>
                             ))}
                           </div>
-                          <p className="text-[11px] text-slate-400">
-                            Nhận diện: <span className="text-cyan-300">{subSummary}</span>
-                          </p>
+                          <DescriptionParserPreview
+                            description={sub.vfx_description}
+                            summary={subSummary}
+                          />
                         </div>
                       </div>
                     );
@@ -590,6 +593,91 @@ function NumberField({
         className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#0b1017] px-2.5 text-sm font-mono tabular-nums text-white focus:border-amber-400 focus:outline-none"
       />
     </label>
+  );
+}
+
+function DescriptionParserPreview({
+  description,
+  summary,
+}: {
+  description: string;
+  summary: string;
+}) {
+  const analysis = useMemo(() => analyzeDescriptionTokens(description), [description]);
+
+  return (
+    <div className="rounded-lg border border-white/10 bg-[#0a0f16]/90 px-2.5 py-2 space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-slate-400 border-b border-white/8 pb-1">
+        <span className="font-semibold text-slate-300">Kiểm tra từ khóa Skill Parser</span>
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-emerald-300">Xanh lá: Khớp từ điển</span>
+          <span className="text-sky-300">Xanh dương: Suy luận</span>
+          <span className="text-rose-300">Đỏ: Chưa nhận diện</span>
+        </span>
+      </div>
+
+      {analysis.segments.length > 0 ? (
+        <div className="text-xs sm:text-[13px] leading-relaxed break-words">
+          {analysis.segments.map((seg, idx) => {
+            if (seg.status === 'matched') {
+              return (
+                <span
+                  key={idx}
+                  title={seg.hint}
+                  className="text-emerald-300 bg-emerald-500/12 rounded px-0.5 border-b border-emerald-400/50"
+                >
+                  {seg.text}
+                </span>
+              );
+            }
+            if (seg.status === 'inferred') {
+              return (
+                <span
+                  key={idx}
+                  title={seg.hint}
+                  className="text-sky-300 bg-sky-500/12 rounded px-0.5 border-b border-sky-400/50"
+                >
+                  {seg.text}
+                </span>
+              );
+            }
+            if (seg.status === 'unknown') {
+              return (
+                <span
+                  key={idx}
+                  title={seg.hint}
+                  className="text-rose-300 bg-rose-500/15 rounded px-0.5 border-b border-rose-400/75 font-medium"
+                >
+                  {seg.text}
+                </span>
+              );
+            }
+            return (
+              <span key={idx} className="text-slate-300">
+                {seg.text}
+              </span>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="text-[11px] text-slate-500 italic">
+          Nhập mô tả tiếng Việt để kiểm tra từ khóa...
+        </p>
+      )}
+
+      <p className="text-[11px] text-slate-400">
+        Nhận diện: <span className="text-cyan-300">{summary}</span>
+      </p>
+
+      {analysis.unknownTerms.length > 0 && (
+        <p className="text-[11px] text-rose-300 leading-snug">
+          Từ chưa có trong hệ thống (sẽ bỏ qua hoặc dùng hiệu ứng mặc định):{' '}
+          <span className="font-semibold text-rose-200">
+            {analysis.unknownTerms.join(', ')}
+          </span>
+        </p>
+      )}
+    </div>
   );
 }
 

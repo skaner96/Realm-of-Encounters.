@@ -122,6 +122,7 @@ export const EDITOR_CATEGORIES: EditorCategoryDef[] = [
 
 export const EDITOR_ZONE_OPTIONS: { zone: GameZone; label: string }[] = [
   { zone: 'citadel', label: 'Tòa Thành' },
+  { zone: 'training', label: 'Phòng Tập Luyện' },
   { zone: 'graveyard', label: 'Nghĩa Trang' },
   { zone: 'farm', label: 'Farm' },
   { zone: 'smithy', label: 'Thợ Rèn' },
@@ -793,7 +794,7 @@ export function serializeEditorMapJson(
   return JSON.stringify(payload);
 }
 
-const VALID_ZONES = new Set<GameZone>(['graveyard', 'citadel', 'farm', 'smithy', 'custom']);
+const VALID_ZONES = new Set<GameZone>(['graveyard', 'citadel', 'farm', 'smithy', 'training', 'custom']);
 const VALID_CATS = new Set<EditorCategory>(['tree', 'wall', 'npc', 'monster', 'portal']);
 
 function normalizeMapSlug(raw: string): string {
@@ -820,6 +821,14 @@ export function resolvePortalTargetZone(rawTarget?: string): {
   const slug = normalizeMapSlug(trimmed);
   if (slug === 'toa_thanh' || slug === 'toathanh' || slug === 'citadel' || slug === 'thanh') {
     return { zone: 'citadel', displayLabel: 'Tòa Thành' };
+  }
+  if (
+    slug === 'phong_tap' ||
+    slug === 'phong_tap_luyen' ||
+    slug === 'phongtap' ||
+    slug === 'training'
+  ) {
+    return { zone: 'training', displayLabel: 'Phòng Tập Luyện' };
   }
   if (
     slug === 'nghia_trang' ||

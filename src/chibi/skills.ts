@@ -105,6 +105,10 @@ export function unregisterDynamicSkillTemplate(skillId: SkillId) {
   }
 }
 
+export function getAllSkillTemplates(): SkillTemplate[] {
+  return Object.values(SKILL_TEMPLATES);
+}
+
 export function getSkillTemplate(skillId: SkillId): SkillTemplate {
   return (
     SKILL_TEMPLATES[skillId] ?? {
